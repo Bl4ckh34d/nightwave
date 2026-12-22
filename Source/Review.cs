@@ -88,11 +88,15 @@ static class Review
                 if (player.Volume.Value != 0) throw new Exception("Mute");
                 KeyPress(Key.M);
                 if (player.Volume.Value <= 0) throw new Exception("Unmute");
+                player.ListenerName.Text = "Lena";
+                if (player.SendNote.IsEnabled) throw new Exception("A name alone cannot be sent");
                 player.Note.Text = "Greetings to the studio!";
                 player.SendNote.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                if (radio.Inbox.Peek() != "Greetings to the studio!" || player.Note.Text != "")
+                var sent = new StudioMessage("Greetings to the studio!", "Lena");
+                if (radio.Inbox.Peek() != sent || player.Note.Text != "" || player.ListenerName.Text != sent.Name)
                     throw new Exception("Studio inbox");
-                radio.Inbox.Delivered("Greetings to the studio!");
+                radio.Inbox.Delivered(sent);
+                player.ListenerName.Clear();
                 KeyPress(Key.N);
                 if (!radio.Bus.State.Skip) throw new Exception("Next");
                 KeyPress(Key.Space);

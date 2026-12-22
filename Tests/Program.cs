@@ -8,11 +8,12 @@ static void Check(bool condition, string label)
     Console.WriteLine("PASS " + label);
 }
 
-if (args is ["--listener", var hostName, var listenerText])
+if (args is ["--listener", var hostName, var listenerText, ..] && args.Length <= 4)
 {
     Paths.Models = Models.Load();
     var start = new Tune("Open Sky", "Space Ambient", 68, "spacious", "Soft gliding pads and sparkling bells", 802);
-    var idea = await Host.Interpret(listenerText, hostName, true, CancellationToken.None);
+    var note = new StudioMessage(listenerText, args.Length == 4 ? args[3] : "");
+    var idea = await Host.Interpret(note, hostName, true, CancellationToken.None);
     var draft = ListenerIdea.Prepare(idea, new Settings { Genres = ["Funk"], Seconds = 120 }, null, []);
     var song = await Host.Design(draft, [start], CancellationToken.None);
     Console.WriteLine(JsonSerializer.Serialize(idea));
@@ -219,6 +220,55 @@ Song Tone(int id, float l, float r)
 }
 var one = Tone(1, .18f, .14f);
 var two = Tone(2, .10f, .22f);
+var third = Tone(3, .12f, .19f);
+var fourth = Tone(4, .13f, .2f);
+var supply = new Mixer();
+var firstLine = new Announcement(1, 2, "Mara", Enumerable.Repeat(.1f, hz*4).ToArray());
+var secondLine = new Announcement(2, 3, "Mara", Enumerable.Repeat(.2f, hz*7).ToArray());
+Check(supply.Enqueue(null, one) && supply.Enqueue(one, two, firstLine) && supply.Enqueue(two, third, secondLine) &&
+      !supply.Enqueue(third, fourth), "two upcoming songs and no third advance slot");
+var queue = supply.Production;
+Check(queue.Now == one && queue.Next == two && queue.Second == third && queue.HasBreak && queue.HasSecondBreak,
+      "both queued songs have their own introductions");
+var blockAudio = new float[hz * 2];
+void TickSupply(int seconds)
+{
+    for (int n = 0; n < seconds; n++) supply.Read(blockAudio, 0, blockAudio.Length);
+}
+supply.Pause(true);
+var sleeping = supply.WaitForAudience(CancellationToken.None);
+TickSupply(15);
+Check(!sleeping.IsCompleted && supply.State.Frame == 0, "a paused desktop cannot request another render");
+void Joined(byte[] _) {}
+supply.PhoneMix += Joined;
+await sleeping.WaitAsync(TimeSpan.FromSeconds(1));
+TickSupply(35);
+Check(supply.State.Now == two && supply.State.Next == third && supply.State.Speaking == "Mara" &&
+      supply.State.HasBreak && !supply.State.Waiting, "phone advances into the first song with the second intro intact");
+supply.PhoneMix -= Joined;
+var sleepingAgain = supply.WaitForAudience(CancellationToken.None);
+TickSupply(30);
+Check(!sleepingAgain.IsCompleted && supply.State.Frame == hz, "last phone leaving parks the producer and mixer");
+supply.Pause(false);
+await sleepingAgain.WaitAsync(TimeSpan.FromSeconds(1));
+Check(!supply.Enqueue(two, fourth) && supply.Enqueue(third, fourth), "refill only after the real queue tail");
+TickSupply(31);
+Check(supply.State.Now == third && supply.State.Next == fourth && supply.State.Speaking == "Mara" &&
+      !supply.State.Waiting && firstLine.Data.All(x => x == 0) && secondLine.Data[0] == .2f,
+      "long render can span a full song without a loop or a swapped voice");
+TickSupply(10);
+Check(secondLine.Data.All(x => x == 0), "second voice released after its transition");
+supply.Clear();
+supply.Load(one);
+supply.Load(two);
+supply.Load(third);
+supply.Narrate(new(1, 2, "Mara", new float[hz*4]));
+supply.Narrate(new(2, 3, "Mara", new float[hz*4]));
+supply.Apply(initial with { Male = true });
+Check(supply.Production is { HasBreak: false, HasSecondBreak: false, Count: 2 }, "voice swap invalidates both upcoming clips only");
+supply.Apply(solo);
+Check(supply.Production.Count == 0 && supply.State.Now == one, "genre change removes both ineligible future songs");
+supply.Clear();
 var bus = new Mixer();
 var audio = new float[hz * 2];
 void Run(int seconds)
@@ -373,13 +423,44 @@ try
     var inbox = new ListenerInbox();
     Check(!inbox.TryAdd("  ") && !inbox.TryAdd(new string('x', 241)), "reject empty and overlong studio messages");
     Check(inbox.TryAdd("  Deep   House ") && inbox.TryAdd("Hallo Mara!") && inbox.Count == 2, "station accepts two messages");
-    Check(inbox.Peek() == "Deep House" && new ListenerInbox().Peek() == "Deep House", "pending request survives a restart");
-    inbox.Delivered("something else");
+    Check(inbox.Peek() == new StudioMessage("Deep House") && new ListenerInbox().Peek() == inbox.Peek(), "pending request survives a restart");
+    inbox.Delivered(new("something else"));
     Check(inbox.Count == 2, "unrelated completion cannot consume a wish");
-    inbox.Delivered("Deep House");
-    Check(new ListenerInbox().Peek() == "Hallo Mara!", "listener messages in order, consumed once");
-    inbox.Delivered("Hallo Mara!");
+    inbox.Delivered(new("Deep House"));
+    Check(new ListenerInbox().Peek() == new StudioMessage("Hallo Mara!"), "listener messages in order, consumed once");
+    inbox.Delivered(new("Hallo Mara!"));
     Check(new ListenerInbox().Count == 0, "fulfilled messages removed");
+    File.WriteAllText(Path.Combine(Paths.Data, "inbox.json"), """["Old greeting"]""");
+    inbox = new ListenerInbox();
+    Check(inbox.Peek() == new StudioMessage("Old greeting") && inbox.TryAdd("Hello!", "  Zoë   Anne  ") &&
+          inbox.TryAdd("Hello!", "O’Neil"), "older anonymous inbox can accept names");
+    inbox = new ListenerInbox();
+    inbox.Delivered(new("Old greeting"));
+    var first = new StudioMessage("Hello!", "Zoë Anne");
+    var second = new StudioMessage("Hello!", "O’Neil");
+    Check(inbox.Peek() == first && inbox.Count == 2, "listener names survive restart and retain accents");
+    inbox.HoldForHost(first);
+    Check(inbox.Peek(false) == second, "same greeting from another listener is independent");
+    inbox.Delivered(second);
+    Check(inbox.Peek() == first && inbox.Count == 1, "delivering a matching message keeps the other sender");
+    inbox.Delivered(first);
+    Check(inbox.TryAdd("Hello", "  ") && inbox.Peek() == new StudioMessage("Hello"), "blank name stays optional");
+    inbox.Delivered(new("Hello"));
+    Check(!inbox.TryAdd("Test", "bad\nname") && !inbox.TryAdd("Test", "<voice>") &&
+          !inbox.TryAdd("Test", new string('N', 33)) && inbox.Count == 0, "invalid names rejected before queueing");
+    Check(JsonSerializer.Deserialize<StudioMessage>("""{"text":"Hi"}""", jsonOptions) == new StudioMessage("Hi") &&
+          JsonSerializer.Deserialize<StudioMessage>("""{"name":"O’Neil","text":"Hello!"}""", jsonOptions) == second,
+          "named and older anonymous phone clients");
+    var addressed = Host.ParseNote("""{"kind":"studio","theme":"","genre":"","name":"Sam","reply":"Dance all night, Sam!"}""", "Dan");
+    Check(!addressed.Music && addressed.Name == "Dan" && addressed.Reply.Contains("Dan!"),
+        "typed sender gets a direct greeting even when a name is a substring of another word");
+    var namedWish = Host.ParseNote("""{"kind":"music","genre":"Techno","theme":"","name":"","reply":"You got it, Alex!"}""", "Alex");
+    var tuneForAlex = ListenerIdea.Prepare(namedWish, solo, null, []);
+    Check(namedWish.Reply == "You got it, Alex!" && tuneForAlex.Genre == "Techno" &&
+        !JsonSerializer.Serialize(tuneForAlex).Contains("Alex") && !tuneForAlex.Prompt.Contains("Alex"),
+        "one name in the reply, none in the song metadata or music prompt");
+    Check(new[]{"Mara", "Miles"}.All(host => Host.ShortIntro(template, tuneForAlex, host, true).Contains("Alex")),
+        "both hosts address a named listener even in short introductions");
     var requestIdea = new ListenerIdea("Drum & Bass", "a comet breaking up over Tokyo", "Tokyo, hold on tight!", "Tokyo");
     var requested = ListenerIdea.Prepare(requestIdea, solo, null, []);
     Check(requested.Genre == "Drum & Bass" && requested.Bpm is >= 168 and <= 176 && requested.Bars > 0 &&
@@ -388,9 +469,9 @@ try
     var question = Host.ParseNote("""{"kind":"studio","genre":"Funk","theme":"a desert island","name":"Sam","reply":"A cello, Sam!"}""");
     Check(!question.Music && question.Reply.Contains("Sam"), "question about instruments is not a music prompt");
     inbox.TryAdd("Hi Miles!");
-    inbox.HoldForHost("Hi Miles!");
-    Check(inbox.Peek(false) == null && inbox.Peek(true) == "Hi Miles!", "greetings wait for the host");
-    inbox.Delivered("Hi Miles!");
+    inbox.HoldForHost(new("Hi Miles!"));
+    Check(inbox.Peek(false) == null && inbox.Peek(true) == new StudioMessage("Hi Miles!"), "greetings wait for the host");
+    inbox.Delivered(new("Hi Miles!"));
     var normal = ListenerIdea.Prepare(greeting, solo, null, []);
     Check(normal.Genre == "Space Ambient" && !normal.Prompt.Contains("Robin") &&
         !JsonSerializer.Serialize(normal).Contains("Robin"), "greetings stay out of music prompts and song metadata");
@@ -425,18 +506,23 @@ try
     Advance(40);
     await replay.FinishWrites();
     replay.Load(d);
+    var e = new Song(one.Track with { Seed = 5 }, one.Pcm, "e.wav");
+    replay.Load(e);
+    replay.Narrate(new(4, 5, "Mara", new float[hz * 5]));
     Check(replay.State.Now == c && replay.CanGoBack, "live program has history");
     Check(await replay.Previous((f,t) => b) && await replay.Previous((f,t) => a) && !replay.CanGoBack,
         "two previous jumps reach the first song");
     Check(replay.State.Now == a && replay.State.Next == b && replay.Production.Now == c &&
-        replay.Production.Next == d && replay.State.HasBreak, "rewind parks the live queue");
+        replay.Production.Next == d && replay.Production.Second == e && replay.Production.HasSecondBreak &&
+        replay.State.HasBreak, "rewind parks both live slots and the second intro");
     Advance(32);
     Check(replay.State.Now == a && replay.State.Speaking == null,"replay waits for the original sample");
     Advance(1);
     Check(replay.State.Now == b && replay.State.Speaking == "Mara", "same announcement at the same transition");
     await replay.FinishWrites();
     Advance(45);
-    Check(replay.State.Now == c && replay.State.Next == d && !replay.Replaying, "replay rejoins the live queue");
+    Check(replay.State.Now == c && replay.State.Next == d && replay.Production.Second == e &&
+        replay.Production.HasSecondBreak && !replay.Replaying, "replay rejoins the complete live queue");
     Check(await replay.Previous((f,t) => b) && await replay.Previous((f,t) => a) &&
         replay.State.HasBreak, "a second rewind keeps the same clip");
     replay.Clear();

@@ -85,14 +85,42 @@ internal sealed class Radio
             }
         }
         catch (Exception e) when (e is not OperationCanceledException) { Paths.Log(e.Message); }
+        var missed = new HashSet<(int From, int To, string Speaker, bool Explicit)>();
         while (!ct.IsCancellationRequested)
         {
-            // The incoming track becomes Now on its first frame, opening exactly
-            // one slot for the following song while the previous one fades out.
-            var current = Bus.Production.Now;
+            // An in-flight job may finish during a pause. Starting a new one
+            // always requires an audience and a free slot.
+            await Bus.WaitForAudience(ct);
+            var queue = Bus.Production;
             var selected = Options;
+            missed.RemoveWhere(x => x.To != queue.Next?.Track.Seed && x.To != queue.Second?.Track.Seed ||
+                !selected.Narrator || x.Speaker != selected.Host || x.Explicit != selected.ExplicitBanter);
+            // Rebuild only the missing transitions after a host or pool change.
+            if (selected.Narrator && (await Repair(queue.Now, queue.Next, queue.HasBreak) ||
+                                      await Repair(queue.Next, queue.Second, queue.HasSecondBreak))) continue;
+            if (queue.Second != null)
+            {
+                Status = "Ready";
+                await Bus.WaitForChange(ct);
+                continue;
+            }
+            var current = queue.Tail;
+            async Task<bool> Repair(Song? from, Song? to, bool ready)
+            {
+                if (ready || from == null || to == null) return false;
+                var key = (from.Track.Seed, to.Track.Seed, selected.Host, selected.ExplicitBanter);
+                if (missed.Contains(key)) return false;
+                var line = await MakeVoice(from.Track, to.Track, selected.Host, selected.ExplicitBanter, ct);
+                if (line == null) missed.Add(key);
+                else if (Options.Narrator && Options.Host == line.Host && Options.ExplicitBanter == line.ExplicitBanter)
+                {
+                    SaveVoice(line);
+                    Bus.Narrate(line);
+                }
+                return true;
+            }
             bool canSpeak = current != null && selected.Narrator;
-            string? note = Inbox.Peek(canSpeak);
+            var note = Inbox.Peek(canSpeak);
             ListenerIdea? idea = null;
             if (note != null)
             {
@@ -123,27 +151,21 @@ internal sealed class Radio
             (string Host, bool Explicit)? attempted = null;
             Tune? plan = null;
             var rendering = Render(draft, p => Volatile.Write(ref plan, p), job.Token);
-            bool loaded = false;
+            Song? rendered = null;
             try
             {
                 for (; ; )
                 {
                     ct.ThrowIfCancellationRequested();
                     var s = Options;
-                    if ((idea?.Music != true && !s.Genres.Contains(draft.Genre)) || (models != Paths.Models && !loaded)) break;
-                    if (!loaded && rendering.IsCompleted)
+                    if ((idea?.Music != true && !s.Genres.Contains(draft.Genre)) || (models != Paths.Models && rendered == null)) break;
+                    if (Bus.Production.Tail != current) break;
+                    if (rendered == null && rendering.IsCompleted)
                     {
-                        var song = await rendering;
-                        Remember(song.Track);
-                        used.Add(song.Track.Genre);
-                        Volatile.Write(ref plan, song.Track);
-                        Bus.Load(song);
-                        if (note != null && idea?.Music == true) Inbox.Delivered(note);
-                        loaded = true;
-                        Status = "Ready";
-                        if (current == null) break;
+                        rendered = await rendering;
+                        Volatile.Write(ref plan, rendered.Track);
+                        Status = "Finishing intro";
                     }
-                    if (Bus.Production.Now != current) break;
                     if (attempted != null && (!s.Narrator || attempted != (s.Host, s.ExplicitBanter)))
                     {
                         voice?.Cancel();
@@ -154,37 +176,29 @@ internal sealed class Radio
                         attempted = null;
                         VoiceState = "";
                     }
-                    if (s.Narrator && current != null && Volatile.Read(ref plan) is { } ready &&
-                        attempted == null && !Bus.Production.HasBreak)
+                    if (s.Narrator && current != null && Volatile.Read(ref plan) is { } ready && attempted == null)
                     {
                         attempted = (s.Host, s.ExplicitBanter);
                         voice = CancellationTokenSource.CreateLinkedTokenSource(job.Token);
                         speech = MakeVoice(current.Track, ready, s.Host, s.ExplicitBanter, voice.Token);
                     }
-                    if (loaded && speech is { IsCompleted: true })
+                    if (rendered != null && (speech == null || speech.IsCompleted))
                     {
-                        var audio = await speech;
+                        var audio = speech == null ? null : await speech;
                         speech = null;
-                        if (audio != null)
+                        if (audio != null) SaveVoice(audio);
+                        else if (attempted != null && current != null)
+                            missed.Add((current.Track.Seed, rendered.Track.Seed, s.Host, s.ExplicitBanter));
+                        if (Bus.Enqueue(current, rendered, audio))
                         {
-                            if (Options.Narrator && audio.Host == Options.Host && audio.ExplicitBanter == Options.ExplicitBanter)
-                            {
-                                try { VoiceArchive.Save(audio); }
-                                catch (Exception e) { Paths.Log("Saving voice " + e.Message); }
-                                Bus.Narrate(audio);
-                                if (note != null && idea is { Music: false })
-                                {
-                                    Inbox.Delivered(note);
-                                    note = null;
-                                }
-                            }
-                            else Array.Clear(audio.Data);
+                            Remember(rendered.Track);
+                            used.Add(rendered.Track.Genre);
+                            if (note != null && idea != null && (idea.Music || audio != null)) Inbox.Delivered(note);
+                            Status = "Ready";
                         }
+                        break;
                     }
-                    // Once the queue is full, wait without polling, even across
-                    // an overnight pause. The mixer or a settings edit wakes us.
-                    if (loaded && speech == null) await Bus.WaitForChange(ct);
-                    else await Task.Delay(145, ct);
+                    await Task.Delay(145, ct);
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
@@ -199,7 +213,7 @@ internal sealed class Radio
             finally
             {
                 job.Cancel();
-                if (!loaded)
+                if (rendered == null)
                 {
                     try { await rendering; } catch { }
                 }
@@ -208,6 +222,23 @@ internal sealed class Radio
                 VoiceState = "";
                 Upcoming = null;
             }
+        }
+    }
+    static void SaveVoice(Announcement audio)
+    {
+        try { VoiceArchive.Save(audio); }
+        catch (Exception e) { Paths.Log("Saving voice " + e.Message); }
+    }
+    public string QueueStatus
+    {
+        get
+        {
+            var queue = Bus.Production;
+            if (queue.Second != null) return "2 ready";
+            if (queue.Next == null) return Status;
+            if (Upcoming is not { } draft || draft.Seed == queue.Next.Track.Seed) return "1 ready";
+            string status = Status;
+            return status.StartsWith("Rendering ") ? "2nd " + status[10..] : "1 ready";
         }
     }
     static async Task Discard(Task<Announcement?> work)

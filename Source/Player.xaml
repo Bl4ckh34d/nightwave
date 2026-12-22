@@ -101,15 +101,21 @@
             <TextBlock x:Name="Pool" Grid.Column="2" Grid.Row="1" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource Soft}" FontSize="13"/>
           </Grid>
         </Border>
-        <DockPanel Margin="0,6,0,0" Height="42">
-          <Button DockPanel.Dock="Right" Style="{StaticResource Gold}" x:Name="SendNote" Width="96" Height="42"
-                  Content="Send" AutomationProperties.Name="Send to studio" Click="SendClick" Margin="6,0,0,0"/>
-          <Grid ToolTip="Send a music request, greeting or question for the next new track. Enter sends, Esc leaves the field.">
+        <Grid Margin="0,6,0,0" Height="42">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="122"/><ColumnDefinition/><ColumnDefinition Width="96"/></Grid.ColumnDefinitions>
+          <Grid ToolTip="Optional name or nickname for the host to say on air.">
+            <TextBox x:Name="ListenerName" MaxLength="32" Height="38" TextChanged="NoteChanged" AutomationProperties.Name="On-air name (optional)"/>
+            <TextBlock x:Name="NameHint" Margin="10,0" Foreground="{StaticResource Soft}" VerticalAlignment="Center"
+                       IsHitTestVisible="False" Text="Name"/>
+          </Grid>
+          <Grid Grid.Column="1" Margin="6,0" ToolTip="Send a music request, greeting or question for the next new track. Enter sends, Esc leaves the field.">
             <TextBox x:Name="Note" MaxLength="240" Height="38" TextChanged="NoteChanged" AutomationProperties.Name="Song request or studio message"/>
             <TextBlock x:Name="NoteHint" Margin="10,0" Foreground="{StaticResource Soft}" VerticalAlignment="Center"
-                       IsHitTestVisible="False" TextTrimming="CharacterEllipsis" Text="Theme, genre or studio message"/>
+                       IsHitTestVisible="False" TextTrimming="CharacterEllipsis" Text="Request or message"/>
           </Grid>
-        </DockPanel>
+          <Button Grid.Column="2" Style="{StaticResource Gold}" x:Name="SendNote" Width="96" Height="42"
+                  Content="Send" AutomationProperties.Name="Send to studio" Click="SendClick"/>
+        </Grid>
       </StackPanel>
     </Border>
   </Border>

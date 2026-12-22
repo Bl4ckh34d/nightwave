@@ -67,7 +67,7 @@ public partial class Player : Window
         bool compact = Station.Options.Compact;
         Width = compact ? 285 : 570;
         Height = compact ? 193 : 386;
-        SendNote.FontSize = Note.FontSize = NoteHint.FontSize = compact ? 21 : 15;
+        ListenerName.FontSize = NameHint.FontSize = SendNote.FontSize = Note.FontSize = NoteHint.FontSize = compact ? 21 : 15;
         TextOptions.SetTextFormattingMode(Case, compact ? TextFormattingMode.Ideal : TextFormattingMode.Display);
         Wordmark.FontSize = compact ? 25 : 20;
         TitleLine.FontSize = compact ? 27 : 23;
@@ -175,7 +175,7 @@ public partial class Player : Window
         NextName.Text = Station.Fault ?? (next == null ? (running ? "Choosing next track" : "Press Play to start") :
             (bus.Next == null && Station.Status == "Writing a track" ? next.Genre : upcoming));
         NextName.ToolTip = NextName.Text;
-        NextState.Text = Station.Stopping ? "Stopping" : running ? Station.Status :
+        NextState.Text = Station.Stopping ? "Stopping" : running ? Station.QueueStatus :
             preview != null ? "Saved track ready" : File.Exists(Paths.Ace) ? "Ready" : "Check local models";
         NextState.Foreground = (Brush)FindResource(Station.Fault != null ? "Alert" : Station.DesignFallback ? "Amber" : "Mint");
         NextState.ToolTip = Station.Fault != null ? "Check Settings > Local models and the station log." :
@@ -215,18 +215,25 @@ public partial class Player : Window
     }
     void RefreshInbox()
     {
-        if (NoteHint == null) return;
+        if (NoteHint == null || SendNote == null) return;
         int n = Station.Inbox.Count;
         SendNote.IsEnabled = !closing && n < ListenerInbox.Capacity && !string.IsNullOrWhiteSpace(Note.Text);
+        NameHint.Visibility = ListenerName.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         NoteHint.Visibility = Note.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        NoteHint.Text = n == 0 ? "Theme, genre or studio message" :
-            n == ListenerInbox.Capacity ? "Studio inbox full (8 queued)" : $"{n} queued   /   Send another message";
+        NoteHint.Text = n == 0 ? "Request or message" :
+            n == ListenerInbox.Capacity ? "Studio inbox full (8 queued)" : $"{n} queued   /   New message";
     }
     void NoteChanged(object sender, RoutedEventArgs e) => RefreshInbox();
     void SendClick(object sender, RoutedEventArgs e)
     {
         if (!SendNote.IsEnabled) return;
-        if (Station.Inbox.TryAdd(Note.Text))
+        if (!StudioMessage.ValidName(ListenerName.Text))
+        {
+            MessageBox.Show(this, StudioMessage.NameHint, "Nightwave");
+            ListenerName.Focus();
+            return;
+        }
+        if (Station.Inbox.TryAdd(Note.Text, ListenerName.Text))
         {
             Note.Clear();
             Keyboard.ClearFocus();
@@ -288,9 +295,14 @@ public partial class Player : Window
     }
     void Shortcut(object sender, KeyEventArgs e)
     {
-        if (Note.IsKeyboardFocusWithin)
+        if (ListenerName.IsKeyboardFocusWithin || Note.IsKeyboardFocusWithin)
         {
-            if (e.Key == Key.Enter) { e.Handled = true; SendClick(sender, e); }
+            if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+                if (ListenerName.IsKeyboardFocusWithin) Note.Focus();
+                else SendClick(sender, e);
+            }
             else if (e.Key == Key.Escape) { e.Handled = true; Keyboard.ClearFocus(); }
             return;
         }

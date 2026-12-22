@@ -101,12 +101,13 @@ dialog {
 }
 dialog::backdrop { background: var(--ink); opacity: .85 }
 #program { height: 100%; display: flex; flex-direction: column }
-#studio { margin-top: var(--gap); display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px }
-#note {
+#studio { margin-top: var(--gap); display: grid; grid-template-columns: clamp(66px, 23%, 94px) minmax(0,1fr) auto; gap: 8px }
+#studio input {
     min-width: 0; background: var(--ink); color: var(--text); border: 1px solid var(--ridge);
     min-height: 44px; padding: 0 8px; border-radius: 3px; font: 16px var(--face);
 }
-#note::placeholder { color: var(--soft); font-size: 14px }
+#studio input::placeholder { color: var(--soft); font-size: 14px }
+#studio input[aria-invalid="true"] { border-color: var(--amber) }
 #submitNote { padding: 0 12px; background: var(--amber); color: var(--ink) }
 #submitNote:disabled { background: var(--steel); color: var(--soft); cursor: default }
 #inbox { margin: 8px 0 0; font-size: 14px; color: var(--phosphor) }
@@ -187,7 +188,9 @@ input[type=search]::placeholder { color: var(--soft) }
     <div><dt>Host</dt><dd id="host">Loading…</dd></div>
   </dl>
   <form id="studio">
-    <input type="text" id="note" aria-label="Song request or studio message" placeholder="Theme, genre or message"
+    <input type="text" id="listenerName" aria-label="On-air name (optional)" placeholder="Name" title="Optional name for the host to say on air"
+           enterkeyhint="next" autocomplete="off" spellcheck="false" maxlength="32" aria-describedby="inbox">
+    <input type="text" id="note" aria-label="Song request or studio message" placeholder="Studio message"
            enterkeyhint="send" autocomplete="off" maxlength="240" required>
     <button id="submitNote" type="submit" disabled>Send</button>
   </form>
@@ -352,21 +355,36 @@ byId('program').onsubmit = async event => {
     }
 };
 const player = byId('radio'), session = navigator.mediaSession;
-const note = byId('note'), submitNote = byId('submitNote'), inbox = byId('inbox');
+const listenerName = byId('listenerName'), note = byId('note'), submitNote = byId('submitNote'), inbox = byId('inbox');
 let sending = false, queued = 0, noteError = '';
 function inboxStatus() {
     submitNote.disabled = sending || !note.value.trim() || queued >= 8;
     inbox.textContent = noteError || (sending ? 'Sending…' : queued >= 8 ? 'Studio inbox full. Please try later.' :
         queued ? queued + ' queued for the studio' : '');
 }
-note.oninput = () => { noteError = ''; inboxStatus(); };
+listenerName.onkeydown = event => {
+    if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); note.focus(); }
+};
+listenerName.oninput = note.oninput = () => {
+    listenerName.removeAttribute('aria-invalid');
+    noteError = '';
+    inboxStatus();
+};
 byId('studio').onsubmit = async event => {
     event.preventDefault();
     if (submitNote.disabled) return;
-    sending = note.readOnly = true;
+    const name = listenerName.value.trim();
+    if (name && (!/^[\p{L}\p{M}\p{Nd} ._’'-]+$/u.test(name) || !/[\p{L}\p{Nd}]/u.test(name))) {
+        noteError = 'Use letters, numbers, spaces, dots, underscores, apostrophes or hyphens in your name.';
+        listenerName.setAttribute('aria-invalid','true');
+        inboxStatus();
+        listenerName.focus();
+        return;
+    }
+    sending = listenerName.readOnly = note.readOnly = true;
     inboxStatus();
     try {
-        const result = await send('/studio',{text:note.value.trim()});
+        const result = await send('/studio',{text:note.value.trim(),name});
         if (!result.ok) throw new Error();
         note.value = '';
         note.blur();
@@ -374,7 +392,7 @@ byId('studio').onsubmit = async event => {
         noteError = '';
         await update();
     } catch { noteError = 'Could not send. Check the station and try again.'; }
-    finally { sending = note.readOnly = false; inboxStatus(); }
+    finally { sending = listenerName.readOnly = note.readOnly = false; inboxStatus(); }
 };
 const display = byId('clock'), pen = display.getContext('2d');
 const palette = getComputedStyle(document.documentElement);

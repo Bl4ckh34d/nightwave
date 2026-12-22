@@ -10,7 +10,6 @@ using Microsoft.Extensions.Logging;
 namespace Nightwave;
 
 internal record TrackCommand(string Direction);
-internal record StudioMessage(string Text);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal record PhoneOptions([property: JsonRequired] string[] Genres, [property: JsonRequired] bool Narrator,
@@ -121,7 +120,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn, Func<Tun
             app.MapPost("/settings", async (PhoneChange change) => Results.StatusCode(await edit(change)));
             app.MapPost("/track", Move);
             app.MapPost("/studio", (StudioMessage note) =>
-                radio.Inbox.TryAdd(note.Text) ? Results.Ok() : Results.BadRequest());
+                radio.Inbox.TryAdd(note.Text, note.Name) ? Results.Ok() : Results.BadRequest());
             app.MapGet("/live.mp3", StreamAudio);
             try { await app.StartAsync(); web = app; }
             catch { await app.DisposeAsync(); throw; }
@@ -163,7 +162,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn, Func<Tun
             seconds = (head?.Frame ?? bus.Frame) / Song.Hz, length = head?.Duration ?? (int)(bus.Now?.Length ?? 0),
             next = next?.Title, nextGenre = next?.Genre,
             host = speaker ?? (radio.Options.Narrator ? radio.Options.Host : null),
-            speaking = speaker != null, status = delayed ? "Ready" : replay ? "Replay" : radio.Fault ?? radio.Status,
+            speaking = speaker != null, status = delayed ? "Ready" : replay ? "Replay" : radio.Fault ?? radio.QueueStatus,
             canGoBack = radio.Running && !radio.Stopping && radio.Bus.CanGoBack,
             messages = radio.Inbox.Count,
             canSkip = radio.Running && !radio.Stopping && bus.Now != null && !bus.Mixing && !bus.Skip,
