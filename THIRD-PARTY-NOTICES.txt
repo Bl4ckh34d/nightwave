@@ -1,3 +1,9 @@
+Source/Genres.txt contains genre names from the MusicBrainz genre catalogue.
+https://musicbrainz.org/genres
+https://musicbrainz.org/doc/MusicBrainz_Database
+The snapshot only includes genre names. It contains no artist tags, ratings or recordings.
+The tempo choices, groupings and music prompts are Nightwave settings.
+
 Nightwave includes NAudio.Core and NAudio.WinMM 2.2.1.
 Copyright (c) Mark Heath 2023.
 

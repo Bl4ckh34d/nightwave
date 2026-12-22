@@ -56,7 +56,7 @@ internal sealed class Radio
     }
     void Remember(Tune t)
     {
-        recent.Enqueue(t);
+        recent.Enqueue(t with { Listener = null });
         while (recent.Count > 5) recent.Dequeue();
     }
     async Task Produce(CancellationToken ct)
@@ -272,7 +272,7 @@ internal sealed class Radio
             VoiceState = "Writing";
             string line;
             try { line = await Host.Write(now, then, host, banter, ct); }
-            catch (Exception e) when (!ct.IsCancellationRequested)
+            catch (Exception e) when (!ct.IsCancellationRequested && then.Listener == null)
             {
                 Paths.Log("Local script fallback " + e.Message);
                 fallback = true;

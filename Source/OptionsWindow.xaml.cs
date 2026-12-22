@@ -11,11 +11,14 @@ namespace Nightwave;
 public partial class OptionsWindow : Window
 {
     internal Settings Result { get; private set; }
-    readonly Dictionary<string, CheckBox> genres = new();
+    readonly HashSet<string> selected;
+    Genre[] matches = [];
+    int page;
     readonly List<TextBox> fields = [];
     internal OptionsWindow(Settings current, bool models = false)
     {
         Result = current;
+        selected = current.Genres.ToHashSet(StringComparer.Ordinal);
         InitializeComponent();
         Height = Math.Min(Height, SystemParameters.WorkArea.Height - 16);
         EnableHost.IsChecked = current.Narrator;
@@ -23,13 +26,6 @@ public partial class OptionsWindow : Window
         Banter.IsChecked = current.ExplicitBanter;
         (current.Male ? Male : Female).IsChecked = true;
         (current.Seconds switch { 0 => RandomLength, 120 => Short, 210 => Long, 270 => Extended, _ => Normal }).IsChecked = true;
-        foreach (var g in Genre.All)
-        {
-            var check = new CheckBox { Content = g.Name, IsChecked = current.Genres.Contains(g.Name) };
-            check.Checked += Changed;
-            check.Unchecked += Changed;
-            genres.Add(g.Name, check);
-        }
         BuildGroups();
         var m = Paths.Models;
         FileField("ACE Music executable", m.Ace);
@@ -70,46 +66,89 @@ public partial class OptionsWindow : Window
     }
     void BuildGroups()
     {
-        foreach (var panel in Groups.Children.OfType<UniformGrid>()) panel.Children.Clear();
-        Groups.Children.Clear();
-        string q = Search.Text.Trim();
+        string q = Genre.Key(Search.Text);
         Watermark.Visibility = q.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var group in Genre.All.Where(x =>
-            (x.Name + " " + x.Group + (x.Name == "Drum & Bass" ? " drum and bass dnb drum n bass" : ""))
-                .Contains(q, StringComparison.OrdinalIgnoreCase)).GroupBy(x => x.Group))
+        bool only = ChosenOnly.IsChecked == true;
+        matches = Genre.All.Where(g => (!only || selected.Contains(g.Name)) && g.Search.Contains(q, StringComparison.Ordinal)).ToArray();
+        AddGenres.Content = q.Length == 0 ? "Select all" : "Add results";
+        AddGenres.IsEnabled = !only && matches.Length > 0;
+        RemoveGenres.Content = q.Length == 0 ? "Clear all" : "Clear results";
+        RemoveGenres.IsEnabled = matches.Length > 0;
+        DrawPage();
+    }
+    void DrawPage()
+    {
+        Groups.Children.Clear();
+        int pages = (matches.Length + Genre.PageSize - 1) / Genre.PageSize;
+        page = Math.Clamp(page, 0, Math.Max(0, pages - 1));
+        PageCount.Text = pages == 0 ? "0 results" : $"{page + 1} / {pages}";
+        BackPage.IsEnabled = page > 0;
+        ForwardPage.IsEnabled = page + 1 < pages;
+        foreach (var group in matches.Skip(page * Genre.PageSize).Take(Genre.PageSize).GroupBy(x => x.Group))
         {
             var head = new TextBlock { Text = group.Key, Foreground = (Brush)FindResource("Amber"), FontWeight = FontWeights.SemiBold, FontSize = 13 };
             Groups.Children.Add(new Border { Child = head, Margin = new(2, 6, 2, 3), Padding = new(3, 4, 0, 4), BorderBrush = (Brush)FindResource("Line"), BorderThickness = new(0, 0, 0, 1) });
             var grid = new UniformGrid { Columns = 3 };
-            foreach (var g in group) grid.Children.Add(genres[g.Name]);
+            foreach (var g in group)
+            {
+                var label = new TextBlock { Text = g.Name, TextTrimming = TextTrimming.CharacterEllipsis };
+                var check = new CheckBox { Content = label, IsChecked = selected.Contains(g.Name), ToolTip = g.Name };
+                AutomationProperties.SetName(check, g.Name);
+                check.Click += (_, _) =>
+                {
+                    if (check.IsChecked == true) selected.Add(g.Name);
+                    else selected.Remove(g.Name);
+                    if (ChosenOnly.IsChecked == true)
+                    {
+                        double offset = Scroll.VerticalOffset;
+                        BuildGroups();
+                        Scroll.ScrollToVerticalOffset(offset);
+                    }
+                    RefreshCount();
+                };
+                grid.Children.Add(check);
+            }
             Groups.Children.Add(grid);
         }
-        if (Groups.Children.Count == 0) Groups.Children.Add(new TextBlock { Text = "No matching genres. Try a different search.", Margin = new Thickness(6, 12, 0, 0) });
+        if (Groups.Children.Count == 0) Groups.Children.Add(new TextBlock { Text = ChosenOnly.IsChecked == true ?
+            "No matching selection. Uncheck Selected only to browse all genres." : "No matching genres. Try a different search.", Margin = new Thickness(6, 12, 0, 0) });
         Scroll.ScrollToTop();
     }
-    void Filter(object sender, TextChangedEventArgs e) { if (Groups != null) BuildGroups(); }
-    void Changed(object sender, RoutedEventArgs e) => RefreshCount();
-    void SetPool(string[] allowed)
+    void Filter(object sender, TextChangedEventArgs e) { if (Groups != null) { page = 0; BuildGroups(); } }
+    void ShowSelected(object sender, RoutedEventArgs e) { page = 0; BuildGroups(); }
+    void Earlier(object sender, RoutedEventArgs e) { page--; DrawPage(); }
+    void Later(object sender, RoutedEventArgs e) { page++; DrawPage(); }
+    void SetMatches(bool add)
     {
-        Search.Clear();
-        foreach (var pair in genres) pair.Value.IsChecked = allowed.Contains(pair.Key);
+        foreach (var g in matches)
+            if (add) selected.Add(g.Name); else selected.Remove(g.Name);
+        BuildGroups();
         RefreshCount();
     }
-    string[] Pool => genres.Where(p => p.Value.IsChecked == true).Select(p => p.Key).ToArray();
+    string[] Pool => Genre.Valid(selected);
     void RefreshCount()
     {
         if (Count == null) return;
-        int n = Pool.Length;
-        Count.Text = $"{n} of {genres.Count} selected";
+        int n = selected.Count;
+        Count.Text = $"{n} of {Genre.All.Length} selected";
         SaveButton.IsEnabled = n > 0;
         Feedback.Text = n == 0 ? "Select at least one genre." :
             ModelsTab.IsChecked == true ? "Paths are stored on this computer." :
             PhoneTab.IsChecked == true ? "The phone player uses 127.0.0.1 on port 17864." : "Changes apply to upcoming tracks.";
         Feedback.Foreground = (Brush)FindResource(n > 0 ? "Soft" : "Alert");
     }
-    void AllClick(object sender, RoutedEventArgs e) => SetPool(genres.Keys.ToArray());
-    void NoneClick(object sender, RoutedEventArgs e) => SetPool([]);
-    void DefaultsClick(object sender, RoutedEventArgs e) => SetPool(Genre.Defaults);
+    void AllClick(object sender, RoutedEventArgs e) => SetMatches(true);
+    void NoneClick(object sender, RoutedEventArgs e) => SetMatches(false);
+    void DefaultsClick(object sender, RoutedEventArgs e)
+    {
+        selected.Clear();
+        selected.UnionWith(Genre.Defaults);
+        ChosenOnly.IsChecked = false;
+        page = 0;
+        Search.Clear();
+        BuildGroups();
+        RefreshCount();
+    }
     async void ShowPage(object sender, RoutedEventArgs e)
     {
         if (StationPage == null) return;

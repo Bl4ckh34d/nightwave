@@ -145,7 +145,8 @@ internal sealed class Mixer(bool recordHistory = false) : ISampleProvider
             pending = secondVoice;
             second = null;
             secondVoice = null;
-            playlist.Add((incoming.FileName, incoming.Track));
+            // Replays load the actual recording. Do not hold listener notes in history.
+            playlist.Add((incoming.FileName, incoming.Track with { Listener = null }));
             if (recordHistory && incoming.FileName.Length > 0)
             {
                 int from = outgoing.Track.Seed, to = incoming.Track.Seed;
@@ -174,7 +175,7 @@ internal sealed class Mixer(bool recordHistory = false) : ISampleProvider
         {
             try
             {
-                var song = following.Track == head.Track ? head : Song.Open(following.File, following.Track);
+                var song = following.Track.Seed == head.Track.Seed ? head : Song.Open(following.File, following.Track);
                 var clip = VoiceArchive.Read(incoming.Track.Seed, song.Track.Seed);
                 lock (gate)
                     if (now == incoming && anchor == head) { next = song; pending = clip; }
@@ -312,7 +313,7 @@ internal sealed class Mixer(bool recordHistory = false) : ISampleProvider
             {
                 now = song; intro = 1200; frame = 0;
                 cursor = playlist.Count;
-                playlist.Add((song.FileName, song.Track));
+                playlist.Add((song.FileName, song.Track with { Listener = null }));
             }
             else if (queue.Next != null) second = song;
             else if (anchor != null) reserved = song;

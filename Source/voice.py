@@ -20,19 +20,26 @@ def render(job):
     torch.manual_seed(job["seed"])
     profile = io.BytesIO(base64.b64decode(job["profile"]))
     cache = model.build_prompt_cache(reference_wav_path=profile)
-    wav, _, _ = model.generate_with_prompt_cache(
+    # Let Vox finish the utterance naturally. A hit on the decoder's stop
+    # guard is an incomplete take and must never be aired or archived.
+    max_seconds = job.get("max_seconds", 60)
+    frame_samples = model.patch_size * model._decode_chunk_size
+    budget = int(max_seconds * model.sample_rate / frame_samples)
+    wav, _, features = model.generate_with_prompt_cache(
         target_text=job["text"], prompt_cache=cache, inference_timesteps=8, cfg_value=2.0,
-        max_len=130, retry_badcase=False)
+        max_len=budget, retry_badcase=False)
+    if features.shape[0] >= budget:
+        raise ValueError("Incomplete speech")
     data = wav.squeeze().float().cpu().numpy()
     rate = model.sample_rate
-    if rate != 48000 or data.ndim != 1 or not (2.0*rate <= len(data) < 18*rate):
+    if rate != 48000 or data.ndim != 1 or not (rate <= len(data) <= max_seconds*rate):
         raise ValueError("Unexpected speech format or length")
     peak = np.max(np.abs(data))
     if peak < 0.004 or not np.isfinite(data).all():
         raise ValueError("Invalid voice signal")
     active = np.flatnonzero(np.abs(data) > .022*peak)
     data = data[max(0,active[0]-4200):active[-1]+7500]
-    if len(data) < rate * 1.8:
+    if len(data) < rate:
         raise ValueError("Empty announcement")
     return finish(data)
 

@@ -118,11 +118,24 @@ static class Review
             await Task.Delay(60);
             if (dialog.Scroll.VerticalOffset < 1) throw new Exception("Scroll");
             Capture(dialog.ShellBoard, Path.Combine(destination, "bottom.png"));
-            var checks = dialog.Groups.Children.OfType<System.Windows.Controls.Primitives.UniformGrid>().SelectMany(x => x.Children.OfType<CheckBox>()).ToArray();
-            foreach (var box in checks) box.IsChecked = false;
+            CheckBox[] Boxes() => dialog.Groups.Children.OfType<System.Windows.Controls.Primitives.UniformGrid>()
+                .SelectMany(x => x.Children.OfType<CheckBox>()).ToArray();
+            void Click(Button b) => b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (Boxes().Length != Genre.PageSize) throw new Exception("First page");
+            Click(dialog.RemoveGenres);
             if (dialog.SaveButton.IsEnabled) throw new Exception("Empty pool");
-            foreach (var box in checks) box.IsChecked = true;
-            if (checks.Length != 96 || !dialog.SaveButton.IsEnabled) throw new Exception("Select all");
+            Click(dialog.AddGenres);
+            Click(dialog.ForwardPage);
+            if (!dialog.BackPage.IsEnabled || Boxes().Any(x => x.IsChecked != true) ||
+                !dialog.Count.Text.StartsWith(Genre.All.Length + " of ") || !dialog.SaveButton.IsEnabled) throw new Exception("Select entire catalogue");
+            dialog.Search.Text = "Zydeco";
+            if (Boxes().Length != 2 || !Boxes().Any(x => x.ToolTip?.ToString() == "Zydeco")) throw new Exception("Last page search");
+            Click(dialog.RemoveGenres);
+            if (!Boxes().All(x => x.IsChecked == false)) throw new Exception("Filtered removal");
+            dialog.Search.Text = "Neue Deutsche Harte";
+            if (Boxes().Length != 1 || Boxes()[0].IsChecked != true) throw new Exception("Accent-free search");
+            dialog.Search.Text = "Zydeco";
+            Click(dialog.AddGenres);
             dialog.Search.Text = "ambient";
             if (dialog.Groups.Children.OfType<System.Windows.Controls.Primitives.UniformGrid>().Sum(g => g.Children.Count) < 3)
                 throw new Exception("Filtered results");

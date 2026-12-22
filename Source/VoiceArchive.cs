@@ -7,6 +7,8 @@ namespace Nightwave;
 // actual outgoing frame at which the crossfade started.
 internal static class VoiceArchive
 {
+    // Bound corrupt files and runaway synthesis, not the editor's word count.
+    public const int MaxSeconds = 60;
     sealed record Transition(int From, int To, string? Host, bool Explicit, int Cue);
     static string Folder => Path.Combine(Paths.Songs, "Announcements");
     static string Index(int to) => Path.Combine(Folder, $"{to}.json");
@@ -59,7 +61,7 @@ internal static class VoiceArchive
             using var wav = new WaveFileReader(Recording(from, to, meta.Host, meta.Explicit));
             if (wav.WaveFormat.Encoding != WaveFormatEncoding.IeeeFloat || wav.WaveFormat.Channels != 1 ||
                 wav.WaveFormat.SampleRate != Song.Hz || wav.WaveFormat.BitsPerSample != 32 ||
-                wav.SampleCount < 1 || wav.SampleCount > Song.Hz * 20) return null;
+                wav.SampleCount < 1 || wav.SampleCount > Song.Hz * MaxSeconds) return null;
             var data = new float[wav.SampleCount];
             var samples = wav.ToSampleProvider();
             int count = 0;

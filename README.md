@@ -10,7 +10,7 @@ Nightwave is a private Windows radio station. While you listen, the local music 
 
 1. Put `Nightwave.exe` in a writable folder. The single-file player includes its .NET runtime and two synthetic voice profiles. The AI models and their engines are separate local installations.
 2. Click the wrench, then **Local models**. Choose the five paths below. Save the settings.
-3. Open **Station**, choose from 96 genres and pick a voice. Press **Play**. On an empty station, the first track takes time to render. On later starts Nightwave plays the newest saved song that matches your selection.
+3. Open **Station**, choose from 2,240 genres and pick a voice. Press **Play**. On an empty station, the first track takes time to render. On later starts Nightwave plays the newest saved song that matches your selection.
 
 ### Listen on Android
 
@@ -38,9 +38,11 @@ Enter an optional **Name** below the player on the PC or phone. Mara or Miles wi
 
 Type your message in English or German. Press **Enter** or **Send**. Try “Play drum and bass about a frozen space station” or “Hi Miles, greetings from Berlin! Which instrument would you take to a desert island?”
 
+Mara and Miles answer in English before introducing the next track. They have different tastes, improvise stories about their fictional lives and can tease you back. Give them a choice or ask several related questions in one message. Each note stands on its own. The length varies with the conversation. A one-minute audio limit guards against runaway speech synthesis.
+
 Nightwave keeps up to eight messages of 240 characters each in the station inbox. Sending a message does not start playback. The next new generation uses one message. Songs already queued or rendering stay in place.
 
-- A music request can override the rotation once. The local text model chooses the closest preset, translates the theme into an English instrumental prompt and writes a brief personal response.
+- A music request can override the rotation once. The local text model picks a genre, translates the theme into an English instrumental prompt and writes a personal response.
 - A greeting or question goes to the host. The random music selection is unchanged. Pure studio messages wait when narration is off. With narration enabled, a message can include both a request and a greeting.
 - Pending names and messages stay on the PC in `%LOCALAPPDATA%\Nightwave\inbox.json`. Other listeners see only the pending count. Replies, including spoken names, are audible to everyone listening and remain in the announcement archive. Nightwave excludes the name field and original message from song metadata.
 
@@ -60,6 +62,10 @@ Check that `acemusic ps --json` can reach the installed service. The player can 
 
 ![Genre pool and host controls](docs/settings.png)
 
+The offline catalogue combines the original 96 presets with 2,232 names from the [MusicBrainz genre list](https://musicbrainz.org/genres). Overlapping names and aliases share a checkbox, giving you 2,240 choices. Updating keeps your saved selection.
+
+- Search across all pages on either player. Try **dnb** or **jazz**. **Add results** and **Clear results** affect all matching pages and leave other selections alone. **Selected only** shows your current rotation. **Original eight** resets it.
+- Each new style gives the music engine a starting tempo and sound. The local text model can refine the tempo and instrumentation. Tracks are instrumental, so results vary for obscure styles and genres defined by vocals.
 - The default rotation covers Techno, Electro, Post-rock, Space Ambient, Trance, Goa Trance, Drum & Bass and Dubstep. The station shuffles the selected pool. Leave a single box checked for a dedicated genre.
 - Clear **Enable narrator** for music-only transitions. Both Mara and Miles use **Explicit banter** by default. Turn it off for clean scripts.
 - Pick a length or choose **Random 2:00–10:00**. At the selected tempo, Nightwave picks a whole number of bars in that range. Fixed lengths round to the nearest allowed bar. The default target is 2:45. Automatic fades and WAV endings use the planned tempo and meter. The model can drift from that grid.

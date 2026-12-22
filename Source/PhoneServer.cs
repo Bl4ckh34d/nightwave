@@ -45,6 +45,8 @@ internal record PhoneChange(PhoneOptions Before, PhoneOptions After)
 internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn, Func<Tune?> preview,
     Func<PhoneChange, Task<int>> edit)
 {
+    // /settings carries both snapshots, including every genre if "Select all" was used.
+    internal const int BodyLimit = 256 * 1024;
     const int Port = 17864;
     public const string Address = "http://127.0.0.1:17864";
     readonly byte[] page = Local.Resource("Phone.html");
@@ -80,7 +82,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn, Func<Tun
             builder.WebHost.ConfigureKestrel(options =>
             {
                 options.AddServerHeader = false;
-                options.Limits.MaxRequestBodySize = 16384;
+                options.Limits.MaxRequestBodySize = BodyLimit;
                 options.Listen(IPAddress.Loopback, Port);
             });
             var app = builder.Build();
@@ -114,7 +116,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn, Func<Tun
             app.MapGet("/settings", () => Results.Json(new
             {
                 current = PhoneOptions.From(radio.Options),
-                genres = Genre.All.Select(g => new { g.Group, g.Name }),
+                genres = Genre.All.Select(g => new { g.Group, g.Name, g.Search }),
                 defaults = Genre.Defaults
             }));
             app.MapPost("/settings", async (PhoneChange change) => Results.StatusCode(await edit(change)));

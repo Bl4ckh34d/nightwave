@@ -91,8 +91,12 @@ internal sealed class ListenerInbox
     }
 }
 
+internal record ReplyContext(string Text, string Host, bool Banter, string Mode, string First, string Second);
+
 internal record ListenerIdea(string Genre, string Theme, string Reply, string Name)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ReplyContext? Context { get; init; }
     public bool Music => Genre != "" || Theme != "";
     public static Tune Prepare(ListenerIdea? idea, Settings settings, string? previous, HashSet<string> used)
     {

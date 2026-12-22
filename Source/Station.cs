@@ -9,9 +9,9 @@ global using System.Globalization;
 
 namespace Nightwave;
 
-internal record Genre(string Group, string Name, int Low, int High, string Sound)
+internal partial record Genre(string Group, string Name, int Low, int High, string Sound)
 {
-    public static readonly Genre[] All =
+    static Genre[] Presets() =>
     [
         new("Original eight", "Techno", 126, 140, "hypnotic four-four kick, rolling sub, metallic rides, shifting resonant synth stabs"),
         new("Original eight", "Electro", 116, 132, "syncopated drum machine breaks, rubbery analog bass and crystalline robot funk sequences"),
@@ -121,8 +121,11 @@ internal record Genre(string Group, string Name, int Low, int High, string Sound
     ];
 
     public static string[] Defaults => All.Take(8).Select(g => g.Name).ToArray();
-    public static string[] Valid(IEnumerable<string>? selected) =>
-        All.Select(x => x.Name).Where(x => selected?.Contains(x) == true).ToArray();
+    public static string[] Valid(IEnumerable<string>? selected)
+    {
+        var set = selected?.ToHashSet(StringComparer.Ordinal);
+        return All.Where(x => set?.Contains(x.Name) == true).Select(x => x.Name).ToArray();
+    }
 }
 
 internal record Settings
@@ -236,7 +239,7 @@ internal record Tune(string Title, string Genre, int Bpm, string Color, string P
 
     public Tune Arrange(int requestedSeconds, Random rng)
     {
-        int beats = Genre == "Math Rock" ? 7 : 4;
+        int beats = Genre == "Math Rock" ? 7 : Genre is "Waltz" or "Slow Waltz" or "Viennese Waltz" or "Mazurka" ? 3 : 4;
         int numerator = beats * 60;
         int min = (120 * Bpm + numerator - 1) / numerator;
         int max = 600 * Bpm / numerator;
@@ -255,7 +258,8 @@ internal record Tune(string Title, string Genre, int Bpm, string Color, string P
     static readonly string[] accent = ["a repeating three-note figure", "a rising and falling motif", "subtle call and response", "a slow harmonic shift", "an echo that becomes a second melody", "a syncopated two-bar pattern", "a slowly evolving counterpoint", "a descending bass figure"];
     public static Tune Pick(Settings s, string? previous, HashSet<string> used)
     {
-        var allowed = Nightwave.Genre.All.Where(g => s.Genres.Contains(g.Name)).ToList();
+        var selected = s.Genres.ToHashSet(StringComparer.Ordinal);
+        var allowed = Nightwave.Genre.All.Where(g => selected.Contains(g.Name)).ToList();
         if (allowed.Count > 1) allowed.RemoveAll(g => g.Name == previous);
         if (allowed.All(g => used.Contains(g.Name))) used.Clear();
         var pool = allowed.Where(g => !used.Contains(g.Name)).ToArray();

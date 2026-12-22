@@ -137,6 +137,11 @@ input[type=search]::placeholder { color: var(--soft) }
 #count { color: var(--mint); font-weight: 600 }
 .pool-buttons { display: grid; grid-template-columns: 1.45fr 1fr 1fr; gap: 4px }
 .pool-buttons button { font-size: 14px; padding: 0 4px }
+.browse { display: flex; align-items: center; gap: 8px; margin-top: 8px }
+.browse label { margin-right: auto; font-size: 14px }
+.browse button { padding: 0 8px; font-size: 14px; min-width: 44px }
+.browse button:disabled, .pool-buttons button:disabled { color: var(--soft); background: var(--ink); cursor: default }
+#pageCount { font-size: 14px; white-space: nowrap; text-align: center; color: var(--phosphor) }
 .group { margin: 16px 0 4px; border-bottom: 1px solid var(--ridge); padding: 0 0 8px; color: var(--amber); font-size: 16px }
 .choices label { padding: 4px 0 }
 .choices label:has(:checked) { color: var(--mint) }
@@ -230,6 +235,12 @@ input[type=search]::placeholder { color: var(--soft) }
             <button type="button" id="all">Select all</button>
             <button type="button" id="none">Clear all</button>
           </div>
+          <div class="browse">
+            <label><input id="chosen" type="checkbox">Selected only</label>
+            <button type="button" id="earlier" aria-label="Previous genre page">Prev</button>
+            <span id="pageCount" aria-live="polite"></span>
+            <button type="button" id="later" aria-label="Next genre page">Next</button>
+          </div>
         </div>
         <div id="groups"></div>
         <p id="empty" hidden>No matching genres. Try another search.</p>
@@ -248,45 +259,32 @@ input[type=search]::placeholder { color: var(--soft) }
 const byId = id => document.getElementById(id);
 const options = byId('options'), editor = byId('editor'), filter = byId('filter');
 let original, all = [], defaults = [], saving = false;
+const chosen = byId('chosen'), pageSize = 96;
+let matches = [], checked = new Set(), page = 0;
 const send = (path, body) => fetch(path, {
     method:'POST', headers:{'Content-Type':'application/json','X-Nightwave':'settings'},
     body:JSON.stringify(body), signal:AbortSignal.timeout(12000)
 });
-function selected() { return all.filter(item => item.box.checked).map(item => item.name); }
+function selected() { return all.filter(item => checked.has(item.name)).map(item => item.name); }
 function count() {
-    const size = selected().length;
+    const size = checked.size;
     byId('count').textContent = size + ' of ' + all.length;
     byId('save').disabled = !size || saving || editor.disabled;
     byId('voices').disabled = byId('banter').disabled = !byId('narrator').checked;
     byId('message').textContent = size ? '' : 'Select at least one genre.';
 }
-function search() {
-    const q = filter.value.toLowerCase().trim();
-    for (const item of all) item.box.parentElement.hidden = !item.key.includes(q);
-    for (const group of byId('groups').children)
-        group.hidden = !group.querySelector('label:not([hidden])');
-    byId('empty').hidden = all.some(item => !item.box.parentElement.hidden);
-    const scroller = byId('scroll');
-    scroller.scrollTop = Math.min(scroller.scrollTop, document.querySelector('.pool').offsetTop);
-}
-function select(names) {
-    for (const item of all) item.box.checked = names.includes(item.name);
-    filter.value = '';
-    search();
-    count();
-}
-function fill(data) {
-    original = data.current;
-    all = [];
-    defaults = data.defaults;
-    byId('narrator').checked = original.narrator;
-    byId('banter').checked = original.explicitBanter;
-    byId(original.male ? 'miles' : 'mara').checked = true;
-    byId('seconds').value = original.seconds;
+function drawPage(resetScroll = true) {
+    const pages = Math.ceil(matches.length / pageSize);
+    page = Math.max(0,Math.min(page,pages-1));
+    byId('earlier').disabled = page === 0;
+    byId('later').disabled = page+1 >= pages;
+    byId('pageCount').textContent = pages ? (page+1) + ' / ' + pages : '0 / 0';
+    byId('empty').hidden = matches.length > 0;
+    byId('empty').textContent = chosen.checked ? 'No matches. Turn off Selected only to browse all genres.' : 'No matches. Try another search.';
     const groups = byId('groups');
     groups.replaceChildren();
     let last, grid;
-    for (const {group,name} of data.genres) {
+    for (const {group,name} of matches.slice(page*pageSize,(page+1)*pageSize)) {
         if (group !== last) {
             const section = document.createElement('section'), heading = document.createElement('h3');
             heading.textContent = last = group;
@@ -298,11 +296,51 @@ function fill(data) {
         }
         const label = document.createElement('label'), box = document.createElement('input');
         box.type = 'checkbox';
+        box.checked = checked.has(name);
+        box.onchange = () => {
+            if (box.checked) checked.add(name); else checked.delete(name);
+            if (chosen.checked) search(false);
+            count();
+        };
         label.append(box,name);
         grid.append(label);
-        const aliases = name === 'Drum & Bass' ? ' dnb drum and bass drum n bass' : '';
-        all.push({name,box,key:(name+' '+group+aliases).toLowerCase()});
     }
+    if (resetScroll) {
+        const scroller = byId('scroll');
+        scroller.scrollTop = Math.min(scroller.scrollTop, document.querySelector('.pool').offsetTop);
+    }
+}
+function search(reset = true) {
+    if (reset) page = 0;
+    const q = filter.value.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'')
+        .replaceAll('&',' and ').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+    matches = all.filter(g => (!chosen.checked || checked.has(g.name)) && g.search.includes(q));
+    byId('all').textContent = q ? 'Add results' : 'Select all';
+    byId('none').textContent = q ? 'Clear results' : 'Clear all';
+    byId('all').disabled = chosen.checked || !matches.length;
+    byId('none').disabled = !matches.length;
+    drawPage(reset);
+}
+function select(names) {
+    checked = new Set(names);
+    chosen.checked = false;
+    filter.value = '';
+    search();
+    count();
+}
+function selectMatches(add) {
+    for (const {name} of matches) { if (add) checked.add(name); else checked.delete(name); }
+    search(false);
+    count();
+}
+function fill(data) {
+    original = data.current;
+    all = data.genres;
+    defaults = data.defaults;
+    byId('narrator').checked = original.narrator;
+    byId('banter').checked = original.explicitBanter;
+    byId(original.male ? 'miles' : 'mara').checked = true;
+    byId('seconds').value = original.seconds;
     editor.disabled = false;
     select(original.genres);
     byId('scroll').scrollTop = 0;
@@ -323,10 +361,13 @@ async function loadOptions() {
 byId('settings').onclick = byId('reload').onclick = loadOptions;
 byId('cancel').onclick = byId('close').onclick = () => options.close();
 byId('defaults').onclick = () => select(defaults);
-byId('all').onclick = () => select(all.map(item => item.name));
-byId('none').onclick = () => select([]);
+byId('all').onclick = () => selectMatches(true);
+byId('none').onclick = () => selectMatches(false);
+byId('earlier').onclick = () => { page--; drawPage(); };
+byId('later').onclick = () => { page++; drawPage(); };
+chosen.onchange = () => search();
 editor.onchange = count;
-filter.oninput = search;
+filter.oninput = () => search();
 filter.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); filter.blur(); } };
 byId('program').onsubmit = async event => {
     event.preventDefault();

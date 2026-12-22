@@ -8,6 +8,27 @@ static void Check(bool condition, string label)
     Console.WriteLine("PASS " + label);
 }
 
+if (args is ["--reply", var presenter, var questionText, ..])
+{
+    Paths.Models = Models.Load();
+    var sample = new StudioMessage(questionText, "Alex");
+    bool explicitMode = !args.Contains("--clean");
+    var reply = await Host.Interpret(sample, presenter, explicitMode, CancellationToken.None);
+    Console.WriteLine(JsonSerializer.Serialize(reply));
+    if (args.Contains("--text-only")) return;
+    var lastTrack = new Tune("Open Sky", "Space Ambient", 68, "spacious", "gliding pads", 802);
+    var newTrack = new Tune("Glass Arcade", "Techno", 136, "tense", "dry kick and bass", 803) { Listener = reply };
+    var script = await Host.Write(lastTrack, newTrack, presenter, explicitMode, CancellationToken.None);
+    Console.WriteLine(script);
+    Check(Host.CheckLine(script, lastTrack, newTrack, explicitMode) == "", "reply survives the transition");
+    if (args.Contains("--speak"))
+    {
+        var samples = await Host.Speak(script, presenter, explicitMode, newTrack, CancellationToken.None);
+        Console.WriteLine($"{presenter}: {samples.Length / 48000d:F1} seconds, peak {samples.Max(Math.Abs):F2}");
+    }
+    return;
+}
+
 if (args is ["--listener", var hostName, var listenerText, ..] && args.Length <= 4)
 {
     Paths.Models = Models.Load();
@@ -133,12 +154,34 @@ if (args is ["--mix", var folder, var voiceFile, var target])
 }
 
 var initial = new Settings();
-Check(Genre.All.Length == 96 && initial.Genres.Length == 8 && Genre.Valid(initial.Genres).Length == 8, "genre defaults");
-Check(Genre.All.Select(g => g.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 96 &&
-    Genre.All.All(g => g.Low <= g.High && g.Sound.Length > 20), "96 unique genre presets with tempo and prompt");
+Check(Genre.All.Length >= 2232 && initial.Genres.Length == 8 && Genre.Valid(initial.Genres).Length == 8, "full catalogue with the original eight defaults");
+Check(Genre.All.Select(g => g.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() == Genre.All.Length &&
+    Genre.All.All(g => g.Low <= g.High && g.Sound.Length > 20 && g.Name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0),
+    "unique genre presets with tempo, usable filenames and prompts");
+Console.WriteLine($"Catalogue size {Genre.All.Length}");
+if (args is ["--genres"])
+{
+    Console.WriteLine(JsonSerializer.Serialize(Genre.All.Select(g => new { g.Name, g.Group, g.Search }), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+    return;
+}
+var sourceGenres = Encoding.UTF8.GetString(Local.Resource("Genres.txt")).Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+Check(sourceGenres.Length == 2232 && sourceGenres.All(g => Genre.Resolve(g) != null), "every MusicBrainz entry resolves offline");
+Check(Genre.Resolve("drum and bass")?.Name == "Drum & Bass" && Genre.Resolve("Liquid Funk")?.Name == "Liquid DnB" &&
+    Genre.Resolve("K-pop")?.Name == "K-Pop" && Genre.Resolve("Neue Deutsche Harte")?.Name == "Neue Deutsche Härte", "genre aliases and accent-free search");
+Check(Genre.Hints("Bitte spiel Bossa Nova oder Deep Techno").Contains("Bossa Nova") &&
+      Genre.Hints("Bitte spiel Bossa Nova oder Deep Techno").Length < 800, "a bounded list of relevant genres reaches Gemma");
+Check(Genre.Resolve("Bluegrass")!.Sound.Contains("banjo") && Genre.Resolve("Speedcore")!.Low >= 170 &&
+    Genre.Resolve("Waltz")!.Name == "Waltz", "catalogue includes style-specific sounds and tempos");
 Check(initial.Narrator && !initial.Male, "female default");
 Check(initial.Compact && initial.ExplicitBanter, "compact, explicit default for existing stations");
 var template = new Tune("Test Run", "Techno", 128, "", "", 10);
+var classic = template.Arrange(165, new Random(1));
+var sambaTune = (template with { Genre = "Samba" }).Arrange(165, new Random(1));
+var arrangedSamba = Host.AdjustTempo(sambaTune, "108");
+Check(Host.AdjustTempo(classic, "180") == classic && Host.AdjustTempo(sambaTune, "400") == sambaTune &&
+    arrangedSamba.Bpm == 108 && Math.Abs(arrangedSamba.RenderSeconds() - sambaTune.RenderSeconds()) < 1.2,
+    "director can refine a catalogue tempo on whole bars while preserving the original presets");
+Check((template with { Genre = "Waltz" }).Arrange(120, new Random()).BeatsPerBar == 3, "waltzes use three beats per bar");
 var rng = new Random(697);
 Check(template.Arrange(120, rng).Bars == 64 && template.Arrange(120, rng).RenderSeconds() == 120,
       "128 BPM gives 64 bars in two minutes");
@@ -156,7 +199,7 @@ foreach (var genre in Genre.All)
                 Math.Abs(t.FramesForBars(t.Bars) - exact * Song.Hz) > .500001)
                 throw new Exception("Bar alignment " + genre.Name + " at " + bpm);
         }
-Check(true, "full bars and ACE budget across all 96 genres");
+Check(true, "full bars and ACE budget across all genres");
 // Regression: an ACE take finished after 66 bars at 135 BPM (117.33s).
 // A two-minute minimum requires 68 bars at that tempo.
 var early = (template with { Bpm = 135 }).Arrange(120, rng);
@@ -206,13 +249,13 @@ for (int n = 0; n < 24; n++)
 Check(seen.Count == 8, "three shuffle cycles without repeats");
 var everything = initial with { Genres = Genre.All.Select(g => g.Name).ToArray() };
 var rotation = new HashSet<string>();
-for (int n = 0; n < 96; n++)
+for (int n = 0; n < Genre.All.Length; n++)
 {
     var pick = Tune.Pick(everything, previous, rotation);
     if (!rotation.Add(pick.Genre) || pick.Genre == previous) throw new Exception("Full pool shuffle");
     previous = pick.Genre;
 }
-Check(Genre.Valid(rotation).Length == 96, "all 96 presets appear in one complete rotation");
+Check(Genre.Valid(rotation).Length == Genre.All.Length, "every genre appears once per complete rotation");
 var solo = initial with { Genres = ["Space Ambient"], Male = true, Narrator = false };
 Check(Tune.Pick(solo, "Space Ambient", seen).Genre == "Space Ambient", "single-genre rotation");
 const int hz = Song.Hz;
@@ -416,6 +459,10 @@ Check(ApplyRemote(edit, onPc with { Narrator = false }, out _) == 409 &&
       ApplyRemote(edit, onPc with { Volume = 43 }, out var localVolume) == 200 && localVolume.Volume == 43,
       "detect concurrent station edits while allowing volume changes");
 var jsonOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+var fullOptions = PhoneOptions.From(everything);
+var largeEdit = new PhoneChange(fullOptions, fullOptions with { Male = true });
+Check(JsonSerializer.SerializeToUtf8Bytes(largeEdit, jsonOptions).Length <= PhoneServer.BodyLimit &&
+    largeEdit.Apply(everything, out var complete) == 200 && complete.Genres.Length == Genre.All.Length, "phone can save the entire catalogue twice");
 var request = JsonSerializer.Serialize(new PhoneChange(original, edit), jsonOptions);
 var roundTrip = JsonSerializer.Deserialize<PhoneChange>(request, jsonOptions);
 Check(!request.Contains("volume") && !request.Contains("phoneEnabled") &&
@@ -480,6 +527,43 @@ try
     Check(normal.Genre == "Space Ambient" && !normal.Prompt.Contains("Robin") &&
         !JsonSerializer.Serialize(normal).Contains("Robin"), "greetings stay out of music prompts and song metadata");
     Check(Host.ShortIntro(template, normal, "Mara", true).Contains("Robin"), "listener response survives script fallback");
+    string story = "Alex, I love empty train stations just before sunrise. I hate people who put their feet on the seats. " +
+        "Dinner was cold noodles straight from the carton. I ate them in the booth and managed to drop a mushroom on the fader.";
+    var longIdea = new ListenerIdea("", "", story, "Alex");
+    var chat = normal with { Title = "Midnight Pool", Listener = longIdea };
+    string detailed = Host.ShortIntro(template, chat, "Mara", true);
+    Check(Host.CheckLine(detailed, template, chat, true) == "" && detailed.Contains(story),
+          "a multi-part answer can exceed the old word and character limits");
+    var quiet = template with { Title = "After Rain", Genre = "Ambient", Bpm = 70 };
+    var slow = normal with { Title = "Blue Water", Listener = null };
+    Check(Host.CheckLine("After Rain. Now, Blue Water.", quiet, slow, false) == "",
+          "short transitions do not need padding");
+    Check(Host.ParseNote(JsonSerializer.Serialize(new { kind = "studio", name = "Alex", reply = story })).Reply == story,
+          "listener response stays intact beyond the old JSON field length");
+    Check(Host.ReplyIssue("choice", "Good question, Alex!", "chocolate", "vanilla", true) != "" &&
+          Host.ReplyIssue("choice", "That's a sweet dilemma for the dancefloor.", "chocolate", "vanilla", true) != "" &&
+          Host.ReplyIssue("choice", "Chocolate. The darker the better.", "chocolate", "vanilla", true) == "",
+          "an either-or question needs a pick");
+    Check(Host.ReplyIssue("roast", "Ouch, rough feedback. We'll keep the beats cooking.", "", "", true) != "" &&
+          Host.ReplyIssue("roast", "Even your kettle has a better sense of timing.", "", "", true) == "",
+          "a roast should get a comeback instead of customer service");
+    Check(Host.ReplyIssue("personal", "I'm mostly here to spin tunes!", "", "", true) != "" &&
+          Host.ReplyIssue("personal", story, "", "", false) == "" &&
+          Host.ReplyIssue("question", "Good question!", "", "", true) != "",
+          "deflections cannot substitute for a personal reply");
+    Check(Host.ReplyIssue("roast", "My toaster has better fucking timing than you.", "", "", false) != "",
+          "clean mode checks listener replies too");
+    var inferred = Host.ParseNote("""{"kind":"studio","name":"Sam","reply":"Hey LISTENER, it's chocolate!"}""");
+    Check(inferred.Reply == "Hey Sam, it's chocolate!", "a name inferred from a message replaces the spoken placeholder");
+    var anonymous = Host.ParseNote("""{"kind":"studio","name":"Mara","reply":"Chocolate, LISTENER!"}""");
+    Check(!anonymous.Reply.Contains("LISTENER") && anonymous.Name == "", "no placeholders or DJ names in anonymous replies");
+    var personal = longIdea with { Context = new("private studio note", "Mara", true, "personal", "", "") };
+    var personalSlot = chat with { Listener = personal };
+    var spoken = await Host.Write(template, personalSlot, "Mara", true, CancellationToken.None);
+    Check(spoken.StartsWith(story) && spoken.IndexOf(template.Title) < spoken.IndexOf(personalSlot.Title),
+          "the host finishes the answer before naming the two tracks");
+    Check(!JsonSerializer.Serialize(personal).Contains("private studio note") && !JsonSerializer.Serialize(personalSlot).Contains("Alex"),
+          "live reply context stays out of serialized song data");
     solo = solo with { Seconds=0, Compact=false, ExplicitBanter=false, PhoneEnabled=true };
     solo.Save();
     var read = Settings.Load();
@@ -493,6 +577,17 @@ try
     var c = new Song(two.Track with { Seed = 3 }, two.Pcm, "c.wav");
     var d = new Song(one.Track with { Seed = 4 }, one.Pcm, "d.wav");
     var originalPcm = Enumerable.Repeat(.234567f, hz * 6).ToArray();
+    var extended = new Announcement(4, 5, "Miles", Enumerable.Repeat(.16f, hz * 24).ToArray());
+    VoiceArchive.Save(extended);
+    Check(VoiceArchive.Read(4, 5)?.Data.SequenceEqual(extended.Data) == true, "long voice breaks survive archiving");
+    var longerMix = new Mixer();
+    longerMix.Load(a);
+    longerMix.Load(d);
+    longerMix.Narrate(extended with { From = 1, To = 4 });
+    for (int s = 0; s < 37; s++) longerMix.Read(audio, 0, audio.Length);
+    Check(longerMix.State.Speaking == "Miles" && longerMix.State.Now == d, "speech still on air after 20 seconds");
+    for (int s = 0; s < 4; s++) longerMix.Read(audio, 0, audio.Length);
+    Check(!longerMix.State.Mixing && longerMix.State.Speaking == null, "extended speech ends with clean handoff");
     var clip = new Announcement(1, 2, "Mara", originalPcm.ToArray());
     VoiceArchive.Save(clip);
     replay.Load(a); replay.Load(b); replay.Narrate(clip);
