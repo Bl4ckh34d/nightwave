@@ -9,6 +9,7 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Compile Include="../Source/PhoneServer.cs" />
+    <Compile Include="../Source/VoiceArchive.cs" />
     <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
     <Compile Include="../Source/Station.cs;../Source/Song.cs;../Source/Studio.cs;../Source/Mixer.cs;../Source/Radio.cs" />
     <EmbeddedResource Include="../Source/Mara.wav;../Source/Miles.wav;../Source/voice.py">

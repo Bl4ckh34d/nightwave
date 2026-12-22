@@ -265,6 +265,7 @@ bus.Clear();
 Run(1);
 Check(audio.All(x => x == 0), "stop");
 Check(!initial.PhoneEnabled, "phone player requires opt-in");
+bus.Apply(initial);
 bus.Load(one);
 bus.Load(two);
 bus.Pause(true);
@@ -329,6 +330,28 @@ await PhoneServer.SendBuffered(new MemoryStream(encoded), (data, ct) =>
 }, CancellationToken.None);
 Check(packets[0] >= 144000 && packets.Skip(1).All(n => n <= 6000), "six seconds sent before live MP3 playback");
 Check(received.SequenceEqual(encoded), "MP3 byte order and final partial block preserved");
+var onPc = initial with { Volume = 71, PhoneEnabled = true, Compact = false };
+var original = PhoneOptions.From(onPc);
+var edit = original with { Genres = ["Psychill", "Acid Techno"], Male = true, ExplicitBanter = false, Seconds = 0 };
+int ApplyRemote(PhoneOptions options, Settings local, out Settings changed) =>
+    new PhoneChange(original, options).Apply(local, out changed);
+Check(ApplyRemote(edit, onPc, out var remoteSettings) == 200 && remoteSettings.Male &&
+      !remoteSettings.ExplicitBanter && remoteSettings.Seconds == 0 &&
+      remoteSettings.Genres.SequenceEqual(new[] { "Acid Techno", "Psychill" }), "phone edits the shared rotation, host and length");
+Check(!remoteSettings.Compact && remoteSettings.Volume == 71 && remoteSettings.PhoneEnabled,
+    "phone leaves desktop preferences and server alone");
+Check(ApplyRemote(edit with { Genres = [] }, onPc, out _) == 400 &&
+      ApplyRemote(edit with { Genres = ["Unknown"] }, onPc, out _) == 400 &&
+      ApplyRemote(edit with { Genres = ["Techno", "Techno"] }, onPc, out _) == 400 &&
+      ApplyRemote(edit with { Seconds = 123 }, onPc, out _) == 400, "reject invalid phone settings");
+Check(ApplyRemote(edit, onPc with { Narrator = false }, out _) == 409 &&
+      ApplyRemote(edit, onPc with { Volume = 43 }, out var localVolume) == 200 && localVolume.Volume == 43,
+      "detect concurrent station edits while allowing volume changes");
+var jsonOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+var request = JsonSerializer.Serialize(new PhoneChange(original, edit), jsonOptions);
+var roundTrip = JsonSerializer.Deserialize<PhoneChange>(request, jsonOptions);
+Check(!request.Contains("volume") && !request.Contains("phoneEnabled") &&
+    roundTrip?.Apply(onPc, out _) == 200, "phone settings JSON round trip");
 var temp = Directory.CreateTempSubdirectory("Nightwave-Checks-");
 try
 {
@@ -338,9 +361,68 @@ try
     var read = Settings.Load();
     Check(read.Male && !read.Narrator && read.Genres.SequenceEqual(solo.Genres), "settings persisted");
     Check(read.Seconds==0 && !read.Compact && !read.ExplicitBanter && read.PhoneEnabled, "random length, size, phone and banter persisted");
+    Paths.Songs = temp.FullName;
+    var replay = new Mixer();
+    replay.Apply(initial);
+    var a = new Song(one.Track, one.Pcm, "a.wav");
+    var b = new Song(two.Track, two.Pcm, "b.wav");
+    var c = new Song(two.Track with { Seed = 3 }, two.Pcm, "c.wav");
+    var d = new Song(one.Track with { Seed = 4 }, one.Pcm, "d.wav");
+    var originalPcm = Enumerable.Repeat(.234567f, hz * 6).ToArray();
+    var clip = new Announcement(1, 2, "Mara", originalPcm.ToArray());
+    VoiceArchive.Save(clip);
+    replay.Load(a); replay.Load(b); replay.Narrate(clip);
+    void Advance(int seconds)
+    {
+        for (int n = 0; n < seconds; n++) replay.Read(audio, 0, audio.Length);
+    }
+    Advance(41);
+    await replay.FinishWrites();
+    var savedClip = VoiceArchive.Read(1, 2);
+    Check(savedClip != null && savedClip.Data.SequenceEqual(originalPcm) && savedClip.Cue == 32 * hz,
+        "lossless voice, song pair and automatic cue survive playback");
+    Check(VoiceArchive.Read(2, 1) == null, "no narration for a reversed or unrelated pair");
+    replay.Load(c);
+    Advance(40);
+    await replay.FinishWrites();
+    replay.Load(d);
+    Check(replay.State.Now == c && replay.CanGoBack, "live program has history");
+    Check(await replay.Previous((f,t) => b) && await replay.Previous((f,t) => a) && !replay.CanGoBack,
+        "two previous jumps reach the first song");
+    Check(replay.State.Now == a && replay.State.Next == b && replay.Production.Now == c &&
+        replay.Production.Next == d && replay.State.HasBreak, "rewind parks the live queue");
+    Advance(32);
+    Check(replay.State.Now == a && replay.State.Speaking == null,"replay waits for the original sample");
+    Advance(1);
+    Check(replay.State.Now == b && replay.State.Speaking == "Mara", "same announcement at the same transition");
+    await replay.FinishWrites();
+    Advance(45);
+    Check(replay.State.Now == c && replay.State.Next == d && !replay.Replaying, "replay rejoins the live queue");
+    Check(await replay.Previous((f,t) => b) && await replay.Previous((f,t) => a) &&
+        replay.State.HasBreak, "a second rewind keeps the same clip");
+    replay.Clear();
+    await replay.FinishWrites();
+    var fresh = new Mixer();
+    fresh.Apply(initial with { Male = true });
+    fresh.SeedHistory(VoiceArchive.Earlier([(c.FileName, c.Track), ("unused.wav", d.Track),
+        (b.FileName, b.Track), (a.FileName, a.Track)], 0));
+    fresh.Load(c);
+    Check(await fresh.Previous((f, t) => t == b.Track ? b : throw new Exception()) &&
+          await fresh.Previous((f, t) => t == a.Track ? a : throw new Exception()) && fresh.State.HasBreak,
+          "startup follows the aired order across unused songs and reloads the recorded voice");
+    for (int n = 0; n < 33; n++) fresh.Read(audio, 0, audio.Length);
+    Check(fresh.State.Speaking == "Mara", "replay uses the recorded speaker even after changing hosts");
+    fresh.Clear();
+    await fresh.FinishWrites();
 }
 finally
 {
+    var clips = Path.Combine(temp.FullName, "Announcements");
+    if (Directory.Exists(clips))
+    {
+        foreach (var file in Directory.GetFiles(clips)) File.Delete(file);
+        Directory.Delete(clips, false);
+    }
     if (File.Exists(Paths.SettingsFile)) File.Delete(Paths.SettingsFile);
     temp.Delete(false);
 }

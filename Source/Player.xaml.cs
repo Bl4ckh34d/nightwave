@@ -14,7 +14,7 @@ public partial class Player : Window
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(41) };
     WaveOutEvent? device;
     volatile Tune? preview;
-    bool adjusting, closing, canClose;
+    bool adjusting, closing, canClose, editing;
     int beforeMute = 45, lastUpdate;
     string? outputFailure;
     public Player()
@@ -25,7 +25,7 @@ public partial class Player : Window
             if (closing || Station.Stopping || !Station.Options.PhoneEnabled) return false;
             Begin(phoneOnly: true);
             return Station.Running && device != null;
-        }), () => preview);
+        }), () => preview, change => Dispatcher.InvokeAsync(() => SaveFromPhone(change)).Task);
         InitializeComponent();
         ApplySize();
         Volume.Value = Station.Options.Volume;
@@ -35,6 +35,22 @@ public partial class Player : Window
         RefreshUI();
         timer.Start();
         Loaded += async (_, _) => await ConfigurePhone();
+    }
+    int SaveFromPhone(PhoneChange change)
+    {
+        if (closing || Station.Stopping || !Station.Options.PhoneEnabled) return 503;
+        if (editing) return 409;
+        int code = change.Apply(Station.Options, out var settings);
+        if (code != 200) return code;
+        try
+        {
+            settings.Save();
+            Station.Update(settings);
+            RefreshPreview();
+            RefreshUI();
+            return 200;
+        }
+        catch (Exception ex) { Paths.Log("Phone settings " + ex.Message); return 500; }
     }
     async Task ConfigurePhone()
     {
@@ -136,7 +152,8 @@ public partial class Player : Window
         var song = bus.Now;
         var t = song?.Track ?? preview;
         var running = Station.Running && !Station.Stopping;
-        var hint = Station.Upcoming;
+        var replay = Station.Bus.Replaying;
+        var hint = replay ? null : Station.Upcoming;
         var next = bus.Next?.Track ?? hint;
         bool onAir = running && song != null;
         Clock.Show(bus.Frame / Song.Hz);
@@ -173,11 +190,21 @@ public partial class Player : Window
         NarratorState.Text = !s.Narrator ? "Off" : bus.Speaking != null ? $"{bus.Speaking}   /   On air" :
             s.Host + "   /   " + (!string.IsNullOrEmpty(Station.VoiceState) ? Station.VoiceState : s.Male ? "Male" : "Female");
         NarratorState.Foreground = (Brush)FindResource(bus.Speaking != null ? "Amber" : "Text");
+        if (replay)
+        {
+            NextState.Text = "Replay";
+            NextState.ToolTip = NextState.Text;
+            NextName.Text = next?.Title ?? "Loading saved track";
+            NextName.ToolTip = NextName.Text;
+            if (s.Narrator && bus.Speaking == null)
+                NarratorState.Text = bus.HasBreak ? "Saved intro" : "Music only";
+        }
         Pool.Text = $"{s.Genres.Length} {(s.Genres.Length == 1 ? "genre" : "genres")} in rotation";
         adjusting = true;
         if (!Position.IsMouseCaptureWithin) Position.Value = song != null ? 1000d * bus.Frame / song.Frames : 0;
         adjusting = false;
-        Position.IsEnabled = Restart.IsEnabled = onAir && !bus.Mixing;
+        Position.IsEnabled = onAir && !bus.Mixing;
+        Previous.IsEnabled = onAir && Station.Bus.CanGoBack;
         Pause.IsEnabled = running && !bus.Paused;
         Skip.IsEnabled = onAir && !bus.Mixing && !bus.Skip;
         Stop.IsEnabled = running;
@@ -197,7 +224,11 @@ public partial class Player : Window
         RefreshPreview();
         RefreshUI();
     }
-    void RestartClick(object sender, RoutedEventArgs e) { Station.Bus.Seek(0); RefreshUI(); }
+    async void PreviousClick(object sender, RoutedEventArgs e)
+    {
+        await Station.Bus.Previous();
+        RefreshUI();
+    }
     void SkipClick(object sender, RoutedEventArgs e) { Station.Bus.Skip(); RefreshUI(); }
     void VolumeChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
@@ -220,7 +251,11 @@ public partial class Player : Window
     async void OptionsClick(object sender, RoutedEventArgs e)
     {
         var dialog = new OptionsWindow(Station.Options, Station.Fault != null) { Owner = this };
-        if (dialog.ShowDialog() == true)
+        editing = true;
+        bool saved;
+        try { saved = dialog.ShowDialog() == true; }
+        finally { editing = false; }
+        if (saved)
         {
             Station.Update(dialog.Result);
             RefreshPreview();
@@ -235,8 +270,9 @@ public partial class Player : Window
             if (Station.Running && !Station.Bus.State.Paused) PauseClick(sender, e); else Begin();
         }
         else if (e.Key == Key.N && Skip.IsEnabled) SkipClick(sender, e);
+        else if (e.Key == Key.P && Previous.IsEnabled) PreviousClick(sender, e);
         else if (e.Key == Key.M) MuteClick(sender, e);
-        else if (e.Key == Key.Home && Restart.IsEnabled) RestartClick(sender, e);
+        else if (e.Key == Key.Home && Position.IsEnabled) { Station.Bus.Seek(0); RefreshUI(); }
         else if (e.Key == Key.O && Keyboard.Modifiers == ModifierKeys.Control) OpenSongs(sender, e);
         else if (e.Key == Key.D && Keyboard.Modifiers == ModifierKeys.Control) SwitchSize();
         else if (e.Key == Key.OemComma && Keyboard.Modifiers == ModifierKeys.Control) OptionsClick(sender, e);

@@ -24,7 +24,9 @@ The browser receives the same stereo mix, host and crossfades as the PC. A six-s
    tailscale serve --bg --https=8443 http://127.0.0.1:17864
    ```
 
-4. Keep the PC awake and Nightwave open. In **Settings → Phone**, copy the link. Open it in your Android browser and tap **Play**. Bookmark it or add it to the home screen. Anyone with access to that Tailscale address can listen and start generation. There is no additional app login.
+4. Keep the PC awake and Nightwave open. In **Settings → Phone**, copy the link. Open it in your Android browser and tap **Play**. Bookmark it or add it to the home screen. Anyone with access to that Tailscale address can listen, change tracks and edit the station. There is no additional app login.
+
+The phone wrench opens the same genre pool, length and narrator settings. Changes apply to the station for everyone. Close the settings window on the desktop before saving from a phone. If someone else has edited the station, reload the latest selection first. Model locations, the server switch and desktop volume stay on the PC.
 
 Opening the page shows the station without starting playback. **Play** joins the station at its current position. Phone volume is independent. If the desktop is paused or stopped, starting the stream leaves the PC speakers quiet. The browser offers media controls on supported devices. Up to four streams can run at once, each using a temporary 192 kbps stereo MP3 encoder.
 
@@ -60,19 +62,21 @@ Check that `acemusic ps --json` can reach the installed service. The player can 
 | --- | --- |
 | Space | Play or pause |
 | Home | Restart the current song |
+| P | Go back one saved song. Repeat to step further back |
 | N | Crossfade to the next song as soon as it is ready |
 | M | Mute or restore the player volume |
 | Ctrl+D | Switch between compact and full size, also available by double-clicking the title bar |
 | Ctrl+, | Open settings |
 | Ctrl+O | Open the Songs folder |
 
-The position bar seeks within the current track for everyone. **Stop** ends all streams and cancels work in progress. Closing the player saves its volume and size.
+The position bar seeks within the current track for everyone. **Previous** and **Next** work on both players. The phone hears changes after its buffered audio. Previous loads the earlier song, then plays forward through the saved transitions until the live queue resumes. The producer keeps one upcoming pair ready. **Stop** ends all streams and cancels work in progress. Closing the player saves its volume and size.
 
 ## Files and troubleshooting
 
 - Finished music stays in `Songs` next to the executable. Each 48 kHz stereo WAV includes a small `nwav` metadata chunk with the title, requested genre, tempo, creative notes and seed. Copy the whole file to keep those notes. The folder grows over time. New rendering pauses below 1 GB of free space on the song drive.
 - Nightwave tapers the last half beat to avoid clicks. If ACE finishes slightly early, the player can repeat a few complete bars inside the song to retain its outro. Much earlier endings can shorten a track. Existing WAVs remain unchanged.
-- Narration is mixed in memory and cleared after playback. With the phone player enabled, up to about six seconds of the stereo mix stay in RAM for delayed playback, including across pauses. The two short, reusable synthetic voice profiles are part of the app.
+- `Songs/Announcements` holds the processed 48 kHz mono voice recordings and small JSON files linking the two songs and the automatic transition frame. Keep the whole folder with the songs. Replay uses the recorded host even if a different host is selected now. Turning off narration silences saved breaks. Clean mode skips old explicit breaks. A manual skip leaves the full track available for later listening.
+- Earlier releases saved only music. Songs without a matching recording crossfade without speech. With the phone player enabled, roughly six seconds of stereo stay in RAM, including across pauses. The two reusable synthetic voice profiles are bundled.
 - Settings, machine-specific paths and a bounded log live under `%LOCALAPPDATA%\Nightwave`. Use **Local models → Open local settings and logs** for diagnostics.
 - If ACE is unavailable, check its service and model installation. Nightwave retries automatically. An interrupted or failed export can leave a session in ACE for recovery.
 
@@ -82,8 +86,11 @@ Use Windows x64 with a .NET SDK that can build WPF for .NET 8. Run `./build.ps1`
 
 ```powershell
 dotnet run --project Tests/Checks.csproj -c Release
+python -B Tests/voice_levels.py
 dotnet publish Source/Nightwave.csproj -c Release -o .
 ```
+
+The optional Python audio test uses NumPy. It checks voice level, peak margin and noise attenuation without loading a model.
 
 To exercise a live station with configured models and a muted audio device, run `dotnet run --project Tests/Checks.csproj -- --broadcast ./Songs Miles`. Replace `Miles` with `Mara` or `off`. This generates and keeps real music. The test starts with a matching saved track if available, advances near the end and checks that playback continues after the transition.
 

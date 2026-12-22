@@ -45,6 +45,7 @@ internal sealed class Radio
         life.Dispose();
         life = null;
         Bus.Clear();
+        await Bus.FinishWrites();
         Upcoming = null;
         VoiceState = "";
         Status = "Ready";
@@ -63,14 +64,18 @@ internal sealed class Radio
         recent.Clear();
         try
         {
-            foreach (var song in Song.Library().Take(5).Reverse()) Remember(song.Track);
-            foreach (var song in Song.Library().Where(s => Options.Genres.Contains(s.Track.Genre)))
+            var library = Song.Library().ToArray();
+            foreach (var song in library.Take(5).Reverse()) Remember(song.Track);
+            for (int index = 0; index < library.Length; index++)
             {
                 ct.ThrowIfCancellationRequested();
+                var song = library[index];
+                if (!Options.Genres.Contains(song.Track.Genre)) continue;
                 try
                 {
                     var warm = Song.Open(song.File, song.Track);
                     if (!Options.Genres.Contains(warm.Track.Genre)) continue;
+                    Bus.SeedHistory(VoiceArchive.Earlier(library, index));
                     Bus.Load(warm);
                     used.Add(warm.Track.Genre);
                     break;
@@ -83,7 +88,7 @@ internal sealed class Radio
         {
             // The incoming track becomes Now on its first frame, opening exactly
             // one slot for the following song while the previous one fades out.
-            var current = Bus.State.Now;
+            var current = Bus.Production.Now;
             var selected = Options;
             var draft = Tune.Pick(selected, current?.Track.Genre, used).Arrange(selected.Seconds, Random.Shared);
             using var job = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -115,7 +120,7 @@ internal sealed class Radio
                         Status = "Ready";
                         if (current == null) break;
                     }
-                    if (Bus.State.Now != current) break;
+                    if (Bus.Production.Now != current) break;
                     if (attempted != null && (!s.Narrator || attempted != (s.Host, s.ExplicitBanter)))
                     {
                         voice?.Cancel();
@@ -127,7 +132,7 @@ internal sealed class Radio
                         VoiceState = "";
                     }
                     if (s.Narrator && current != null && Volatile.Read(ref plan) is { } ready &&
-                        attempted == null && !Bus.State.HasBreak)
+                        attempted == null && !Bus.Production.HasBreak)
                     {
                         attempted = (s.Host, s.ExplicitBanter);
                         voice = CancellationTokenSource.CreateLinkedTokenSource(job.Token);
@@ -139,7 +144,12 @@ internal sealed class Radio
                         speech = null;
                         if (audio != null)
                         {
-                            if (Options.Narrator && audio.Host == Options.Host && audio.ExplicitBanter == Options.ExplicitBanter) Bus.Narrate(audio);
+                            if (Options.Narrator && audio.Host == Options.Host && audio.ExplicitBanter == Options.ExplicitBanter)
+                            {
+                                try { VoiceArchive.Save(audio); }
+                                catch (Exception e) { Paths.Log("Saving voice " + e.Message); }
+                                Bus.Narrate(audio);
+                            }
                             else Array.Clear(audio.Data);
                         }
                     }

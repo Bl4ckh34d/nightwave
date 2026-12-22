@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json.Serialization;
 using System.Threading.Channels;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -8,9 +9,41 @@ using Microsoft.Extensions.Logging;
 
 namespace Nightwave;
 
+internal record TrackCommand(string Direction);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+internal record PhoneOptions([property: JsonRequired] string[] Genres, [property: JsonRequired] bool Narrator,
+    [property: JsonRequired] bool Male, [property: JsonRequired] bool ExplicitBanter, [property: JsonRequired] int Seconds)
+{
+    public static PhoneOptions From(Settings s) => new(s.Genres, s.Narrator, s.Male, s.ExplicitBanter, s.Seconds);
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+internal record PhoneChange(PhoneOptions Before, PhoneOptions After)
+{
+    public int Apply(Settings current, out Settings updated)
+    {
+        updated = current;
+        if (Before?.Genres == null || After?.Genres == null ||
+            After.Genres.Length == 0 || After.Genres.Length > Genre.All.Length ||
+            After.Seconds is not (0 or 120 or 165 or 210 or 270)) return 400;
+        var valid = Genre.Valid(After.Genres);
+        if (valid.Length != After.Genres.Length) return 400;
+        if (!Before.Genres.SequenceEqual(current.Genres) ||
+            (Before with { Genres = current.Genres }) != PhoneOptions.From(current)) return 409;
+        updated = current with
+        {
+            Genres = valid, Narrator = After.Narrator, Male = After.Male,
+            ExplicitBanter = After.ExplicitBanter, Seconds = After.Seconds
+        };
+        return 200;
+    }
+}
+
 // Only Tailscale Serve (configured separately) publishes the loopback player.
-// No filesystem, station controls, prompts or model endpoints are served.
-internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn, Func<Tune?> preview)
+// The browser can edit the station program. Model paths and PC settings stay local.
+internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn, Func<Tune?> preview,
+    Func<PhoneChange, Task<int>> edit)
 {
     const int Port = 17864;
     public const string Address = "http://127.0.0.1:17864";
@@ -47,12 +80,22 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn, Func<Tun
             builder.WebHost.ConfigureKestrel(options =>
             {
                 options.AddServerHeader = false;
+                options.Limits.MaxRequestBodySize = 16384;
                 options.Listen(IPAddress.Loopback, Port);
             });
             var app = builder.Build();
             app.Use(async (ctx, next) =>
             {
                 var host = ctx.Request.Host.Host;
+                // A browser on a different site must not be able to submit a form
+                // or trigger a settings change through the loopback listener.
+                if (HttpMethods.IsPost(ctx.Request.Method) &&
+                    (ctx.Request.Headers["X-Nightwave"] != "settings" ||
+                     ctx.Request.Headers["Sec-Fetch-Site"] != "same-origin" || !ctx.Request.HasJsonContentType()))
+                {
+                    ctx.Response.StatusCode = 403;
+                    return;
+                }
                 if ((host != "127.0.0.1" && host != "localhost" && !host.EndsWith(".ts.net", StringComparison.OrdinalIgnoreCase)) ||
                     (ctx.Request.Path != "/" && ctx.Request.Headers["Sec-Fetch-Site"] == "cross-site"))
                 {
@@ -68,6 +111,14 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn, Func<Tun
             });
             app.MapGet("/", () => Results.Bytes(page, "text/html; charset=utf-8"));
             app.MapGet("/state", Snapshot);
+            app.MapGet("/settings", () => Results.Json(new
+            {
+                current = PhoneOptions.From(radio.Options),
+                genres = Genre.All.Select(g => new { g.Group, g.Name }),
+                defaults = Genre.Defaults
+            }));
+            app.MapPost("/settings", async (PhoneChange change) => Results.StatusCode(await edit(change)));
+            app.MapPost("/track", Move);
             app.MapGet("/live.mp3", StreamAudio);
             try { await app.StartAsync(); web = app; }
             catch { await app.DisposeAsync(); throw; }
@@ -82,20 +133,36 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn, Func<Tun
         previous.Dispose();
     }
 
+    async Task<IResult> Move(TrackCommand command)
+    {
+        if (!radio.Running || radio.Stopping || !radio.Options.PhoneEnabled) return Results.Conflict();
+        if (command.Direction == "previous")
+            return await radio.Bus.Previous() ? Results.Ok() : Results.Conflict();
+        if (command.Direction != "next") return Results.BadRequest();
+        var state = radio.Bus.State;
+        if (state.Now == null || state.Mixing || state.Skip) return Results.Conflict();
+        radio.Bus.Skip(resumeDesktop: false);
+        return Results.Ok();
+    }
+
     IResult Snapshot()
     {
         var bus = radio.Bus.State;
         var head = radio.Bus.PhoneHead;
         var t = head?.Track ?? bus.Now?.Track ?? preview();
         bool delayed = head != null && head.Track != bus.Now?.Track;
-        var next = delayed ? bus.Now?.Track : bus.Next?.Track ?? radio.Upcoming;
+        bool replay = radio.Bus.Replaying;
+        string? speaker = head == null ? bus.Speaking : head.Speaker;
+        var next = delayed ? bus.Now?.Track : bus.Next?.Track ?? (replay ? null : radio.Upcoming);
         return Results.Json(new
         {
             title = t?.Title, genre = t?.Genre, bpm = t?.Bpm,
             seconds = (head?.Frame ?? bus.Frame) / Song.Hz, length = head?.Duration ?? (int)(bus.Now?.Length ?? 0),
             next = next?.Title, nextGenre = next?.Genre,
-            host = radio.Options.Narrator ? radio.Options.Host : null,
-            speaking = head?.Speaking ?? (bus.Speaking != null), status = delayed ? "Ready" : radio.Fault ?? radio.Status,
+            host = speaker ?? (radio.Options.Narrator ? radio.Options.Host : null),
+            speaking = speaker != null, status = delayed ? "Ready" : replay ? "Replay" : radio.Fault ?? radio.Status,
+            canGoBack = radio.Running && !radio.Stopping && radio.Bus.CanGoBack,
+            canSkip = radio.Running && !radio.Stopping && bus.Now != null && !bus.Mixing && !bus.Skip,
             live = radio.Bus.PhoneListening || (radio.Running && !bus.Paused && !radio.Bus.Muted)
         });
     }

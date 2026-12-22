@@ -57,7 +57,7 @@
         <Grid Margin="0,0,0,6">
           <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
           <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-            <Button Style="{StaticResource Control}" x:Name="Restart" Click="RestartClick" ToolTip="Restart track  (Home)" AutomationProperties.Name="Restart track">
+            <Button Style="{StaticResource Control}" x:Name="Previous" Click="PreviousClick" ToolTip="Previous song  (P)   /   Restart  (Home)" AutomationProperties.Name="Previous song">
               <Path Data="M0,0 H3 V16 H0Z M17,0 V16 L5,8 Z" Fill="{StaticResource Ink}"/>
             </Button>
             <Button Style="{StaticResource Control}" x:Name="Play" Width="57" Background="{StaticResource Sun}" Click="PlayClick" ToolTip="Play  (Space)" AutomationProperties.Name="Play">

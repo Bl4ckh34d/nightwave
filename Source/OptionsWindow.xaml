@@ -125,7 +125,7 @@
           <StackPanel Margin="0,0,8,12">
             <TextBlock FontFamily="{StaticResource Face}" FontSize="18" FontWeight="SemiBold" Text="Listen on your phone"/>
             <CheckBox x:Name="EnablePhone" Content="Enable phone player" FontWeight="SemiBold" Margin="0,12,0,5"/>
-            <TextBlock Foreground="{StaticResource Soft}" TextWrapping="Wrap" Text="Keep Nightwave open on the PC. Open the private link in your phone browser and tap Play. The PC speakers stay silent until you press Play here."/>
+            <TextBlock Foreground="{StaticResource Soft}" TextWrapping="Wrap" Text="Keep Nightwave open on the PC. Open the private link in your phone browser and tap Play. Anyone with access to this link on your Tailscale network can listen and edit station settings."/>
             <TextBlock Margin="0,22,0,8" Foreground="{StaticResource Amber}" FontWeight="SemiBold" Text="Tailscale link"/>
             <DockPanel>
               <Button DockPanel.Dock="Right" x:Name="CopyLink" Content="Copy link" Click="CopyClick" IsEnabled="False" Margin="8,0,0,0"/>

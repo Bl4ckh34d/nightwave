@@ -40,7 +40,7 @@ main {
 }
 header, .row, button { display: flex; align-items: center; gap: 12px }
 header { min-height: 58px; font-weight: 750; font-size: 20px }
-header svg { color: var(--mint); width: 26px }
+header > svg { color: var(--mint); width: 26px }
 header::after {
     content: "";
     flex: 1;
@@ -83,6 +83,60 @@ dd { margin: 0; overflow-wrap: anywhere; font-weight: 600 }
 #detail:empty { margin: 0 }
 #notice { color: var(--focus); line-height: 1.4; margin: 0 0 var(--gap) }
 #notice:empty { display: none }
+.transport { display: grid; grid-template-columns: 52px minmax(0,1fr) 52px; gap: 8px; align-items: center }
+.transport .key { min-height: 52px; color: var(--text); background: var(--steel) }
+.transport .key:disabled { background: var(--panel); color: var(--soft); box-shadow: none; cursor: default }
+#settings { order: 1; width: 44px; flex-shrink: 0; margin: 0 }
+.key, form button {
+    background: var(--panel); box-shadow: inset 0 1px var(--ridge);
+    color: var(--text); font: 600 15px var(--face);
+    margin: 0; width: auto; min-height: 44px; border-width: 1px;
+}
+.key:hover, form button:hover { background: var(--steel) }
+dialog {
+    background: var(--panel); color: var(--text); padding: 0;
+    width: min(calc(100% - 16px), 540px); max-width: 100%;
+    height: min(calc(100dvh - 24px), 820px); max-height: calc(100dvh - 24px);
+    border: 1px solid var(--ridge);
+}
+dialog::backdrop { background: var(--ink); opacity: .85 }
+form { height: 100%; display: flex; flex-direction: column }
+.bar, .actions { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--steel) }
+h2 { font-size: 21px; margin: 0 auto 0 0 }
+#close { width: 44px }
+#scroll { overflow-y: auto; overscroll-behavior: contain; flex: 1; padding: 0 12px 12px; scrollbar-color: var(--ridge) var(--ink) }
+fieldset { margin: 0; padding: 0; border: none; min-width: 0 }
+fieldset:disabled label { cursor: default; color: var(--soft); background: var(--panel) }
+.twins, .choices { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 0 8px }
+label { display: flex; align-items: center; gap: 8px; font-size: 15px; cursor: pointer; min-height: 44px; overflow-wrap: anywhere }
+input { accent-color: var(--mint) }
+input:focus-visible, select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
+input[type=checkbox],input[type=radio] { width: 18px; height: 18px; margin: 0; flex: none }
+.voice label, input[type=search], select {
+    background: var(--ink); border: 1px solid var(--ridge); padding: 8px;
+    border-radius: 3px; min-height: 44px; color: var(--text);
+}
+.voice label:has(:checked) { border-color: var(--mint); color: var(--mint) }
+.length { margin: 12px 0; justify-content: space-between }
+select { font: inherit; width: min(66%,208px) }
+input[type=search] { width: 100%; font: 16px var(--face); margin: 8px 0 }
+input[type=search]::placeholder { color: var(--soft) }
+.pool { z-index: 1; position: sticky; top: 0; padding: 12px 0 8px; background: var(--panel); border-block: 1px solid var(--ridge) }
+.pool strong { font-size: 17px }
+#count { color: var(--mint); font-weight: 600 }
+.pool-buttons { display: grid; grid-template-columns: 1.45fr 1fr 1fr; gap: 4px }
+.pool-buttons button { font-size: 14px; padding: 0 4px }
+.group { margin: 16px 0 4px; border-bottom: 1px solid var(--ridge); padding: 0 0 8px; color: var(--amber); font-size: 16px }
+.choices label { padding: 4px 0 }
+.choices label:has(:checked) { color: var(--mint) }
+.choices label[hidden], [hidden] { display: none }
+.actions { flex-wrap: wrap; justify-content: flex-end }
+#save { background: var(--amber); color: var(--ink); padding: 0 16px; box-shadow: inset 0 2px var(--key-hi), inset 0 -2px var(--key-edge) }
+#save:disabled { background: var(--panel); color: var(--soft); box-shadow: none; cursor: default }
+#message { flex: 1 0 100%; font-size: 14px; color: var(--focus); margin: 0 }
+#message:empty { display: none }
+@media (max-height: 560px) { .pool { position: static } }
+@media (max-width: 360px) { .choices { grid-template-columns: 1fr } label, .pool-buttons button { font-size: 14px } }
 @media (prefers-reduced-motion: reduce) { button:active { transform: none } }
 </style>
 </head>
@@ -91,6 +145,9 @@ dd { margin: 0; overflow-wrap: anywhere; font-weight: 600 }
   <header>
     <svg viewBox="0 0 28 28" aria-hidden="true"><path d="M2 11V17 M7 6V22 M12 1V27 M17 9V19 M22 4V24 M27 10V18" stroke="currentColor" stroke-width="3"/></svg>
     NIGHTWAVE
+    <button type="button" class="key" id="settings" aria-label="Settings" aria-haspopup="dialog" title="Settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 3A7 7 0 0 0 10 12L2 20A2.1 2.1 0 1 0 5 23L13 15A7 7 0 0 0 22 6L18 10L15 9L14 7Z"/></svg>
+    </button>
   </header>
   <section class="display" aria-labelledby="title">
     <div class="row"><span id="status" role="status">Ready</span><span>192 kbps stereo</span></div>
@@ -102,10 +159,18 @@ dd { margin: 0; overflow-wrap: anywhere; font-weight: 600 }
     </div>
     <div class="track" aria-hidden="true"><div id="head"></div></div>
   </section>
+  <div class="transport">
+  <button class="key" type="button" id="previous" aria-label="Previous song" title="Previous song" disabled>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 3H5V21H2Z M21 3V21L7 12Z"/></svg>
+  </button>
   <button id="toggle" type="button">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path id="symbol" d="M4 2L22 12L4 22Z"/></svg>
     <span id="label">Play</span>
   </button>
+  <button class="key" type="button" id="nextSong" aria-label="Next song" title="Next song" disabled>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 3H22V21H19Z M3 3V21L17 12Z"/></svg>
+  </button>
+  </div>
   <p id="notice" role="alert"></p>
   <dl>
     <div><dt>Up next</dt><dd><span id="next">Waiting for playback</span><span id="detail"></span></dd></div>
@@ -113,9 +178,163 @@ dd { margin: 0; overflow-wrap: anywhere; font-weight: 600 }
   </dl>
   <audio id="radio" preload="none"></audio>
 </main>
+<dialog id="options" aria-labelledby="dialogTitle">
+  <form id="program">
+    <div class="bar">
+      <h2 id="dialogTitle">Settings</h2>
+      <button type="button" id="close" aria-label="Close settings" autofocus>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5L19 19M19 5L5 19" stroke="currentColor" stroke-width="2"/></svg>
+      </button>
+    </div>
+    <div id="scroll">
+      <fieldset id="editor" disabled>
+        <div class="twins">
+          <label><input type="checkbox" id="narrator">Enable narrator</label>
+          <label><input type="checkbox" id="banter">Explicit banter</label>
+        </div>
+        <fieldset class="twins voice" aria-label="Narrator voice" id="voices">
+          <label><input type="radio" name="voice" id="mara">Female / Mara</label>
+          <label><input type="radio" name="voice" id="miles">Male / Miles</label>
+        </fieldset>
+        <label class="length">Track length
+          <select id="seconds">
+            <option value="120">2:00</option><option value="165">2:45</option>
+            <option value="210">3:30</option><option value="270">4:30</option>
+            <option value="0">Random 2:00 to 10:00</option>
+          </select>
+        </label>
+        <div class="pool">
+          <div class="row"><strong>Random genre pool</strong><span id="count" aria-live="polite"></span></div>
+          <input id="filter" type="search" aria-label="Search genres" placeholder="Search genres" enterkeyhint="search">
+          <div class="pool-buttons">
+            <button type="button" id="defaults">Original eight</button>
+            <button type="button" id="all">Select all</button>
+            <button type="button" id="none">Clear all</button>
+          </div>
+        </div>
+        <div id="groups"></div>
+        <p id="empty" hidden>No matching genres. Try another search.</p>
+      </fieldset>
+    </div>
+    <div class="actions">
+      <p id="message" role="status"></p>
+      <button type="button" id="cancel">Cancel</button>
+      <button type="button" id="reload" hidden>Reload</button>
+      <button type="submit" id="save" disabled>Save settings</button>
+    </div>
+  </form>
+</dialog>
 <script>
 'use strict';
 const byId = id => document.getElementById(id);
+const options = byId('options'), editor = byId('editor'), filter = byId('filter');
+let original, all = [], defaults = [], saving = false;
+const send = (path, body) => fetch(path, {
+    method:'POST', headers:{'Content-Type':'application/json','X-Nightwave':'settings'},
+    body:JSON.stringify(body), signal:AbortSignal.timeout(12000)
+});
+function selected() { return all.filter(item => item.box.checked).map(item => item.name); }
+function count() {
+    const size = selected().length;
+    byId('count').textContent = size + ' of ' + all.length;
+    byId('save').disabled = !size || saving || editor.disabled;
+    byId('voices').disabled = byId('banter').disabled = !byId('narrator').checked;
+    byId('message').textContent = size ? '' : 'Select at least one genre.';
+}
+function search() {
+    const q = filter.value.toLowerCase().trim();
+    for (const item of all) item.box.parentElement.hidden = !item.key.includes(q);
+    for (const group of byId('groups').children)
+        group.hidden = !group.querySelector('label:not([hidden])');
+    byId('empty').hidden = all.some(item => !item.box.parentElement.hidden);
+    const scroller = byId('scroll');
+    scroller.scrollTop = Math.min(scroller.scrollTop, document.querySelector('.pool').offsetTop);
+}
+function select(names) {
+    for (const item of all) item.box.checked = names.includes(item.name);
+    filter.value = '';
+    search();
+    count();
+}
+function fill(data) {
+    original = data.current;
+    all = [];
+    defaults = data.defaults;
+    byId('narrator').checked = original.narrator;
+    byId('banter').checked = original.explicitBanter;
+    byId(original.male ? 'miles' : 'mara').checked = true;
+    byId('seconds').value = original.seconds;
+    const groups = byId('groups');
+    groups.replaceChildren();
+    let last, grid;
+    for (const {group,name} of data.genres) {
+        if (group !== last) {
+            const section = document.createElement('section'), heading = document.createElement('h3');
+            heading.textContent = last = group;
+            heading.className = 'group';
+            grid = document.createElement('div');
+            grid.className = 'choices';
+            section.append(heading,grid);
+            groups.append(section);
+        }
+        const label = document.createElement('label'), box = document.createElement('input');
+        box.type = 'checkbox';
+        label.append(box,name);
+        grid.append(label);
+        const aliases = name === 'Drum & Bass' ? ' dnb drum and bass drum n bass' : '';
+        all.push({name,box,key:(name+' '+group+aliases).toLowerCase()});
+    }
+    editor.disabled = false;
+    select(original.genres);
+    byId('scroll').scrollTop = 0;
+}
+async function loadOptions() {
+    if (!options.open) options.showModal();
+    editor.disabled = byId('save').disabled = byId('reload').hidden = true;
+    byId('message').textContent = 'Loading settings…';
+    try {
+        const response = await fetch('/settings',{cache:'no-store',signal:AbortSignal.timeout(6000)});
+        if (!response.ok) throw new Error();
+        fill(await response.json());
+    } catch {
+        byId('message').textContent = 'Settings unavailable. Check the PC connection.';
+        byId('reload').hidden = false;
+    }
+}
+byId('settings').onclick = byId('reload').onclick = loadOptions;
+byId('cancel').onclick = byId('close').onclick = () => options.close();
+byId('defaults').onclick = () => select(defaults);
+byId('all').onclick = () => select(all.map(item => item.name));
+byId('none').onclick = () => select([]);
+editor.onchange = count;
+filter.oninput = search;
+filter.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); filter.blur(); } };
+byId('program').onsubmit = async event => {
+    event.preventDefault();
+    if (byId('save').disabled || saving) return;
+    const after = {genres:selected(),narrator:byId('narrator').checked,male:byId('miles').checked,
+        explicitBanter:byId('banter').checked,seconds:Number(byId('seconds').value)};
+    saving = editor.disabled = byId('save').disabled = true;
+    byId('message').textContent = 'Saving…';
+    try {
+        const response = await send('/settings',{before:original,after});
+        if (response.status === 409) {
+            byId('message').textContent = 'Settings changed or are open on the PC. Close them there and reload.';
+            byId('reload').hidden = false;
+            return;
+        }
+        if (!response.ok) throw new Error();
+        options.close();
+        byId('notice').textContent = 'Station settings saved.';
+        setTimeout(() => { if (byId('notice').textContent === 'Station settings saved.') byId('notice').textContent = ''; },2500);
+        update();
+    } catch {
+        byId('message').textContent = 'Could not save. Check your connection and try again.';
+    } finally {
+        saving = editor.disabled = false;
+        byId('save').disabled = !byId('reload').hidden;
+    }
+};
 const player = byId('radio'), session = navigator.mediaSession;
 const display = byId('clock'), pen = display.getContext('2d');
 const palette = getComputedStyle(document.documentElement);
@@ -169,6 +388,26 @@ async function play() {
     }
 }
 byId('toggle').onclick = () => active ? stop() : play();
+let moving = false, state = {};
+function controls() {
+    byId('previous').disabled = moving || !state.canGoBack;
+    byId('nextSong').disabled = moving || !state.canSkip;
+}
+async function move(direction) {
+    if (moving) return;
+    moving = true;
+    controls();
+    try {
+        const response = await send('/track',{direction});
+        if (!response.ok) throw new Error();
+        byId('notice').textContent = direction === 'previous' ? 'Previous song queued.' : 'Next song queued.';
+        setTimeout(() => { if (byId('notice').textContent.endsWith('song queued.')) byId('notice').textContent = ''; },6000);
+        await update();
+    } catch { byId('notice').textContent = 'Track unavailable. Check the station and try again.'; }
+    finally { moving = false; controls(); }
+}
+byId('previous').onclick = () => move('previous');
+byId('nextSong').onclick = () => move('next');
 player.onplaying = () => { if (active) paint('On air'); };
 player.onwaiting = () => { if (active) paint('Buffering…'); };
 player.onpause = () => { if (player.paused) stop(); };
@@ -179,6 +418,8 @@ if (session) {
     session.setActionHandler('play', play);
     session.setActionHandler('pause', () => stop());
     session.setActionHandler('stop', () => stop());
+    session.setActionHandler('previoustrack', () => { if (state.canGoBack) move('previous'); });
+    session.setActionHandler('nexttrack', () => { if (state.canSkip) move('next'); });
 }
 async function update() {
     if (pending) return;
@@ -187,6 +428,8 @@ async function update() {
         const response = await fetch('/state', {cache: 'no-store', signal: AbortSignal.timeout(6000)});
         if (!response.ok) throw new Error();
         const s = await response.json();
+        state = s;
+        controls();
         const title = s.title || (active ? 'Writing the first track' : 'Nightwave Radio');
         byId('title').textContent = title;
         byId('style').textContent = s.genre ? s.genre + '   /   ' + s.bpm + ' BPM' : s.status;
