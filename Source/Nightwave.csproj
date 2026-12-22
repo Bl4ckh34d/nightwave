@@ -3,7 +3,7 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <Authors>Nightwave</Authors>
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
@@ -18,6 +18,8 @@
     <Description>Private generative radio</Description>
   </PropertyGroup>
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <EmbeddedResource Include="Phone.html" LogicalName="Nightwave.Phone.html" />
     <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
     <EmbeddedResource Include="voice.py;Mara.wav;Miles.wav" />
     <EmbeddedResource Include="../THIRD-PARTY-NOTICES.txt" LogicalName="Nightwave.Notices" />

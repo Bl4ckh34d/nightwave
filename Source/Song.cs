@@ -1,4 +1,5 @@
 using NAudio.Wave;
+using System.Buffers.Binary;
 
 namespace Nightwave;
 
@@ -16,9 +17,78 @@ internal sealed class Song
         Track = tune; Pcm = pcm; FileName = file;
     }
 
-    // Only the original lossless render is saved. All gain and mixing happen during playback.
+    static int Sample24(byte[] bytes, int p) =>
+        bytes[p] | bytes[p + 1] << 8 | (sbyte)bytes[p + 2] << 16;
+
+    static void Set24(byte[] bytes, int p, double sample)
+    {
+        int value = (int)Math.Round(sample);
+        bytes[p] = (byte)value;
+        bytes[p + 1] = (byte)(value >> 8);
+        bytes[p + 2] = (byte)(value >> 16);
+    }
+
+    // ACE exports 48 kHz stereo PCM24 with a standard 44-byte RIFF header.
+    // Its decode clock advances in 40 ms steps and it can resolve early.
+    internal static void FinishBar(ref byte[] wave, ref Tune tune)
+    {
+        const int header = 44, stride = 6;
+        if (wave.Length < header + Hz * stride * 20 || !wave.AsSpan(36, 4).SequenceEqual("data"u8) ||
+            BinaryPrimitives.ReadInt16LittleEndian(wave.AsSpan(20)) != 1 ||
+            BinaryPrimitives.ReadInt16LittleEndian(wave.AsSpan(22)) != 2 ||
+            BinaryPrimitives.ReadInt32LittleEndian(wave.AsSpan(24)) != Hz ||
+            BinaryPrimitives.ReadInt16LittleEndian(wave.AsSpan(34)) != 24 ||
+            BinaryPrimitives.ReadInt32LittleEndian(wave.AsSpan(40)) != wave.Length - header)
+            throw new InvalidDataException("Expected ACE Music stereo PCM24 WAV");
+
+        int available = (wave.Length - header) / stride;
+        int covered = (int)Math.Ceiling((available - .5) * tune.Bpm / (Hz * 60 * tune.BeatsPerBar));
+        int minimum = (int)Math.Ceiling(120d * tune.Bpm / (60 * tune.BeatsPerBar));
+        // Respect a much earlier natural ending instead of looping for minutes.
+        if (tune.Bars - covered > 4) tune = tune with { Bars = Math.Max(minimum, covered) };
+        int frames = tune.FramesForBars(tune.Bars);
+        int extra = tune.Bars - covered;
+        if (extra > 0 && extra > Math.Min(8, covered / 3))
+            throw new InvalidDataException("ACE ended too early to finish a two-minute track");
+        Array.Resize(ref wave, header + frames * stride);
+        if (extra > 0)
+        {
+            // Repeat only whole bars inside the arrangement. Crossfade at the
+            // join and leave the original final phrase in place.
+            int join = tune.FramesForBars(covered * 2 / 3);
+            int shift = Math.Min(tune.FramesForBars(extra), frames - available);
+            int start = header + join * stride;
+            int bytes = shift * stride;
+            Buffer.BlockCopy(wave, start, wave, start + bytes, (available - join) * stride);
+            Buffer.BlockCopy(wave, start - bytes, wave, start, bytes);
+            int blend = Math.Min(Hz / 6, join - shift);
+            for (int f = 0; f < blend; f++)
+            {
+                double t = .5 - .5 * Math.Cos(Math.PI * f / (blend - 1));
+                int index = start - (blend - f) * stride;
+                for (int p = index; p < index + stride; p += 3)
+                    Set24(wave, p, Sample24(wave, p) * (1 - t) + Sample24(wave, p - bytes) * t);
+            }
+            available += shift;
+        }
+        int audible = Math.Min(frames, available);
+        BinaryPrimitives.WriteInt32LittleEndian(wave.AsSpan(4), wave.Length - 8);
+        BinaryPrimitives.WriteInt32LittleEndian(wave.AsSpan(40), frames * stride);
+        // Preserve the last attack. If the generator is still loud, taper its release
+        // gently to zero over the second half of the final beat to prevent a click.
+        int fade = (int)Math.Round(Hz * 30d / tune.Bpm);
+        for (int f = 0; f < fade; f++)
+        {
+            var gain = .5 + .5 * Math.Cos(Math.PI * f / (fade - 1));
+            int offset = header + (audible - fade + f) * stride;
+            for (int i = offset; i < offset + stride; i += 3)
+                Set24(wave, i, Sample24(wave, i) * gain);
+        }
+    }
+
     public static Song Archive(byte[] wave, Tune tune)
     {
+        if (tune.Bars > 0) FinishBar(ref wave, ref tune);
         string path = Path.Combine(Paths.Songs, $"{DateTime.Now:yyyy-MM-dd HH.mm.ss} - {tune.Title} ({tune.Genre}).wav");
         if (File.Exists(path)) path = Path.ChangeExtension(path, tune.Seed + ".wav");
         using var mem = new MemoryStream(wave, false);
@@ -111,9 +181,10 @@ internal sealed class Song
         double rms = Math.Sqrt(energy / data.Length);
         if (!double.IsFinite(rms) || rms < .0007 || last - first < Hz * 30)
             throw new InvalidDataException("No usable music in render");
-        // Cut only long digital silence, leaving a little room before the first transient.
-        int start = Math.Max(0, first / 2 - Hz / 10);
-        int end = Math.Min(data.Length / 2, last / 2 + Hz / 4);
+        // Preserve the bar origin and endpoint on timed exports. Legacy tracks
+        // continue to use their original silence trimming.
+        int start = track.Bars > 0 ? 0 : Math.Max(0, first / 2 - Hz / 10);
+        int end = track.Bars > 0 ? data.Length / 2 : Math.Min(data.Length / 2, last / 2 + Hz / 4);
         if (end - start < Hz * 20) throw new InvalidDataException("Track is too short");
         if (start != 0 || end * 2 < data.Length)
         {

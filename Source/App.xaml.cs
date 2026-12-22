@@ -11,6 +11,16 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+#if DEBUG
+        // Offscreen UI checks must not activate or update a running station.
+        if (e.Args is ["--review", var destination, var songs])
+        {
+            Paths.Songs = Path.GetFullPath(songs);
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            Review.Run(destination);
+            return;
+        }
+#endif
         mutex = new Mutex(true, @"Local\Nightwave.Station.1", out var first);
         if (!first)
         {
@@ -23,15 +33,6 @@ public partial class App : Application
         {
             Directory.CreateDirectory(Paths.Data);
             Paths.Models = Models.Load();
-#if DEBUG
-            if (e.Args is ["--review", var destination, var songs])
-            {
-                Paths.Songs = Path.GetFullPath(songs);
-                ShutdownMode = ShutdownMode.OnExplicitShutdown;
-                Review.Run(destination);
-                return;
-            }
-#endif
             Directory.CreateDirectory(Paths.Songs);
             MainWindow = new Player();
             MainWindow.Show();

@@ -1,6 +1,6 @@
 # Nightwave
 
-Nightwave is a private Windows radio station. While a track plays, the local music engine writes the next one. An English-speaking host talks over the crossfade. The player keeps each original song as a stereo WAV.
+Nightwave is a private Windows radio station. While a track plays, the local music engine writes the next one. An English-speaking host talks over the crossfade. The player keeps the music as stereo WAVs. Listen on the PC or open the optional phone player over Tailscale.
 
 ![Nightwave playing a locally generated track](docs/player.png)
 
@@ -10,7 +10,25 @@ Nightwave is a private Windows radio station. While a track plays, the local mus
 
 1. Put `Nightwave.exe` in a writable folder. The single-file player includes its .NET runtime and two synthetic voice profiles. The AI models and their engines are separate local installations.
 2. Click the wrench, then **Local models**. Choose the five paths below. Save the settings.
-3. Open **Station**, choose any of the 48 genres and pick a voice. Press **Play**. On an empty station, the first track takes time to render. On later starts Nightwave plays the newest saved song that matches your selection.
+3. Open **Station**, choose from 96 genres and pick a voice. Press **Play**. On an empty station, the first track takes time to render. On later starts Nightwave plays the newest saved song that matches your selection.
+
+### Listen on Android
+
+The browser receives the same stereo mix, host and crossfades as the PC. Audio may lag the desktop slightly while the browser buffers. The phone needs no model files.
+
+1. Install [FFmpeg](https://ffmpeg.org/download.html) with the `libmp3lame` encoder on the PC. Make sure `ffmpeg.exe` is on PATH before starting Nightwave. Connect the PC and phone to the same Tailscale network.
+2. Open the wrench, select **Phone → Enable phone player** and save. The player listens only on `127.0.0.1:17864`. You can test it at [the local player](http://127.0.0.1:17864/).
+3. Use [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve) for private HTTPS. Check `tailscale serve status` first. If HTTPS port 8443 is free, run this once on the PC.
+
+   ```powershell
+   tailscale serve --bg --https=8443 http://127.0.0.1:17864
+   ```
+
+4. Keep the PC awake and Nightwave open. In **Settings → Phone**, copy the link. Open it in your Android browser and tap **Play**. Bookmark it or add it to the home screen. Anyone with access to that Tailscale address can listen and start generation. There is no additional app login.
+
+Opening the page shows the station without starting playback. **Play** joins the station at its current position. Phone volume is independent. If the desktop is paused or stopped, starting the stream leaves the PC speakers quiet. The browser offers media controls on supported devices. Up to four streams can run at once, each using a temporary 192 kbps stereo MP3 encoder.
+
+Uncheck **Enable phone player** to close the local listener. To remove only the route created above, run `tailscale serve --https=8443 off`.
 
 ### Local engines
 
@@ -29,9 +47,11 @@ Check that `acemusic ps --json` can reach the installed service. The player can 
 ![Genre pool and host controls](docs/settings.png)
 
 - The default rotation covers Techno, Electro, Post-rock, Space Ambient, Trance, Goa Trance, Drum & Bass and Dubstep. The station shuffles the selected pool. Leave a single box checked for a dedicated genre.
-- Clear **Enable narrator** for music-only transitions. Switch between Mara and Miles for future voice breaks. The default track length is 2:45. Duration and tempo are generation targets.
+- Clear **Enable narrator** for music-only transitions. Both Mara and Miles use **Explicit banter** by default. Turn it off for clean scripts.
+- Pick a length or choose **Random 2:00–10:00**. At the selected tempo, Nightwave picks a whole number of bars in that range. Fixed lengths round to the nearest allowed bar. The default target is 2:45. Automatic fades and WAV endings use the planned tempo and meter. The model can drift from that grid.
 - The text model suggests a title, scene, mood, instrumentation, style and arrangement. It receives up to five recent ideas to encourage variety. The host draws on both tracks’ production notes. It does not analyze the finished audio.
 - A two-deck mixer lowers both tracks during the announcement. If the voice is late, the music crossfades on its own. If a track is late, a passage from the current song repeats with a short crossfade.
+- Pause the phone and pause or mute the desktop to hold your place. Nightwave can finish filling one upcoming song and one voice break. The generator then waits until the next track starts fading in. Changes to the rotation or host may replace the queued material.
 - If the text model is unavailable, randomized local prompts and short scripted introductions keep the station working. An unavailable speech engine leaves music playing. ACE is required to generate new tracks.
 
 ## Controls
@@ -42,14 +62,16 @@ Check that `acemusic ps --json` can reach the installed service. The player can 
 | Home | Restart the current song |
 | N | Crossfade to the next song as soon as it is ready |
 | M | Mute or restore the player volume |
+| Ctrl+D | Switch between compact and full size, also available by double-clicking the title bar |
 | Ctrl+, | Open settings |
 | Ctrl+O | Open the Songs folder |
 
-The position bar seeks within the current track. **Stop** ends the station and cancels work in progress. Closing the player saves its volume.
+The position bar seeks within the current track for everyone. **Stop** ends all streams and cancels work in progress. Closing the player saves its volume and size.
 
 ## Files and troubleshooting
 
-- Finished music stays in `Songs` next to the executable. Each file contains the original ACE stereo WAV and a small `nwav` metadata chunk with the title, requested genre, tempo, creative notes and seed. Copy the whole file to keep those notes. The folder grows over time. New rendering pauses below 1 GB of free space on the song drive.
+- Finished music stays in `Songs` next to the executable. Each 48 kHz stereo WAV includes a small `nwav` metadata chunk with the title, requested genre, tempo, creative notes and seed. Copy the whole file to keep those notes. The folder grows over time. New rendering pauses below 1 GB of free space on the song drive.
+- Nightwave tapers the last half beat to avoid clicks. If ACE finishes slightly early, the player can repeat a few complete bars inside the song to retain its outro. Much earlier endings can shorten a track. Existing WAVs remain unchanged.
 - Narration is mixed in memory and cleared after playback. The two short, reusable synthetic voice profiles are part of the app.
 - Settings, machine-specific paths and a bounded log live under `%LOCALAPPDATA%\Nightwave`. Use **Local models → Open local settings and logs** for diagnostics.
 - If ACE is unavailable, check its service and model installation. Nightwave retries automatically. An interrupted or failed export can leave a session in ACE for recovery.

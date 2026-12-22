@@ -1,16 +1,17 @@
 <Window x:Class="Nightwave.Player" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
   xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:Nightwave"
-  Title="Nightwave" Style="{StaticResource Surface}" Width="570" SizeToContent="Height" WindowStartupLocation="CenterScreen"
+  Title="Nightwave" Style="{StaticResource Surface}" Width="285" Height="169" WindowStartupLocation="CenterScreen"
   ResizeMode="CanMinimize" WindowStyle="None" PreviewKeyDown="Shortcut" Closing="ClosingPlayer">
   <WindowChrome.WindowChrome><WindowChrome CaptionHeight="0" ResizeBorderThickness="0" GlassFrameThickness="0" CornerRadius="0"/></WindowChrome.WindowChrome>
-  <Border x:Name="Case" Background="{StaticResource Steel}" BorderBrush="{StaticResource Ink}" BorderThickness="2" Padding="1">
+  <Viewbox x:Name="Case" Stretch="Fill">
+  <Border Width="570" Height="338" UseLayoutRounding="False" Background="{StaticResource Steel}" BorderBrush="{StaticResource Ink}" BorderThickness="2" Padding="1">
     <Border BorderThickness="1,1,1,1" BorderBrush="{StaticResource Ridge}" Padding="11,0,11,9">
       <StackPanel>
         <Grid Height="42" Background="{StaticResource Zero}" MouseLeftButtonDown="Drag">
           <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center" ToolTip="Double-click the title bar to switch size  (Ctrl+D)">
             <Path Data="M0,11 V16 M5,6 V21 M10,1 V26 M15,9 V18 M20,4 V23 M25,10 V17" Stroke="{StaticResource Mint}" StrokeThickness="3" Width="27" Height="26" Stretch="Fill" VerticalAlignment="Center"/>
-            <TextBlock Text="NIGHTWAVE" FontFamily="{StaticResource Face}" FontWeight="Bold" FontSize="20" VerticalAlignment="Center" Margin="10,1,8,0"/>
+            <TextBlock x:Name="Wordmark" Text="NIGHTWAVE" FontFamily="{StaticResource Face}" FontWeight="Bold" FontSize="20" VerticalAlignment="Center" Margin="10,1,8,0"/>
           </StackPanel>
           <StackPanel Grid.Column="1" Margin="6,0,12,0" VerticalAlignment="Center">
             <Border BorderBrush="{StaticResource Ridge}" BorderThickness="0,0,0,1" Height="3" Background="{StaticResource Panel}"/>
@@ -88,12 +89,14 @@
         </Grid>
         <Border Background="{StaticResource Ink}" BorderThickness="1,1,1,1" BorderBrush="{StaticResource Ridge}" Padding="11,7,11,8">
           <Grid>
-            <Grid.ColumnDefinitions><ColumnDefinition Width="72"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Grid.ColumnDefinitions><ColumnDefinition x:Name="LabelsColumn" Width="72"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <Grid.RowDefinitions><RowDefinition Height="27"/><RowDefinition Height="27"/></Grid.RowDefinitions>
-            <TextBlock Text="Up next" VerticalAlignment="Center" Foreground="{StaticResource Soft}" FontSize="13"/>
-            <TextBlock Text="Narrator" Grid.Row="1" VerticalAlignment="Center" Foreground="{StaticResource Soft}" FontSize="13"/>
-            <TextBlock x:Name="NextName" Grid.Column="1" VerticalAlignment="Center" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,0,6,0"/>
-            <TextBlock x:Name="NextState" Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{StaticResource Mint}" FontSize="13" MaxWidth="192" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="NextLabel" Text="Up next" VerticalAlignment="Center" Foreground="{StaticResource Soft}" FontSize="13"/>
+            <TextBlock x:Name="HostLabel" Text="Narrator" Grid.Row="1" VerticalAlignment="Center" Foreground="{StaticResource Soft}" FontSize="13"/>
+            <DockPanel Grid.Column="1" Grid.ColumnSpan="2">
+              <TextBlock x:Name="NextState" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="{StaticResource Mint}" FontSize="13" MaxWidth="192" TextTrimming="CharacterEllipsis"/>
+              <TextBlock x:Name="NextName" VerticalAlignment="Center" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,0,10,0"/>
+            </DockPanel>
             <TextBlock x:Name="NarratorState" Grid.Column="1" Grid.Row="1" VerticalAlignment="Center" Foreground="{StaticResource Text}" TextTrimming="CharacterEllipsis"/>
             <TextBlock x:Name="Pool" Grid.Column="2" Grid.Row="1" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource Soft}" FontSize="13"/>
           </Grid>
@@ -101,4 +104,5 @@
       </StackPanel>
     </Border>
   </Border>
+  </Viewbox>
 </Window>

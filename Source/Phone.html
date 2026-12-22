@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0d1520">
+<meta name="description" content="Listen to your private Nightwave station and see the current track, host and next song.">
+<title>Nightwave</title>
+<style>
+/* Hallmark · genre: atmospheric · theme: Nightwave (existing) · shape: app screen · signature: seven-segment elapsed time and amber transport */
+/* Hallmark · pre-emit critique: P5 H4 E5 S4 R5 V4 · weakest: H, put the one transport directly below the track and keep setup out of the player */
+:root {
+    color-scheme: dark;
+    --ink: #0d1520; --panel: #252d3b; --steel: #46556a; --ridge: #556575;
+    --text: #f1f5f8; --soft: #bdcada; --mint: #83ffc2; --phosphor: #abdbc6;
+    --glass: #091715; --off: #17372d; --amber: #ffcb6c; --focus: #ffe4a2;
+    --key-hi: #fff0b0; --key-mid: #ffb746; --key-edge: #da862f;
+    --gap: clamp(12px, 4vw, 20px); --face: "Bahnschrift", "Segoe UI", system-ui, sans-serif;
+    --digits: "Consolas", monospace;
+    font-family: var(--face);
+    background: var(--ink);
+    color: var(--text);
+}
+* { box-sizing: border-box }
+html, body { overflow-x: clip }
+body {
+    display: grid;
+    place-items: center;
+    min-height: 100svh;
+    margin: 0;
+    padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
+}
+main {
+    width: min(100%, 420px);
+    min-width: 0;
+    border: 1px solid var(--ridge);
+    outline: 2px solid var(--ink);
+    padding: 0 var(--gap) var(--gap);
+    background: linear-gradient(var(--steel), var(--panel) 68%);
+}
+header, .row, button { display: flex; align-items: center; gap: 12px }
+header { min-height: 58px; font-weight: 750; font-size: 20px }
+header svg { color: var(--mint); width: 26px }
+header::after {
+    content: "";
+    flex: 1;
+    height: 12px;
+    background: repeating-linear-gradient(var(--panel) 0 2px, var(--ridge) 2px 4px);
+}
+.display {
+    background: var(--glass);
+    border: 3px solid var(--ink);
+    outline: 1px solid var(--ridge);
+    padding: var(--gap);
+    color: var(--phosphor);
+}
+.row { justify-content: space-between; font-size: 14px; flex-wrap: wrap }
+#status { color: var(--mint); font-weight: 650 }
+h1 { font-size: clamp(22px, 6.2vw, 28px); line-height: 1.14; margin: 24px 0 8px; color: var(--mint); overflow-wrap: anywhere; text-wrap: balance }
+#style { color: var(--amber); font-size: 16px; font-weight: 600 }
+.time { margin: 24px 0 16px; align-items: end; font: 17px var(--digits); flex-wrap: nowrap }
+#clock { width: 58%; max-width: 176px; aspect-ratio: 150/48; min-width: 0 }
+.track { height: 6px; background: var(--off) }
+#head { height: 100%; width: 0; background: var(--mint) }
+button {
+    width: 100%; min-height: 52px; margin: var(--gap) 0;
+    font: 700 19px var(--face); justify-content: center;
+    background: var(--amber);
+    color: var(--ink); border: 2px solid var(--ink); border-radius: 4px;
+    box-shadow: inset 0 2px var(--key-hi), inset 0 -2px var(--key-edge), inset 0 -6px var(--key-mid), 0 1px var(--ridge); cursor: pointer;
+}
+button:disabled { cursor: wait; background: var(--soft); box-shadow: none }
+button:hover { filter: brightness(1.07) }
+button:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px }
+button:active { filter: brightness(.88); transform: translateY(1px) }
+button svg { width: 21px; fill: currentColor }
+dl { background: var(--panel); border: 1px solid var(--ridge); margin: 0; padding: 0 var(--gap) }
+dl div { display: grid; grid-template-columns: 5em 1fr; gap: 8px; padding: 12px 0; font-size: 15px }
+dl div + div { border-top: 1px solid var(--ridge) }
+dt { color: var(--soft) }
+dd { margin: 0; overflow-wrap: anywhere; font-weight: 600 }
+#detail { display: block; color: var(--phosphor); font-size: 14px; font-weight: 400; margin-top: 4px }
+#detail:empty { margin: 0 }
+#notice { color: var(--focus); line-height: 1.4; margin: 0 0 var(--gap) }
+#notice:empty { display: none }
+@media (prefers-reduced-motion: reduce) { button:active { transform: none } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <svg viewBox="0 0 28 28" aria-hidden="true"><path d="M2 11V17 M7 6V22 M12 1V27 M17 9V19 M22 4V24 M27 10V18" stroke="currentColor" stroke-width="3"/></svg>
+    NIGHTWAVE
+  </header>
+  <section class="display" aria-labelledby="title">
+    <div class="row"><span id="status" role="status">Ready</span><span>192 kbps stereo</span></div>
+    <h1 id="title">Nightwave Radio</h1>
+    <div id="style">Private radio</div>
+    <div class="row time">
+      <canvas width="600" height="192" id="clock" role="img" aria-label="00:00"></canvas>
+      <span id="duration"></span>
+    </div>
+    <div class="track" aria-hidden="true"><div id="head"></div></div>
+  </section>
+  <button id="toggle" type="button">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path id="symbol" d="M4 2L22 12L4 22Z"/></svg>
+    <span id="label">Play</span>
+  </button>
+  <p id="notice" role="alert"></p>
+  <dl>
+    <div><dt>Up next</dt><dd><span id="next">Waiting for playback</span><span id="detail"></span></dd></div>
+    <div><dt>Host</dt><dd id="host">Loading…</dd></div>
+  </dl>
+  <audio id="radio" preload="none"></audio>
+</main>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const player = byId('radio'), session = navigator.mediaSession;
+const display = byId('clock'), pen = display.getContext('2d');
+const palette = getComputedStyle(document.documentElement);
+const colors = ['--off','--mint'].map(name => palette.getPropertyValue(name));
+const masks = [63,6,91,79,102,109,125,7,127,111];
+const segments = [[4,0,19,4],[23,4,4,18],[23,26,4,18],[4,44,19,4],[0,26,4,18],[0,4,4,18],[4,22,19,4]];
+const time = seconds => [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2,'0')).join(':');
+pen.scale(4,4);
+function tick(seconds) {
+    const stamp = time(seconds);
+    display.setAttribute('aria-label', stamp + ' elapsed');
+    const digits = stamp.replace(':','');
+    [0,36,87,123].forEach((x,i) => segments.forEach(([left,y,w,h],j) => {
+        pen.fillStyle = colors[(masks[digits[i]] >> j) & 1];
+        pen.fillRect(x + left, y, w, h);
+    }));
+    pen.fillStyle = colors[1];
+    for (const y of [12,31]) pen.fillRect(72,y,5,5);
+}
+tick(0);
+let active = false, attempt = 0, lastTitle = '', pending = false;
+function paint(status) {
+    byId('status').textContent = status;
+    byId('label').textContent = active ? 'Pause' : 'Play';
+    byId('symbol').setAttribute('d',active ? 'M4 2H10V22H4Z M14 2H20V22H14Z' : 'M4 2L22 12L4 22Z');
+    if (session) session.playbackState = active ? 'playing' : 'paused';
+}
+function stop(error = '') {
+    if (!active) return;
+    active = false;
+    attempt++;
+    player.pause();
+    // Abandon the HTTP request too. A paused media element can keep buffering.
+    player.removeAttribute('src');
+    player.load();
+    paint(error ? 'Disconnected' : 'Paused');
+    byId('notice').textContent = error;
+}
+async function play() {
+    if (active) return;
+    const mine = ++attempt;
+    active = true;
+    byId('notice').textContent = '';
+    paint('Connecting…');
+    player.src = '/live.mp3?t=' + Date.now();
+    try {
+        await player.play();
+        if (mine === attempt) update();
+    } catch {
+        if (mine === attempt) stop('Check Nightwave on the PC and your Tailscale connection, then tap Play.');
+    }
+}
+byId('toggle').onclick = () => active ? stop() : play();
+player.onplaying = () => { if (active) paint('On air'); };
+player.onwaiting = () => { if (active) paint('Buffering…'); };
+player.onpause = () => { if (player.paused) stop(); };
+player.onended = () => stop('Stream ended. Tap Play to reconnect.');
+player.onerror = () => { if (player.error) stop('Cannot reach the stream. Check the PC and Tailscale, then tap Play.'); };
+window.addEventListener('pagehide', () => stop());
+if (session) {
+    session.setActionHandler('play', play);
+    session.setActionHandler('pause', () => stop());
+    session.setActionHandler('stop', () => stop());
+}
+async function update() {
+    if (pending) return;
+    pending = true;
+    try {
+        const response = await fetch('/state', {cache: 'no-store', signal: AbortSignal.timeout(6000)});
+        if (!response.ok) throw new Error();
+        const s = await response.json();
+        const title = s.title || (active ? 'Writing the first track' : 'Nightwave Radio');
+        byId('title').textContent = title;
+        byId('style').textContent = s.genre ? s.genre + '   /   ' + s.bpm + ' BPM' : s.status;
+        byId('duration').textContent = s.length ? '/ ' + time(s.length) : '';
+        byId('head').style.width = (s.length ? Math.min(100,100 * s.seconds / s.length) : 0) + '%';
+        tick(s.seconds);
+        byId('next').textContent = s.next || (s.live ? 'Choosing a track' : 'Waiting for playback');
+        byId('detail').textContent = s.next ? [s.nextGenre,s.status].filter(Boolean).join(' / ') : '';
+        byId('host').textContent = s.host ? s.host + (s.speaking ? ' on air' : '') : 'Off';
+        if (active && !s.length) paint(s.status);
+        else if (active && player.readyState >= 3) paint('On air');
+        else if (!active && byId('status').textContent === 'Offline') paint('Ready');
+        if (session && 'MediaMetadata' in window && title !== lastTitle) {
+            session.metadata = new MediaMetadata({title, artist: 'Nightwave', album: s.genre || 'Radio'});
+            lastTitle = title;
+        }
+    } catch {
+        if (!active) paint('Offline');
+    } finally { pending = false; }
+}
+update();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) update(); });
+setInterval(() => { if (active || !document.hidden) update(); }, 2000);
+</script>
+</body>
+</html>

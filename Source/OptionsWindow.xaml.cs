@@ -19,8 +19,10 @@ public partial class OptionsWindow : Window
         InitializeComponent();
         Height = Math.Min(Height, SystemParameters.WorkArea.Height - 16);
         EnableHost.IsChecked = current.Narrator;
+        EnablePhone.IsChecked = current.PhoneEnabled;
+        Banter.IsChecked = current.ExplicitBanter;
         (current.Male ? Male : Female).IsChecked = true;
-        (current.Seconds switch { 120 => Short, 210 => Long, 270 => Extended, _ => Normal }).IsChecked = true;
+        (current.Seconds switch { 0 => RandomLength, 120 => Short, 210 => Long, 270 => Extended, _ => Normal }).IsChecked = true;
         foreach (var g in Genre.All)
         {
             var check = new CheckBox { Content = g.Name, IsChecked = current.Genres.Contains(g.Name) };
@@ -101,19 +103,32 @@ public partial class OptionsWindow : Window
         Count.Text = $"{n} of {genres.Count} selected";
         SaveButton.IsEnabled = n > 0;
         Feedback.Text = n == 0 ? "Select at least one genre." :
-            ModelsTab.IsChecked == true ? "Paths are stored on this computer." : "Changes apply to upcoming tracks.";
+            ModelsTab.IsChecked == true ? "Paths are stored on this computer." :
+            PhoneTab.IsChecked == true ? "The phone player uses 127.0.0.1 on port 17864." : "Changes apply to upcoming tracks.";
         Feedback.Foreground = (Brush)FindResource(n > 0 ? "Soft" : "Alert");
     }
     void AllClick(object sender, RoutedEventArgs e) => SetPool(genres.Keys.ToArray());
     void NoneClick(object sender, RoutedEventArgs e) => SetPool([]);
     void DefaultsClick(object sender, RoutedEventArgs e) => SetPool(Genre.Defaults);
-    void ShowPage(object sender, RoutedEventArgs e)
+    async void ShowPage(object sender, RoutedEventArgs e)
     {
         if (StationPage == null) return;
         bool models = ModelsTab.IsChecked == true;
-        StationPage.Visibility = models ? Visibility.Collapsed : Visibility.Visible;
+        bool phone = PhoneTab.IsChecked == true;
+        StationPage.Visibility = models || phone ? Visibility.Collapsed : Visibility.Visible;
         ModelsPage.Visibility = models ? Visibility.Visible : Visibility.Collapsed;
+        PhonePage.Visibility = phone ? Visibility.Visible : Visibility.Collapsed;
         RefreshCount();
+        if (!phone) return;
+        string? url = await PhoneServer.FindLink();
+        Link.Text = url ?? "No matching Tailscale route found";
+        CopyLink.IsEnabled = url != null;
+        Setup.Visibility = url == null ? Visibility.Visible : Visibility.Collapsed;
+    }
+    void CopyClick(object sender, RoutedEventArgs e)
+    {
+        try { Clipboard.SetText(Link.Text); Feedback.Text = "Link copied."; }
+        catch { Link.SelectAll(); Link.Focus(); Feedback.Text = "Press Ctrl+C to copy the selected link."; }
     }
     void SaveClick(object sender, RoutedEventArgs e)
     {
@@ -140,8 +155,10 @@ public partial class OptionsWindow : Window
         {
             Genres = Pool,
             Narrator = EnableHost.IsChecked == true,
+            PhoneEnabled = EnablePhone.IsChecked == true,
+            ExplicitBanter = Banter.IsChecked == true,
             Male = Male.IsChecked == true,
-            Seconds = Short.IsChecked == true ? 120 : Long.IsChecked == true ? 210 : Extended.IsChecked == true ? 270 : 165
+            Seconds = RandomLength.IsChecked == true ? 0 : Short.IsChecked == true ? 120 : Long.IsChecked == true ? 210 : Extended.IsChecked == true ? 270 : 165
         };
         try
         {

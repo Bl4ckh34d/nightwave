@@ -64,7 +64,60 @@ internal record Genre(string Group, string Name, int Low, int High, string Sound
         new("Other frequencies", "Neoclassical", 58, 92, "intimate felt piano, small string ensemble, delicate dynamics"),
         new("Other frequencies", "Jazz Fusion", 104, 138, "electric piano improvisation, fretless bass and syncopated live drums"),
         new("Other frequencies", "Funk", 96, 118, "tight slap bass, choppy rhythm guitar, brass stabs and a dry drum kit"),
-        new("Other frequencies", "Dub", 64, 86, "deep reggae bass, sparse skanking chords, spring reverb and tape echoes")
+        new("Other frequencies", "Dub", 64, 86, "deep reggae bass, sparse skanking chords, spring reverb and tape echoes"),
+
+        new("Warehouse", "Acid Techno", 133, 150, "driving warehouse drums, snarling overdriven 303 patterns and rising resonance"),
+        new("Warehouse", "Detroit Techno", 124, 138, "soulful machine strings, syncopated 909 rides, propulsive sequenced bass"),
+        new("Warehouse", "Industrial Techno", 130, 150, "hammering kick, clanging steel polyrhythms and abrasive distorted drones"),
+        new("Warehouse", "Hardgroove", 136, 148, "layered rolling congas, clipped funk loops and a relentless dry kick"),
+        new("Warehouse", "Schranz", 148, 160, "pumping compressed drum loops, harsh cymbal washes and clipped kick tails"),
+        new("Warehouse", "Gabber", 165, 190, "long buzzing Rotterdam kicks, detuned hoover stabs and abrupt snare rushes"),
+        new("Warehouse", "Happy Hardcore", 165, 180, "bounding bass, bright rave piano, high sparkling hooks and rapid kicks"),
+        new("Warehouse", "Breakcore", 165, 198, "hyper-edited jungle breaks, sudden silences and melodic sample fragments"),
+        new("Warehouse", "EBM", 112, 132, "rigid marching snares, octave sequencer bass and cold brass synth hits"),
+
+        new("House & groove", "Chicago House", 116, 128, "raw jack tracks, analog handclaps, pulsing octave bass and piano riffs"),
+        new("House & groove", "Afro House", 114, 124, "interlocking hand drums, warm plucked strings and rolling syncopated bass"),
+        new("House & groove", "Organic House", 112, 123, "acoustic mallets, delicate shakers and natural field recordings over soft kicks"),
+        new("House & groove", "Piano House", 120, 130, "joyous syncopated piano hooks, organ bass and bouncing open hi-hats"),
+        new("House & groove", "Bass House", 124, 130, "short dirty bass growls, four-on-the-floor drums and stop-start drops"),
+        new("House & groove", "Garage House", 118, 126, "swung New York drums, gospel organ chords and springy bass"),
+        new("House & groove", "Nu Disco", 108, 124, "live disco bass, shimmering strings and modern sidechained synth chords"),
+        new("House & groove", "Italo Disco", 108, 125, "steady octave bass, romantic analog lead melodies and vintage tom fills"),
+        new("House & groove", "Amapiano", 108, 116, "deep pitched log drums, lingering jazz keys, shakers and patient drops"),
+
+        new("Trance & psychedelia", "Acid Trance", 132, 148, "layered acidic sequences, trance gates and sustained euphoric chords"),
+        new("Trance & psychedelia", "Hard Trance", 138, 150, "rasping reverse bass, urgent saw riffs, massive percussion and a gated breakdown"),
+        new("Trance & psychedelia", "Progressive Trance", 126, 136, "gradually unfolding plucked motifs, smooth rolling low end and airy builds"),
+        new("Trance & psychedelia", "Tech Trance", 133, 145, "percussive techno drive, sharp gated leads and tense filtered buildups"),
+        new("Trance & psychedelia", "Full-on Psy", 142, 149, "rapid octave-shifting bass, bright laser leads and cascading psychedelic effects"),
+        new("Trance & psychedelia", "Forest Psy", 146, 155, "intricate woody clicks, alien jungle textures and shadowy rolling bass"),
+        new("Trance & psychedelia", "Darkpsy", 150, 172, "dense relentless low end, dissonant evolving chirps and haunting atmospheres"),
+        new("Trance & psychedelia", "Psybreaks", 125, 140, "broken beats, spiraling resonant arps and an elastic psychedelic bass groove"),
+        new("Trance & psychedelia", "Psychill", 82, 110, "slow psychedelic pulses, ethnic flutes, liquid delays and gentle hand percussion"),
+
+        new("Breaks & low end", "Jump Up DnB", 172, 178, "punchy two-step drums, cheeky call-and-response bass hooks and bouncing drops"),
+        new("Breaks & low end", "Techstep", 166, 176, "cold sci-fi stabs, stark metallic breaks and a menacing sustained Reese bass"),
+        new("Breaks & low end", "Atmospheric DnB", 160, 174, "weightless chord washes, rapid intricate breaks and distant flute motifs"),
+        new("Breaks & low end", "Drumfunk", 158, 174, "constantly evolving acoustic break edits, ghost snares and restrained sub bass"),
+        new("Breaks & low end", "Halfstep DnB", 164, 176, "spacious half-speed snares, intricate ticking hats and growling sub sweeps"),
+        new("Breaks & low end", "Deep Dubstep", 136, 142, "minimal half-time drums, huge sine sub, rim clicks and ominous dub echoes"),
+        new("Breaks & low end", "Riddim", 138, 150, "sparse repetitive square wave bass, metallic chops and a lurching half-time groove"),
+        new("Breaks & low end", "Melodic Dubstep", 138, 150, "emotional piano, wide supersaw chords, half-time drums and melodic drops"),
+        new("Breaks & low end", "UK Bassline", 132, 140, "bouncy organ bass, playful pitch bends, garage shuffles and clipped claps"),
+        new("Breaks & low end", "Big Beat", 110, 140, "oversized distorted drum breaks, funky guitar loops and brassy synth hooks"),
+        new("Breaks & low end", "Footwork", 155, 165, "rapid off-grid toms, triplet kicks, jarring sample chops and clean subs"),
+        new("Breaks & low end", "Glitch Hop", 88, 112, "swung hip hop drums, squelching bass fills and intricate digital edits"),
+
+        new("Slow burn", "Drone Ambient", 50, 65, "long sustained harmonic tones, slow overtone beating and subtle stereo movement"),
+        new("Slow burn", "Ambient Techno", 108, 126, "soft muted four-four pulse, evolving pad chords and delicate bleeps"),
+        new("Slow burn", "Space Rock", 88, 124, "soaring fuzz guitar solos, cosmic oscillators and hypnotic live drums"),
+        new("Slow burn", "Psychedelic Rock", 84, 120, "phased electric guitar, fluid bass lines, swirling organ and loose drum fills"),
+        new("Slow burn", "Stoner Rock", 74, 112, "downtuned desert riffs, thick tube fuzz and heavy swinging drums"),
+        new("Slow burn", "Dream Pop", 78, 112, "chorused clean guitars, wistful melodic synths and soft drum machine rhythms"),
+        new("Slow burn", "Dungeon Synth", 55, 88, "lo-fi medieval synth melodies, distant choral pads and cavernous bells"),
+        new("Slow burn", "Vaporwave", 60, 94, "warped lounge keys, slowed drum machines and nostalgic tape flutter"),
+        new("Slow burn", "Future Garage", 122, 140, "rainy atmospheres, shuffling two-step percussion, deep subs and spectral keys")
     ];
 
     public static string[] Defaults => All.Take(8).Select(g => g.Name).ToArray();
@@ -76,7 +129,10 @@ internal record Settings
 {
     public string[] Genres { get; init; } = Genre.Defaults;
     public bool Narrator { get; init; } = true;
+    public bool ExplicitBanter { get; init; } = true;
     public bool Male { get; init; }
+    public bool Compact { get; init; } = true;
+    public bool PhoneEnabled { get; init; }
     public int Volume { get; init; } = 45;
     public int Seconds { get; init; } = 165;
     [System.Text.Json.Serialization.JsonIgnore]
@@ -93,7 +149,7 @@ internal record Settings
                 {
                     Genres = valid.Length > 0 ? valid : Genre.Defaults,
                     Volume = Math.Clamp(s.Volume, 0, 100),
-                    Seconds = s.Seconds is 120 or 165 or 210 or 270 ? s.Seconds : 165
+                    Seconds = s.Seconds is 0 or 120 or 165 or 210 or 270 ? s.Seconds : 165
                 };
             }
         }
@@ -171,6 +227,26 @@ internal record Models
 
 internal record Tune(string Title, string Genre, int Bpm, string Color, string Prompt, int Seed)
 {
+    // Older WAVs have no grid. Their stored audio stays untouched.
+    public int Bars { get; init; }
+    public int BeatsPerBar { get; init; } = 4;
+    public int FramesForBars(int bars) => (int)Math.Round(bars * (double)BeatsPerBar * 60 * Song.Hz / Bpm);
+
+    public Tune Arrange(int requestedSeconds, Random rng)
+    {
+        int beats = Genre == "Math Rock" ? 7 : 4;
+        int numerator = beats * 60;
+        int min = (120 * Bpm + numerator - 1) / numerator;
+        int max = 600 * Bpm / numerator;
+        int bars = requestedSeconds == 0 ? rng.Next(min, max + 1) :
+            Math.Clamp((int)Math.Round(requestedSeconds * (double)Bpm / numerator), min, max);
+        return this with { BeatsPerBar = beats, Bars = bars };
+    }
+
+    // ACE Music V1 Flash floors the token budget at 25 tokens/s. Round the budget
+    // up, then place the WAV endpoint directly from the rational bar duration.
+    public double RenderSeconds() => ((Bars * BeatsPerBar * 60 * 25 + Bpm - 1) / Bpm) / 25d;
+
     static readonly string[] first = "Silver Velvet Solar Hidden Hollow Blue Last Glass Neon Distant Static Quiet Desert Electric Violet Night Frozen Polar Midnight Crystal Magnetic Soft Northern Burning Amber Dusk Lost Slow Paper Silent Golden Parallel Lunar Scarlet Ghost Liquid Shifting Pale Black Open Inner".Split();
     static readonly string[] last = "Waves Lines Horizon Echo Drift Orbit Current Bloom Signal Meridian Tide Motion Pulse Light Avenue Mirrors Rain Dust Fields Junction Skyline Hours Phase Satellites Trails Gardens Storm Pattern Lines Clouds Distance Transit Gravity Shadow Bridge Reverb Radio Shore Sequence Flow Memory".Split();
     static readonly string[] mood = ["warm and reflective", "eerie and spacious", "optimistic and bright", "tense and nocturnal", "deep and hypnotic", "dreamy and expansive", "cool and restrained", "urgent and restless", "bittersweet and cinematic"];

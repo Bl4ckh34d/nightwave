@@ -22,10 +22,11 @@ internal sealed class Radio
         Options = options;
         Bus.Apply(options);
     }
-    public void Start()
+    public void Start(bool phoneOnly = false)
     {
         if (Stopping) return;
-        if (Running) { Bus.Pause(false); return; }
+        if (Running) { if (!phoneOnly) Bus.Pause(false); return; }
+        Bus.Pause(phoneOnly);
         life = new();
         Running = true;
         Fault = null;
@@ -80,9 +81,11 @@ internal sealed class Radio
         catch (Exception e) when (e is not OperationCanceledException) { Paths.Log(e.Message); }
         while (!ct.IsCancellationRequested)
         {
+            // The incoming track becomes Now on its first frame, opening exactly
+            // one slot for the following song while the previous one fades out.
             var current = Bus.State.Now;
             var selected = Options;
-            var draft = Tune.Pick(selected, current?.Track.Genre, used);
+            var draft = Tune.Pick(selected, current?.Track.Genre, used).Arrange(selected.Seconds, Random.Shared);
             using var job = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var models = Paths.Models;
             Upcoming = draft;
@@ -90,9 +93,9 @@ internal sealed class Radio
             DesignFallback = false;
             Task<Announcement?>? speech = null;
             CancellationTokenSource? voice = null;
-            string? attempted = null;
+            (string Host, bool Explicit)? attempted = null;
             Tune? plan = null;
-            var rendering = Render(draft, selected.Seconds, p => Volatile.Write(ref plan, p), job.Token);
+            var rendering = Render(draft, p => Volatile.Write(ref plan, p), job.Token);
             bool loaded = false;
             try
             {
@@ -113,7 +116,7 @@ internal sealed class Radio
                         if (current == null) break;
                     }
                     if (Bus.State.Now != current) break;
-                    if ((!s.Narrator || attempted != s.Host) && attempted != null)
+                    if (attempted != null && (!s.Narrator || attempted != (s.Host, s.ExplicitBanter)))
                     {
                         voice?.Cancel();
                         if (speech != null) await Discard(speech);
@@ -126,9 +129,9 @@ internal sealed class Radio
                     if (s.Narrator && current != null && Volatile.Read(ref plan) is { } ready &&
                         attempted == null && !Bus.State.HasBreak)
                     {
-                        attempted = s.Host;
+                        attempted = (s.Host, s.ExplicitBanter);
                         voice = CancellationTokenSource.CreateLinkedTokenSource(job.Token);
-                        speech = MakeVoice(current.Track, ready, s.Host, voice.Token);
+                        speech = MakeVoice(current.Track, ready, s.Host, s.ExplicitBanter, voice.Token);
                     }
                     if (loaded && speech is { IsCompleted: true })
                     {
@@ -136,11 +139,14 @@ internal sealed class Radio
                         speech = null;
                         if (audio != null)
                         {
-                            if (Options.Narrator && audio.Host == Options.Host) Bus.Narrate(audio);
+                            if (Options.Narrator && audio.Host == Options.Host && audio.ExplicitBanter == Options.ExplicitBanter) Bus.Narrate(audio);
                             else Array.Clear(audio.Data);
                         }
                     }
-                    await Task.Delay(145, ct);
+                    // Once the queue is full, wait without polling, even across
+                    // an overnight pause. The mixer or a settings edit wakes us.
+                    if (loaded && speech == null) await Bus.WaitForChange(ct);
+                    else await Task.Delay(145, ct);
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
@@ -172,7 +178,7 @@ internal sealed class Radio
         catch (OperationCanceledException) { }
     }
 
-    async Task<Song> Render(Tune draft, int seconds, Action<Tune> planned, CancellationToken token)
+    async Task<Song> Render(Tune draft, Action<Tune> planned, CancellationToken token)
     {
         var clock = Stopwatch.StartNew();
         Status = "Writing a track";
@@ -184,11 +190,11 @@ internal sealed class Radio
         }
         token.ThrowIfCancellationRequested();
         Upcoming = draft;
-        var song = await Ace.Create(draft, seconds, s => Status = s, planned, token);
+        var song = await Ace.Create(draft, s => Status = s, planned, token);
         Paths.Log($"Complete including design {clock.Elapsed.TotalSeconds:F1}s");
         return song;
     }
-    async Task<Announcement?> MakeVoice(Tune now, Tune then, string host, CancellationToken ct)
+    async Task<Announcement?> MakeVoice(Tune now, Tune then, string host, bool banter, CancellationToken ct)
     {
         var timer = Stopwatch.StartNew();
         bool fallback = false;
@@ -196,24 +202,19 @@ internal sealed class Radio
         {
             VoiceState = "Writing";
             string line;
-            try { line = await Host.Write(now, then, host, ct); }
+            try { line = await Host.Write(now, then, host, banter, ct); }
             catch (Exception e) when (!ct.IsCancellationRequested)
             {
                 Paths.Log("Local script fallback " + e.Message);
                 fallback = true;
-                line = Random.Shared.Next(3) switch
-                {
-                    0 => $"That was {now.Title}. We have {then.Title} coming through now. Listen to the way it opens up.",
-                    1 => $"You're listening to Nightwave. That was {now.Title}, and the next one is called {then.Title}.",
-                    _ => $"Let's leave {now.Title} hanging in the air for a moment. Here's {then.Title}."
-                };
+                line = Host.ShortIntro(now, then, host, banter);
             }
             ct.ThrowIfCancellationRequested();
             VoiceState = "Recording";
-            var data = await Host.Speak(line, host, ct);
+            var data = await Host.Speak(line, host, banter, then, ct);
             VoiceState = fallback ? "Short intro" : "Ready";
             Paths.Log($"{host} {data.Length / 48000d:F1}s in {timer.Elapsed.TotalSeconds:F1}s");
-            return new(now.Seed, then.Seed, host, data);
+            return new(now.Seed, then.Seed, host, data, banter);
         }
         catch (Exception) when (ct.IsCancellationRequested) { return null; }
         catch (Exception e)

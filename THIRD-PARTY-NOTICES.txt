@@ -1,7 +1,7 @@
 Nightwave includes NAudio.Core and NAudio.WinMM 2.2.1.
 Copyright (c) Mark Heath 2023.
 
-The self-contained Windows build also includes the .NET runtime and Windows Desktop.
+The self-contained Windows build also includes the .NET runtime, ASP.NET Core and Windows Desktop.
 The following MIT terms cover these dependencies.
 The MIT License (MIT)
 

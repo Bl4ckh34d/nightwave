@@ -10,22 +10,62 @@ namespace Nightwave;
 public partial class Player : Window
 {
     internal readonly Radio Station;
+    readonly PhoneServer phones;
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(41) };
     WaveOutEvent? device;
-    Tune? preview;
+    volatile Tune? preview;
     bool adjusting, closing, canClose;
     int beforeMute = 45, lastUpdate;
     string? outputFailure;
     public Player()
     {
         Station = new Radio(Settings.Load());
+        phones = new PhoneServer(Station, async () => await Dispatcher.InvokeAsync(() =>
+        {
+            if (closing || Station.Stopping || !Station.Options.PhoneEnabled) return false;
+            Begin(phoneOnly: true);
+            return Station.Running && device != null;
+        }), () => preview);
         InitializeComponent();
+        ApplySize();
         Volume.Value = Station.Options.Volume;
         VolumeText.Text = Station.Options.Volume + "%";
         timer.Tick += (_, _) => Tick();
         RefreshPreview();
         RefreshUI();
         timer.Start();
+        Loaded += async (_, _) => await ConfigurePhone();
+    }
+    async Task ConfigurePhone()
+    {
+        try { await phones.Configure(!closing && Station.Options.PhoneEnabled); }
+        catch (Exception e)
+        {
+            Paths.Log("Phone server " + e);
+            if (!closing) MessageBox.Show(this, "Phone player unavailable.\n\n" + e.Message, "Nightwave");
+        }
+    }
+    void ApplySize()
+    {
+        // Keep the original chassis, but size the type independently of the controls.
+        bool compact = Station.Options.Compact;
+        Width = compact ? 285 : 570;
+        Height = compact ? 169 : 338;
+        TextOptions.SetTextFormattingMode(Case, compact ? TextFormattingMode.Ideal : TextFormattingMode.Display);
+        Wordmark.FontSize = compact ? 25 : 20;
+        TitleLine.FontSize = compact ? 27 : 23;
+        Duration.FontSize = StyleName.FontSize = compact ? 21 : 15;
+        PlayState.FontSize = NextName.FontSize = NarratorState.FontSize = VolumeText.FontSize = compact ? 21 : 14;
+        NextLabel.FontSize = HostLabel.FontSize = NextState.FontSize = Pool.FontSize = FormatText.FontSize = compact ? 20 : 13;
+        LabelsColumn.Width = new GridLength(compact ? 94 : 72);
+        VolumeText.Width = compact ? 56 : 41;
+        NextState.MaxWidth = compact ? 172 : 192;
+    }
+    internal void SwitchSize()
+    {
+        Station.Options = Station.Options with { Compact = !Station.Options.Compact };
+        ApplySize();
+        RefreshUI();
     }
     void RefreshPreview()
     {
@@ -34,7 +74,7 @@ public partial class Player : Window
         catch (Exception e) { Paths.Log(e.Message); }
     }
 
-    void Begin()
+    void Begin(bool phoneOnly = false)
     {
         if (Station.Stopping || closing) return;
         try
@@ -47,7 +87,7 @@ public partial class Player : Window
                 device.Play();
             }
             outputFailure = null;
-            Station.Start();
+            Station.Start(phoneOnly);
         }
         catch (Exception err)
         {
@@ -65,6 +105,7 @@ public partial class Player : Window
             if (sender != device || closing) return;
             Paths.Log(e.Exception.ToString());
             outputFailure = "Reconnect audio and press Play";
+            phones.Disconnect();
             Station.Bus.Pause(true);
             ReleaseDevice();
         }));
@@ -81,8 +122,11 @@ public partial class Player : Window
     void Tick()
     {
         var state = Station.Bus.State;
-        Bars.Show(Station.Bus, state.Now != null && !state.Paused);
-        if (++lastUpdate % 4 == 0) RefreshUI();
+        bool playing = state.Now != null && (Station.Bus.PhoneListening || (!state.Paused && !Station.Bus.Muted));
+        var interval = TimeSpan.FromMilliseconds(playing ? 41 : 250);
+        if (timer.Interval != interval) timer.Interval = interval;
+        Bars.Show(Station.Bus, playing);
+        if (!playing || ++lastUpdate % 4 == 0) RefreshUI();
     }
     static string Time(int n) => $"{n / 60:00}:{n % 60:00}";
     internal void RefreshUI()
@@ -98,21 +142,34 @@ public partial class Player : Window
         Clock.Show(bus.Frame / Song.Hz);
         TitleLine.Text = t?.Title ?? (running ? next?.Title ?? "Tuning in" : "Nightwave Radio");
         TitleLine.ToolTip = TitleLine.Text;
-        StyleName.Text = t != null ? $"{t.Genre}    {t.Bpm} BPM" : running ? next?.Genre ?? "Local radio" : "Private radio";
+        StyleName.Text = t == null ? (running ? next?.Genre ?? "Local radio" : "Private radio") :
+            s.Compact ? $"{t.Genre}  {t.Bpm} BPM" : $"{t.Genre}    {t.Bpm} BPM";
+        StyleName.ToolTip = StyleName.Text;
         Duration.Text = song == null ? "" : "/ " + Time((int)song.Length);
         FormatText.Text = t == null ? "" : "48 kHz    Stereo";
         PlayState.Text = outputFailure ?? (Station.Stopping ? "Stopping" : !running ? "Ready" :
-            bus.Paused ? "Paused" : song == null ? "Tuning in" : bus.Mixing ? "Crossfading" : bus.Waiting ? "Extending track" :
+            Station.Bus.PhoneListening ? (bus.Paused || Station.Bus.Muted ? "Phone live" : "PC + phone") :
+            bus.Paused ? "Paused" : Station.Bus.Muted ? "Muted" : song == null ? "Tuning in" : bus.Mixing ? "Crossfading" : bus.Waiting ? "Extending track" :
             bus.Skip ? "Next when ready" : "On air");
-        PlayState.Foreground = (Brush)FindResource(outputFailure != null ? "Alert" : bus.Paused ? "Amber" : "Mint");
+        PlayState.Foreground = (Brush)FindResource(outputFailure != null ? "Alert" : bus.Paused && !Station.Bus.PhoneListening ? "Amber" : "Mint");
+        PlayState.ToolTip = PlayState.Text;
+        string upcoming = next == null ? "" : s.Compact ? $"{next.Title} / {next.Genre}" : $"{next.Title}   /   {next.Genre}";
         NextName.Text = Station.Fault ?? (next == null ? (running ? "Choosing next track" : "Press Play to start") :
-            (bus.Next == null && Station.Status == "Writing a track" ? next.Genre : $"{next.Title}   /   {next.Genre}"));
+            (bus.Next == null && Station.Status == "Writing a track" ? next.Genre : upcoming));
         NextName.ToolTip = NextName.Text;
         NextState.Text = Station.Stopping ? "Stopping" : running ? Station.Status :
             preview != null ? "Saved track ready" : File.Exists(Paths.Ace) ? "Ready" : "Check local models";
         NextState.Foreground = (Brush)FindResource(Station.Fault != null ? "Alert" : Station.DesignFallback ? "Amber" : "Mint");
         NextState.ToolTip = Station.Fault != null ? "Check Settings > Local models and the station log." :
-            Station.DesignFallback ? "Text model unavailable. Using a randomized genre prompt." : Station.Status;
+            Station.DesignFallback ? "Text model unavailable. Using a randomized genre prompt." : NextState.Text;
+        if (s.Compact)
+        {
+            if (!running && !Station.Stopping) NextState.Text = preview != null || File.Exists(Paths.Ace) ? "Ready" : "Set up ACE";
+            else if (NextState.Text.StartsWith("Composing ")) NextState.Text = "Composing";
+            else if (NextState.Text.StartsWith("Saving ")) NextState.Text = "Saving";
+            if (next != null && NextName.Text == upcoming && (upcoming.Length > 30 || (bus.Next == null && upcoming.Length > 21)))
+                NextName.Text = next.Title;
+        }
         NarratorState.Text = !s.Narrator ? "Off" : bus.Speaking != null ? $"{bus.Speaking}   /   On air" :
             s.Host + "   /   " + (!string.IsNullOrEmpty(Station.VoiceState) ? Station.VoiceState : s.Male ? "Male" : "Female");
         NarratorState.Foreground = (Brush)FindResource(bus.Speaking != null ? "Amber" : "Text");
@@ -133,6 +190,7 @@ public partial class Player : Window
     {
         if (Station.Stopping) return;
         var stopped = Station.Stop();
+        phones.Disconnect();
         RefreshUI();
         ReleaseDevice();
         await stopped;
@@ -159,7 +217,7 @@ public partial class Player : Window
     {
         if (!adjusting && Position.IsEnabled) Station.Bus.Seek(e.NewValue / 1000d);
     }
-    void OptionsClick(object sender, RoutedEventArgs e)
+    async void OptionsClick(object sender, RoutedEventArgs e)
     {
         var dialog = new OptionsWindow(Station.Options, Station.Fault != null) { Owner = this };
         if (dialog.ShowDialog() == true)
@@ -167,6 +225,7 @@ public partial class Player : Window
             Station.Update(dialog.Result);
             RefreshPreview();
             RefreshUI();
+            await ConfigurePhone();
         }
     }
     void Shortcut(object sender, KeyEventArgs e)
@@ -179,6 +238,7 @@ public partial class Player : Window
         else if (e.Key == Key.M) MuteClick(sender, e);
         else if (e.Key == Key.Home && Restart.IsEnabled) RestartClick(sender, e);
         else if (e.Key == Key.O && Keyboard.Modifiers == ModifierKeys.Control) OpenSongs(sender, e);
+        else if (e.Key == Key.D && Keyboard.Modifiers == ModifierKeys.Control) SwitchSize();
         else if (e.Key == Key.OemComma && Keyboard.Modifiers == ModifierKeys.Control) OptionsClick(sender, e);
         else return;
         e.Handled = true;
@@ -188,7 +248,9 @@ public partial class Player : Window
     void Minimize(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     void Drag(object sender, MouseButtonEventArgs e)
     {
-        if (e.OriginalSource is DependencyObject obj && !App.OnButton(obj)) DragMove();
+        if (e.OriginalSource is not DependencyObject obj || App.OnButton(obj)) return;
+        if (e.ClickCount == 2) SwitchSize();
+        else DragMove();
     }
     async void ClosingPlayer(object? sender, CancelEventArgs e)
     {
@@ -199,6 +261,7 @@ public partial class Player : Window
         try { Station.Options.Save(); } catch (Exception ex) { Paths.Log(ex.Message); }
         Hide();
         timer.Stop();
+        await ConfigurePhone();
         ReleaseDevice();
         if (Station.Stopping) { while (Station.Stopping) await Task.Delay(75); }
         else await Station.Stop();

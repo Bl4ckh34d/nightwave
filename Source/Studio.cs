@@ -152,31 +152,111 @@ internal static class Host
         return draft with { Title = title, Color = cue, Prompt = direction };
     }
 
-    public static async Task<string> Write(Tune last, Tune next, string name, CancellationToken cancel)
+    static bool Heavy(Tune t) => t.Bpm >= 138 || t.Genre is "Dubstep" or "Post-metal" or "Industrial" or "Darksynth";
+    static string GenreName(Tune t) => t.Genre == "Drum & Bass" ? "drum and bass" : t.Genre;
+
+    static string Direction(Tune last, Tune next, string name, bool banter)
+    {
+        if (!banter) return "Keep it warm, relaxed and clean. No swearing or vulgar language.";
+        string personality = name == "Mara"
+            ? "Mara is a fearless, mischievous club DJ. A wicked grin, quick teasing questions, genuine delight when a beat hits."
+            : "Miles is a wickedly funny underground DJ. Dry delivery, cocky understatement and a sharp punchline. Let the bass do the shouting.";
+        string vibe = Heavy(next)
+            ? $"Hype up the incoming {GenreName(next)} like a playful threat to the listener's speakers. Name the genre naturally. Use one uncensored swear for impact."
+            : Heavy(last)
+                ? "React to the last hit with one well-placed uncensored swear, then dial it down for the change of pace."
+                : "Keep the swagger, but match the quieter music. A sly, intimate aside and a little profanity can land better than shouting.";
+        string approach = (next.Seed % 4) switch
+        {
+            0 => "Confess what the last sound did to you.",
+            1 => "Tease the listener with a rhetorical question.",
+            2 => "Make a joke about the physical impact of the music.",
+            _ => "Give a cheeky warning about the next sound."
+        };
+        string punch = (next.Seed % 5) switch
+        {
+            0 => "fucking", 1 => "kick-ass", 2 => "holy shit", 3 => "badass", _ => "damn"
+        };
+        string emphasis = Heavy(next) || Heavy(last)
+            ? $"You MUST work the exact expression '{punch}' into the spoken line once, uncensored."
+            : "A sly aside works better than a shout.";
+        return $"""
+            {personality} This is unfiltered private radio. Talk like a friend in the DJ booth.
+            {vibe} {approach}
+            Invent a fresh line. No bleeping, no asterisks. {emphasis}
+            """;
+    }
+
+    internal static string ShortIntro(Tune last, Tune next, string name, bool banter)
+    {
+        if (!banter) return $"That was {last.Title}. Here's {next.Title}, bringing a little {GenreName(next)} to Nightwave.";
+        string a = last.Title, b = next.Title, genre = GenreName(next);
+        bool mara = name == "Mara";
+        if (Heavy(next)) return (mara, Random.Shared.Next(2)) switch
+        {
+            (true, 0) => $"{a} was the warm-up. Hold on to your fucking speakers, here comes {b} with some filthy {genre}!",
+            (true, _) => $"Still standing after {a}? Good. Here's {b} with some kick-ass {genre}!",
+            (false, 0) => $"{a} just rattled the windows. Here's {b} with enough damn {genre} to finish the job.",
+            _ => $"I owe the neighbours an apology for {a}. Fuck it, here's {b} with some {genre}."
+        };
+        if (Heavy(last)) return mara
+            ? $"{a} fucking rocked, didn't it? Take a breath, I've got {b} for you."
+            : $"Well, {a} just knocked the dust off the ceiling. Damn. Let's ease into {b}.";
+        return mara ? $"I could get lost in {a} all damn night. Let's see where {b} takes us."
+            : $"I nearly forgot to come back after {a}. Hell of a tune. Here's {b}.";
+    }
+
+    public static async Task<string> Write(Tune last, Tune next, string name, bool banter, CancellationToken cancel)
     {
         string texture(Tune t) => t.Prompt[..Math.Min(410, t.Prompt.Length)];
         string prompt = $"""
                 You are {name}, the English-speaking late-night DJ on Nightwave. Write the words for ONE radio transition.
                 The track ending now is "{last.Title}" ({last.Genre}). Notes: {texture(last)}
                 The track fading in is "{next.Title}" ({next.Genre}). Notes: {texture(next)}
-                Write exactly two short spoken English sentences, 20 to 32 words TOTAL.
-                First, make a relaxed, specific observation about a sound in {last.Title}. Then introduce {next.Title} by its exact name and hint at one audible change.
+                {Direction(last, next, name, banter)}
+                Write two or three short spoken English sentences, 18 to 32 words TOTAL.
+                First react to one sound in {last.Title}. Then introduce {next.Title} by its exact name and hint at one audible change.
                 Mention both exact titles in order. Sound like you are talking to one listener. Vary your phrasing.
-                No greeting, stage directions, quotes, markdown, label, artist, numbers, clichés, or explanation. Output only those two sentences.
+                No greeting, stage directions, quotes, markdown, label, artist, numbers, clichés or explanation. Output only the spoken words.
                 """;
-        string script = await Complete(prompt, false, cancel);
-        script = Regex.Replace(script, @"\s+", " ").Replace("\"", "").Replace("“", "").Replace("”", "").Trim();
-        if (script.StartsWith(name + ":", StringComparison.OrdinalIgnoreCase)) script = script[(name.Length + 1)..].Trim();
-        int a = script.IndexOf(last.Title, StringComparison.OrdinalIgnoreCase);
-        int b = script.LastIndexOf(next.Title, StringComparison.OrdinalIgnoreCase);
-        if (a < 0 || b <= a || script.Length is < 42 or > 245 || script.Split(' ').Length > 43
-            || Regex.IsMatch(script, @"[<>\[\]#*|{}]") || !".!?".Contains(script[^1]))
-            throw new InvalidDataException("Gemma returned an unsuitable break");
-        return script;
+        string problem = "";
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            var script = await Complete(prompt, false, cancel);
+            script = Regex.Replace(script, @"\s+", " ").Replace("\"", "").Replace("“", "").Replace("”", "").Trim();
+            if (script.StartsWith(name + ":", StringComparison.OrdinalIgnoreCase)) script = script[(name.Length + 1)..].Trim();
+            problem = CheckLine(script, last, next, banter);
+            if (problem == "") return script;
+            prompt += "\nTry again. " + problem;
+        }
+        throw new InvalidDataException("Gemma script check: " + problem);
     }
 
-    public static async Task<float[]> Speak(string script, string name, CancellationToken cancel)
+    internal static string CheckLine(string script, Tune last, Tune next, bool banter)
     {
+        int a = script.IndexOf(last.Title, StringComparison.OrdinalIgnoreCase);
+        int b = script.LastIndexOf(next.Title, StringComparison.OrdinalIgnoreCase);
+        if (a < 0 || b <= a) return $"Say {last.Title} first and {next.Title} second. Keep the exact names.";
+        if (script.Length is < 42 or > 245 || script.Split(' ').Length > 43)
+            return "Use around twenty-five words.";
+        if (Regex.IsMatch(script, @"[<>\[\]#*|{}]") || !".!?".Contains(script[^1]))
+            return "Use complete spoken sentences without markup or censorship.";
+        bool explicitLine = Regex.IsMatch(script, @"\b(fuck\w*|kick[- ]?ass|bad[- ]?ass|shit\w*|bullshit|damn\w*|goddamn|bastards?|balls|ass|bitch\w*)\b", RegexOptions.IgnoreCase);
+        if (!banter && explicitLine) return "Keep all language clean.";
+        if (banter && (Heavy(last) || Heavy(next)) && !explicitLine)
+            return "Include one uncensored swear as requested.";
+        return "";
+    }
+
+    public static async Task<float[]> Speak(string script, string name, bool banter, Tune next, CancellationToken cancel)
+    {
+        if (banter)
+        {
+            string direction = name == "Mara"
+                ? "Confident female DJ speaking English, cheeky and playful, a grin in her voice"
+                : "Confident male DJ speaking English, dry wit and a sly smile, punchy timing";
+            script = $"({direction}, {(Heavy(next) ? "energetic, building excitement" : "intimate late-night delivery")}) {script}";
+        }
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         timeout.CancelAfter(TimeSpan.FromSeconds(110));
         var ct = timeout.Token;
@@ -233,10 +313,11 @@ internal static class Ace
         }
     }
 
-    public static async Task<Song> Create(Tune track, int duration, Action<string> status, Action<Tune> planned, CancellationToken cancel)
+    public static async Task<Song> Create(Tune track, Action<string> status, Action<Tune> planned, CancellationToken cancel)
     {
+        double duration = track.RenderSeconds();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        timeout.CancelAfter(TimeSpan.FromMinutes(10));
+        timeout.CancelAfter(TimeSpan.FromSeconds(Math.Max(600, duration * 2)));
         var ct = timeout.Token;
         var disk = new DriveInfo(Path.GetPathRoot(Paths.Songs)!);
         if (disk.AvailableFreeSpace < 1024L * 1024 * 1024) throw new IOException("Less than 1 GB free for songs");
@@ -244,7 +325,7 @@ internal static class Ace
         await Ensure(ct);
         var request = new
         {
-            caption = track.Prompt,
+            caption = $"{track.Prompt} {track.Bars} complete bars in {track.BeatsPerBar}/4. Start on the downbeat. Resolve in the final bar and let the last note ring out.",
             lyrics = "[Instrumental]",
             music = true,
             streaming = true,
@@ -252,6 +333,7 @@ internal static class Ace
             concurrency = 1,
             duration,
             bpm = track.Bpm,
+            timesignature = track.BeatsPerBar.ToString(CultureInfo.InvariantCulture),
             seed = track.Seed
         };
         ct.ThrowIfCancellationRequested();
@@ -276,11 +358,13 @@ internal static class Ace
                     if (entry?["event"]?.ToString() == "metadata" && entry["metadata"] is JsonNode plan)
                     {
                         var bpm = double.TryParse(plan["bpm"]?.ToString(), CultureInfo.InvariantCulture, out var n) ? (int)Math.Round(n) : track.Bpm;
-                        track = track with { Bpm = bpm, Prompt = plan["caption"]?.ToString() ?? track.Prompt };
+                        if (bpm is > 0 and <= 300 && bpm != track.Bpm)
+                            track = (track with { Bpm = bpm }).Arrange((int)Math.Round(duration), Random.Shared);
+                        track = track with { Prompt = plan["caption"]?.ToString() ?? track.Prompt };
                         planned(track);
                     }
                     if (entry?["event"]?.ToString() == "audio")
-                        status($"Rendering {Math.Min(99, entry["end"]!.GetValue<long>() * 100 / (48000 * duration))}%");
+                        status($"Rendering {Math.Min(99, (int)(entry["end"]!.GetValue<long>() * 100 / (48000 * duration)))}%");
                     if (entry?["event"]?.ToString() == "error")
                         throw new IOException("ACE Music " + entry["message"]);
                 }

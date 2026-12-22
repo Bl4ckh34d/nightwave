@@ -8,20 +8,38 @@ static void Check(bool condition, string label)
     Console.WriteLine("PASS " + label);
 }
 
+if (args is ["--audition", var host] && host is "Mara" or "Miles")
+{
+    Paths.Models = Models.Load();
+    var outgoing = new Tune("Reactor Room", "Techno", 134, "", "A metallic hi-hat riff winding around a distorted kick", 102);
+    var incoming = new Tune("Break Point", "Drum & Bass", 174, "", "A chopped breakbeat, rolling snares and a heavy Reese bass drop", host == "Mara" ? 125 : 126);
+    var words = await Host.Write(outgoing, incoming, host, true, CancellationToken.None);
+    Console.WriteLine(words);
+    var pcm = await Host.Speak(words, host, true, incoming, CancellationToken.None);
+    // Feed a headphone check through stdout without creating a narration file.
+    using var sample = new MemoryStream();
+    using (var writer = new WaveFileWriter(sample, new WaveFormat(16000, 16, 1)))
+        for (int i = 0; i + 2 < pcm.Length; i += 3)
+            writer.WriteSample((pcm[i] + pcm[i + 1] + pcm[i + 2]) / 3);
+    Console.WriteLine(Convert.ToBase64String(sample.ToArray()));
+    return;
+}
+
 if (args is ["--broadcast", var destination, var voice])
 {
     Directory.CreateDirectory(Paths.Data);
     Paths.Models = Models.Load();
     Paths.Songs = Path.GetFullPath(destination);
     Directory.CreateDirectory(Paths.Songs);
-    var settings = new Settings { Male = voice == "Miles", Narrator = voice != "off", Volume = 0, Seconds = 165 };
+    var settings = new Settings { Male = voice == "Miles", Narrator = voice != "off", Volume = 45, Seconds = 120 };
     // Include a warm start and a genre change when possible.
     var warm = Song.Library().FirstOrDefault().Track;
     if (warm != null) settings = settings with { Genres = [warm.Genre, warm.Genre == "Techno" ? "Goa Trance" : "Techno"] };
     var station = new Radio(settings);
     var timer = Stopwatch.StartNew();
     using var device = new WaveOutEvent { DesiredLatency = 160, NumberOfBuffers = 4 };
-    device.Init(station.Bus.ToWaveProvider16());
+    // Mute the test output downstream. Muting the station itself suspends its clock.
+    device.Init(new VolumeSampleProvider(station.Bus) { Volume = 0 }.ToWaveProvider16());
     device.Play();
     station.Start();
     try
@@ -40,17 +58,33 @@ if (args is ["--broadcast", var destination, var voice])
         Check(snapshot.Now != null && snapshot.Next != null && snapshot.Frame > Song.Hz, "live buffering while WaveOut is playing");
         Check(!station.DesignFallback && (!settings.Narrator || station.VoiceState == "Ready"), "local composition and script");
         Check(settings.Genres.Contains(snapshot.Next!.Track.Genre), "selected genre");
-        station.Bus.Seek(.957);
+        var incoming = snapshot.Next;
+        Check(incoming.Track.Bars > 0 && incoming.Frames == incoming.Track.FramesForBars(incoming.Track.Bars), "sample-accurate bar endpoint");
+        Console.WriteLine($"{incoming.Track.Bars} bars at {incoming.Track.Bpm} BPM / {incoming.Frames} frames");
+        station.Bus.Pause(true);
+        var held = station.Bus.State;
+        await Task.Delay(2400);
+        Check(station.Bus.State == held && station.Status == "Ready", "paused with the same upcoming pair");
+        station.Bus.Volume(0);
+        station.Bus.Pause(false);
+        await Task.Delay(1200);
+        Check(station.Bus.State.Frame == held.Frame && station.Bus.State.Next == held.Next, "mute holds the queue");
+        station.Bus.Volume(45);
+        station.Bus.Seek(.84);
         bool heard = false;
-        for (int i = 0; i < 250; i++)
+        bool productionStarted = false;
+        for (int i = 0; i < 1000; i++)
         {
             var v = station.Bus.State;
             heard |= v.Speaking == voice;
+            productionStarted |= v.Now == snapshot.Next && v.Mixing && station.Upcoming != null &&
+                station.Upcoming.Seed != snapshot.Next.Track.Seed;
             if (v.Now == snapshot.Next && !v.Mixing) break;
             await Task.Delay(100);
         }
         var done = station.Bus.State;
         Check(done.Now == snapshot.Next && !done.Mixing && done.Speaking == null && heard == settings.Narrator, "automatic handoff and voice release");
+        Check(productionStarted, "next generation starts during the handoff");
         Check(device.PlaybackState == PlaybackState.Playing, "continuous audio device");
     }
     finally { await station.Stop(); device.Stop(); }
@@ -80,8 +114,68 @@ if (args is ["--mix", var folder, var voiceFile, var target])
 }
 
 var initial = new Settings();
-Check(Genre.All.Length == 48 && initial.Genres.Length == 8 && Genre.Valid(initial.Genres).Length == 8, "genre defaults");
+Check(Genre.All.Length == 96 && initial.Genres.Length == 8 && Genre.Valid(initial.Genres).Length == 8, "genre defaults");
+Check(Genre.All.Select(g => g.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 96 &&
+    Genre.All.All(g => g.Low <= g.High && g.Sound.Length > 20), "96 unique genre presets with tempo and prompt");
 Check(initial.Narrator && !initial.Male, "female default");
+Check(initial.Compact && initial.ExplicitBanter, "compact, explicit default for existing stations");
+var template = new Tune("Test Run", "Techno", 128, "", "", 10);
+var rng = new Random(697);
+Check(template.Arrange(120, rng).Bars == 64 && template.Arrange(120, rng).RenderSeconds() == 120,
+      "128 BPM gives 64 bars in two minutes");
+var lengths = new HashSet<int>();
+for (int i = 0; i < 5000; i++) lengths.Add(template.Arrange(0, rng).Bars);
+Check(lengths.Min() == 64 && lengths.Max() == 320 && lengths.Count == 257, "all legal random lengths including both limits");
+foreach (var genre in Genre.All)
+    for (int bpm = genre.Low; bpm <= genre.High; bpm++)
+        foreach (int requested in new[] { 0, 120, 165, 210, 270 })
+        {
+            var t = (template with { Genre = genre.Name, Bpm = bpm }).Arrange(requested, rng);
+            double exact = 60d * t.BeatsPerBar * t.Bars / t.Bpm;
+            if (exact < 120 || exact > 600 || t.RenderSeconds() > 600 ||
+                t.RenderSeconds() < exact || t.RenderSeconds() - exact > .040001 ||
+                Math.Abs(t.FramesForBars(t.Bars) - exact * Song.Hz) > .500001)
+                throw new Exception("Bar alignment " + genre.Name + " at " + bpm);
+        }
+Check(true, "full bars and ACE budget across all 96 genres");
+// Regression: an ACE take finished after 66 bars at 135 BPM (117.33s).
+// A two-minute minimum requires 68 bars at that tempo.
+var early = (template with { Bpm = 135 }).Arrange(120, rng);
+byte[] wav;
+using (var tempAudio = new MemoryStream())
+{
+    using (var w = new WaveFileWriter(tempAudio, new WaveFormat(48000, 24, 2)))
+    {
+        var block = new byte[6*early.FramesForBars(66)];
+        for (int i = 2; i < block.Length; i += 3) block[i] = (byte)(i % 2 == 0 ? 3 : 252);
+        w.Write(block,0,block.Length);
+    }
+    wav = tempAudio.ToArray();
+}
+// NAudio adds an 18-byte fmt and a 12-byte fact chunk. Repack the same PCM
+// into the canonical 44-byte PCM header used by ACE's wave exporter.
+var pcmBytes = 6*early.FramesForBars(66);
+Buffer.BlockCopy(wav, wav.Length-pcmBytes-8, wav, 36, pcmBytes+8);
+Array.Resize(ref wav,44+pcmBytes);
+BitConverter.GetBytes(16).CopyTo(wav,16);
+BitConverter.GetBytes(wav.Length-8).CopyTo(wav,4);
+Song.FinishBar(ref wav, ref early);
+using (var w = new WaveFileReader(new MemoryStream(wav)))
+{
+    Check(early.Bars==68 && w.SampleCount==early.FramesForBars(68) && w.TotalTime.TotalSeconds>=120,
+        "early ending still reaches two minutes on the beat");
+    Check(wav.AsSpan(wav.Length-6).IndexOfAnyExcept((byte)0)==-1,"WAV ends at zero");
+    var grid=new Song(early, new float[2*w.SampleCount], "");
+    var span=Mixer.AlignedSpan(grid,6*Song.Hz);
+    Check(grid.Frames-span==early.FramesForBars(64),"automatic crossfade starts on a bar");
+}
+var heavy = template with { Title = "Break Point", Genre = "Drum & Bass", Bpm = 174 };
+foreach (string name in new[]{"Mara","Miles"})
+{
+    string rude=Host.ShortIntro(template,heavy,name,true), clean=Host.ShortIntro(template,heavy,name,false);
+    Check(Host.CheckLine(rude,template,heavy,true)=="" && Host.CheckLine(rude,template,heavy,false)!="" &&
+        Host.CheckLine(clean,template,heavy,false)=="", name + " tone and clean option");
+}
 HashSet<string> seen = [];
 string? previous = null;
 for (int n = 0; n < 24; n++)
@@ -91,6 +185,15 @@ for (int n = 0; n < 24; n++)
     previous = song.Genre;
 }
 Check(seen.Count == 8, "three shuffle cycles without repeats");
+var everything = initial with { Genres = Genre.All.Select(g => g.Name).ToArray() };
+var rotation = new HashSet<string>();
+for (int n = 0; n < 96; n++)
+{
+    var pick = Tune.Pick(everything, previous, rotation);
+    if (!rotation.Add(pick.Genre) || pick.Genre == previous) throw new Exception("Full pool shuffle");
+    previous = pick.Genre;
+}
+Check(Genre.Valid(rotation).Length == 96, "all 96 presets appear in one complete rotation");
 var solo = initial with { Genres = ["Space Ambient"], Male = true, Narrator = false };
 Check(Tune.Pick(solo, "Space Ambient", seen).Genre == "Space Ambient", "single-genre rotation");
 const int hz = Song.Hz;
@@ -113,6 +216,7 @@ void Run(int seconds)
     }
 }
 bus.Load(one); bus.Load(two);
+var wake = bus.WaitForChange(CancellationToken.None);
 var line = Enumerable.Repeat(.3f, hz * 6).ToArray();
 bus.Narrate(new(1, 2, "Mara", line));
 Run(8);
@@ -121,8 +225,25 @@ bus.Pause(true);
 Run(1);
 Check(bus.State.Frame == pos && audio.All(x => x == 0), "pause holds the clock");
 bus.Pause(false);
-Run(26);
+bus.Volume(0);
+Run(100);
+Check(bus.State.Frame==pos && bus.State.Next==two && bus.State.HasBreak && audio.All(x=>x==0), "muted station holds one queued pair");
+Check(!wake.IsCompleted,"no refill signal while idle");
+byte[] streamed = [];
+void Listen(byte[] block) => streamed = block;
+bus.Pause(true);
+bus.PhoneMix += Listen;
+Run(1);
+Check(bus.PhoneListening && bus.State.Frame == pos+hz && audio.All(x=>x==0) &&
+    BitConverter.ToSingle(streamed,0)==.18f && BitConverter.ToSingle(streamed,4)==.14f, "phone gets stereo while desktop is paused and muted");
+bus.PhoneMix -= Listen;
+Run(1);
+Check(!bus.PhoneListening && bus.State.Frame == pos+hz && !wake.IsCompleted, "last phone leaving freezes the station");
+bus.Pause(false);
+bus.Volume(45);
+Run(25);
 Check(bus.State.Now == two && bus.State.Mixing && bus.State.Speaking == "Mara", "narration over two decks");
+Check(wake.IsCompletedSuccessfully,"refill signal on the first incoming bar");
 Run(7);
 Check(!bus.State.Mixing && bus.State.Now == two && line.All(x => x == 0), "voice buffer released");
 Run(88);
@@ -143,13 +264,40 @@ Check(bus.State.Now == two && !bus.State.Mixing, "skip without speech");
 bus.Clear();
 Run(1);
 Check(audio.All(x => x == 0), "stop");
+Check(!initial.PhoneEnabled, "phone player requires opt-in");
+bus.Load(one);
+bus.Load(two);
+bus.Pause(true);
+Array.Fill(line, .3f);
+bus.Narrate(new(1, 2, "Mara", line));
+int otherBlocks = 0;
+void AnotherListener(byte[] block) => otherBlocks++;
+bus.PhoneMix += Listen;
+bus.PhoneMix += AnotherListener;
+Run(3);
+bus.PhoneMix -= AnotherListener;
+bus.Skip();
+Run(3);
+Check(otherBlocks == 3 && bus.State.Now == two && bus.State.Paused && bus.State.Speaking == "Mara"
+    && audio.All(x => x == 0) && BitConverter.ToSingle(streamed, 0) > .30f, "phone-only handoff includes voice and keeps speakers silent");
+bus.PhoneMix -= Listen;
+var heldBreak = bus.State;
+Run(10);
+Check(bus.State == heldBreak && line[0] > 0, "phone pause holds a live voice break");
+bus.PhoneMix += Listen;
+Run(9);
+Check(bus.State.Speaking == null && line.All(x => x == 0), "phone resume releases played narration");
+bus.PhoneMix -= Listen;
+bus.Clear();
 var temp = Directory.CreateTempSubdirectory("Nightwave-Checks-");
 try
 {
     Paths.Data = temp.FullName;
+    solo = solo with { Seconds=0, Compact=false, ExplicitBanter=false, PhoneEnabled=true };
     solo.Save();
     var read = Settings.Load();
     Check(read.Male && !read.Narrator && read.Genres.SequenceEqual(solo.Genres), "settings persisted");
+    Check(read.Seconds==0 && !read.Compact && !read.ExplicitBanter && read.PhoneEnabled, "random length, size, phone and banter persisted");
 }
 finally
 {

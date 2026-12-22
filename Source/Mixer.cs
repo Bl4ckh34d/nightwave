@@ -2,7 +2,7 @@ using NAudio.Wave;
 
 namespace Nightwave;
 
-internal record Announcement(int From, int To, string Host, float[] Data);
+internal record Announcement(int From, int To, string Host, float[] Data, bool ExplicitBanter = true);
 internal record View(Song? Now, Song? Next, int Frame, bool Paused, bool Mixing, bool Waiting, bool Skip, string? Speaking, bool HasBreak);
 
 // One 48 kHz clock drives both decks and the mono voice. No model, file or UI work in Read.
@@ -10,10 +10,20 @@ internal sealed class Mixer : ISampleProvider
 {
     const int Hz = Song.Hz;
     readonly object gate = new();
+    // Each subscriber only enqueues a block. No encoder or socket work on this thread.
+    public event Action<byte[]>? PhoneMix;
+    public bool PhoneListening => PhoneMix != null;
+    readonly SemaphoreSlim changed = new(0, 1);
+    public Task WaitForChange(CancellationToken ct) => changed.WaitAsync(ct);
+    // Called under gate. Keep a pending signal if the producer hasn't parked yet.
+    void WakeProducer()
+    {
+        if (changed.CurrentCount == 0) changed.Release();
+    }
     public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(Hz, 2);
     Song? now, next, retiring;
     Announcement? pending, live;
-    int frame, lastFrame, fadeLength, elapsed, bridge, intro;
+    int frame, lastFrame, fadeLength, elapsed, bridge, speechEnd, intro;
     bool paused, skip, waiting;
     float gain = .45f, target = .45f;
     readonly float[] tap = new float[2048];
@@ -33,12 +43,13 @@ internal sealed class Mixer : ISampleProvider
     }
 
     public void Volume(int percent) { lock (gate) target = Math.Clamp(percent / 100f, 0, 1); }
+    public bool Muted { get { lock (gate) return target == 0; } }
     public void Pause(bool value) { lock (gate) paused = value; }
     public void Skip()
     {
         lock (gate)
         {
-            if (now != null && retiring == null) { skip = true; paused = false; }
+            if (now != null && retiring == null) { skip = true; if (!PhoneListening) paused = false; }
         }
     }
 
@@ -62,17 +73,18 @@ internal sealed class Mixer : ISampleProvider
         lock (gate)
         {
             Volume(s.Volume);
+            WakeProducer();
             if (next != null && !s.Genres.Contains(next.Track.Genre))
             {
                 next = null;
                 Release(ref pending);
             }
-            if (!s.Narrator || pending?.Host != s.Host) Release(ref pending);
+            if (!s.Narrator || pending?.Host != s.Host || pending.ExplicitBanter != s.ExplicitBanter) Release(ref pending);
             if (!s.Narrator && live != null)
             {
                 Release(ref live);
-                bridge = Math.Min(bridge, elapsed + Hz);
-                fadeLength = Math.Min(fadeLength, bridge);
+                speechEnd = Math.Min(speechEnd, elapsed + Hz);
+                bridge = Math.Max(speechEnd, fadeLength);
             }
         }
     }
@@ -109,7 +121,18 @@ internal sealed class Mixer : ISampleProvider
         }
     }
 
-    void StartFade(bool loop)
+    // Measure from the endpoint, calculating each boundary from the original
+    // downbeat. Fractional frames do not accumulate over a long song.
+    internal static int AlignedSpan(Song song, int minimum)
+    {
+        var t = song.Track;
+        if (t.Bars is <= 0 or > 3000 || t.Bpm is < 1 or > 300 || t.BeatsPerBar is < 1 or > 16)
+            return minimum;
+        int bars = (int)Math.Ceiling(minimum * (double)t.Bpm / (60 * Hz * t.BeatsPerBar));
+        return song.Frames - t.FramesForBars(Math.Max(0, t.Bars - bars));
+    }
+
+    void StartFade(bool loop, int wanted)
     {
         retiring = now!;
         lastFrame = frame;
@@ -117,23 +140,25 @@ internal sealed class Mixer : ISampleProvider
         if (loop)
         {
             // Crossfade to an earlier passage if generation is running late.
-            frame = Math.Max(Hz, retiring.Frames - 35 * Hz);
-            fadeLength = Math.Min(4 * Hz, retiring.Frames - lastFrame);
+            frame = Math.Max(0, retiring.Frames - AlignedSpan(retiring, 35 * Hz));
+            fadeLength = retiring.Frames - lastFrame;
             waiting = true;
         }
         else
         {
             now = next!;
             next = null;
+            WakeProducer();
             frame = 0;
             live = pending;
             pending = null;
-            fadeLength = Math.Max(1, Math.Min(retiring.Frames - lastFrame, live != null ?
-                live.Data.Length + Hz * 2 : (skip ? 2 : 6) * Hz));
+            fadeLength = Math.Max(1, Math.Min(retiring.Frames - lastFrame,
+                skip && live == null ? 2 * Hz : wanted));
             skip = waiting = false;
         }
         vocalFade = live != null;
-        bridge = live != null ? live.Data.Length + Hz * 2 : fadeLength;
+        speechEnd = live != null ? live.Data.Length + Hz * 2 : 0;
+        bridge = Math.Max(fadeLength, speechEnd);
     }
 
     static float Limit(float x)
@@ -145,20 +170,28 @@ internal sealed class Mixer : ISampleProvider
     {
         lock (gate)
         {
-            if (paused || now == null)
+            // With no listener, freeze both decks. The producer can fill its
+            // single next-track slot once and then waits for it to be consumed.
+            var phone = PhoneMix;
+            bool desktop = !paused && target > 0;
+            if ((!desktop && phone == null) || now == null)
             {
                 Array.Clear(buffer, offset, count);
+                phone?.Invoke(new byte[count * sizeof(float)]);
                 return count;
             }
+            var block = phone == null ? null : new byte[count * sizeof(float)];
+            var remote = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(block.AsSpan());
             int end = offset + count;
+            int wanted = AlignedSpan(now, pending == null ? 6 * Hz : pending.Data.Length + 2 * Hz);
+            int loopSpan = AlignedSpan(now, 4 * Hz);
             for (int i = offset; i + 1 < end; i += 2)
             {
                 if (retiring == null)
                 {
                     int remain = now.Frames - frame;
-                    int wanted = pending == null ? 6 * Hz : pending.Data.Length + 2 * Hz;
-                    if (next != null && (skip || waiting || remain <= wanted)) StartFade(false);
-                    else if (next == null && remain <= 4 * Hz) StartFade(true);
+                    if (next != null && (skip || remain <= wanted)) StartFade(false, wanted);
+                    else if (next == null && remain <= loopSpan) StartFade(true, loopSpan);
                 }
                 float left = now!.Pcm[frame * 2], right = now.Pcm[frame * 2 + 1];
                 frame++;
@@ -171,7 +204,7 @@ internal sealed class Mixer : ISampleProvider
                     if (vocalFade)
                     {
                         float attack = Math.Clamp(elapsed / (.85f * Hz), 0, 1);
-                        float release = Math.Clamp((bridge - elapsed) / (1.1f * Hz), 0, 1);
+                        float release = Math.Clamp((speechEnd - elapsed) / (1.1f * Hz), 0, 1);
                         duck = 1 - .79f * Math.Min(attack, release);
                         int read = elapsed - Hz;
                         if (live != null && read >= 0)
@@ -189,17 +222,30 @@ internal sealed class Mixer : ISampleProvider
                     }
                     left = (oldL * a + left * b) * duck + voice;
                     right = (oldR * a + right * b) * duck + voice;
-                    if (++elapsed >= bridge) { retiring = null; Release(ref live); vocalFade = false; }
+                    if (++elapsed >= bridge)
+                    {
+                        retiring = null;
+                        Release(ref live);
+                        vocalFade = false;
+                        wanted = AlignedSpan(now, 6 * Hz);
+                        loopSpan = AlignedSpan(now, 4 * Hz);
+                    }
                 }
                 gain += (target - gain) * .0025f;
-                float volume = gain;
-                if (intro > 0) volume *= 1f - intro-- / 1200f;
-                left = Limit(left); right = Limit(right);
+                float volume = desktop ? gain : 0;
+                float start = intro > 0 ? 1f - intro-- / 1200f : 1f;
+                left = Limit(left) * start; right = Limit(right) * start;
+                if (block != null)
+                {
+                    remote[i - offset] = left;
+                    remote[i - offset + 1] = right;
+                }
                 tap[tapPos] = (left + right) * .5f;
                 tapPos = (tapPos + 1) & 2047;
                 buffer[i] = left * volume;
                 buffer[i + 1] = right * volume;
             }
+            if (block != null) phone!(block);
             return count;
         }
     }

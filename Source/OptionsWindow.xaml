@@ -67,6 +67,7 @@
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
           <RadioButton x:Name="ProgramTab" Content="Station" GroupName="Pages" IsChecked="True" Checked="ShowPage"/>
           <RadioButton x:Name="ModelsTab" Content="Local models" GroupName="Pages" Checked="ShowPage"/>
+          <RadioButton x:Name="PhoneTab" Content="Phone" GroupName="Pages" Checked="ShowPage"/>
         </StackPanel>
       </DockPanel>
       <Border DockPanel.Dock="Bottom" BorderThickness="0,1,0,0" BorderBrush="{StaticResource Ridge}" Padding="16,11" Background="{StaticResource Panel}">
@@ -80,7 +81,11 @@
         <DockPanel x:Name="StationPage" Margin="18,10,18,0">
           <Grid DockPanel.Dock="Top">
             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-            <CheckBox x:Name="EnableHost" Content="Enable narrator" VerticalAlignment="Center" FontWeight="SemiBold"/>
+            <StackPanel Orientation="Horizontal">
+              <CheckBox x:Name="EnableHost" Content="Enable narrator" VerticalAlignment="Center" FontWeight="SemiBold"/>
+              <CheckBox x:Name="Banter" Content="Explicit banter" Margin="10,0,0,0" IsEnabled="{Binding IsChecked, ElementName=EnableHost}"
+                        ToolTip="Give both hosts a cheekier delivery with occasional swearing."/>
+            </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" IsEnabled="{Binding IsChecked, ElementName=EnableHost}">
               <RadioButton x:Name="Female" Content="Female   /   Mara" GroupName="Host" MinWidth="140"/>
               <RadioButton x:Name="Male" Content="Male   /   Miles" GroupName="Host" MinWidth="140"/>
@@ -92,6 +97,8 @@
               <RadioButton x:Name="Normal" GroupName="Duration" Content="2:45" Width="70"/>
               <RadioButton x:Name="Long" GroupName="Duration" Content="3:30" Width="70"/>
               <RadioButton x:Name="Extended" GroupName="Duration" Content="4:30" Width="70"/>
+              <RadioButton x:Name="RandomLength" GroupName="Duration" Content="Random  2:00–10:00"
+                           ToolTip="Pick a whole number of bars at the song's tempo, between two and ten minutes."/>
             </StackPanel>
             <TextBlock Text="Target track length" VerticalAlignment="Center" Margin="6,0"/>
           </DockPanel>
@@ -114,6 +121,24 @@
             <StackPanel x:Name="Groups"/>
           </ScrollViewer>
         </DockPanel>
+        <ScrollViewer x:Name="PhonePage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Margin="23,18,18,4">
+          <StackPanel Margin="0,0,8,12">
+            <TextBlock FontFamily="{StaticResource Face}" FontSize="18" FontWeight="SemiBold" Text="Listen on your phone"/>
+            <CheckBox x:Name="EnablePhone" Content="Enable phone player" FontWeight="SemiBold" Margin="0,12,0,5"/>
+            <TextBlock Foreground="{StaticResource Soft}" TextWrapping="Wrap" Text="Keep Nightwave open on the PC. Open the private link in your phone browser and tap Play. The PC speakers stay silent until you press Play here."/>
+            <TextBlock Margin="0,22,0,8" Foreground="{StaticResource Amber}" FontWeight="SemiBold" Text="Tailscale link"/>
+            <DockPanel>
+              <Button DockPanel.Dock="Right" x:Name="CopyLink" Content="Copy link" Click="CopyClick" IsEnabled="False" Margin="8,0,0,0"/>
+              <TextBox x:Name="Link" IsReadOnly="True" AutomationProperties.Name="Private phone link" Text="Checking Tailscale…"/>
+            </DockPanel>
+            <TextBlock Foreground="{StaticResource Soft}" TextWrapping="Wrap" Margin="0,12,0,8" Text="Playback follows one station. Pause stops audio on that device. When everyone pauses, Nightwave holds your spot and finishes at most one upcoming song and voice break. Stop ends playback for everyone."/>
+            <StackPanel x:Name="Setup" Visibility="Collapsed">
+              <TextBlock Margin="0,16,0,8" Foreground="{StaticResource Amber}" FontWeight="SemiBold" Text="One-time setup"/>
+              <TextBlock Foreground="{StaticResource Soft}" TextWrapping="Wrap" Margin="0,0,0,8" Text="Add FFmpeg to PATH on the PC. Connect both devices to Tailscale. If port 8443 is free, run this command in PowerShell and reopen this tab."/>
+              <TextBox IsReadOnly="True" FontFamily="{StaticResource Digits}" Text="tailscale serve --bg --https=8443 http://127.0.0.1:17864" AutomationProperties.Name="Tailscale Serve command"/>
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
         <ScrollViewer x:Name="ModelsPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Margin="23,15,18,4">
           <StackPanel Margin="0,0,7,12">
             <TextBlock FontFamily="{StaticResource Face}" FontSize="18" FontWeight="SemiBold" Text="Model locations"/>
