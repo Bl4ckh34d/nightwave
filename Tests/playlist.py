@@ -74,7 +74,10 @@ def check(browser, url, guest):
     assert page.locator("#chat #note").input_value()
     page.locator("#submitNote").tap()
     page.locator("#chatLog li").filter(has_text="Sky" if guest else "Mina").wait_for(timeout=5000)
-    assert page.locator("#chatLog li").count() == (4 if guest else 3)
+    assert page.locator("#chatLog li").count() == (6 if guest else 5)
+    assert page.locator("#chatLog .typed strong").all_text_contents() == ["Mara"]
+    assert page.locator("#chatLog .typed small").inner_text() == "To Rae"
+    assert page.locator("#chatLog .typed p").inner_text() == "Save me a window seat!"
     assert page.locator("#chatLog perfect").count() == 0
     assert "This mix is <perfect>." in page.locator("#chatLog").inner_text()
     assert page.locator("#chatCount").inner_text() == ""
@@ -185,6 +188,73 @@ def check(browser, url, guest):
     print("PASS responsive panels, drag, pop-outs, drafts and MP3 downloads during playback,", "guest" if guest else "owner")
 
 
+def magnets(browser, url):
+    page = browser.new_page(viewport={"width": 1680, "height": 1200})
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    page.goto(url)
+    page.locator("#openChat").click()
+    page.locator("#openPlaylist").click()
+    page.locator("#chatLog .typed").wait_for(timeout=4000)
+    page.locator("#note").fill("Still typing")
+    def bounds(selector):
+        return page.locator(selector).bounding_box()
+
+    def pull(selector, dx, dy, shift=False, highlight=False):
+        start = bounds(selector)
+        x, y = start["x"] + 40, start["y"] + 19
+        if shift:
+            page.keyboard.down("Shift")
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + dx, y + dy, steps=8)
+        if highlight:
+            assert page.locator(".will-snap").count() == 1
+        page.mouse.up()
+        if shift:
+            page.keyboard.up("Shift")
+        assert not errors, errors
+
+    def stack():
+        upper, lower = bounds("#chat"), bounds("#playlist")
+        assert abs(upper["x"] - lower["x"]) < 1 and abs(upper["y"] + upper["height"] + 8 - lower["y"]) < 1, (upper, lower)
+
+    for panel in ("#chat", "#playlist"):
+        grip = bounds(panel + " .bottom")
+        x, y = grip["x"]+20, grip["y"]+3
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x, y-400, steps=4)
+        page.mouse.up()
+    a, b = bounds("#chat"), bounds("#playlist")
+    pull("#playlist .bar", a["x"]-b["x"]+5, a["height"]+15, highlight=True)
+    stack()
+    if os.environ.get("NIGHTWAVE_REVIEW"):
+        page.screenshot(path=os.path.join(os.environ["NIGHTWAVE_REVIEW"],"magnetic-stack.png"))
+    old = bounds("#chat")
+    pull("header", 80, 30)
+    stack()
+    assert abs(bounds("#chat")["x"]-old["x"]-80)<1
+    old = bounds("#chat")
+    pull("header", 96, 25, shift=True)
+    assert bounds("#chat") == old
+    pull("#chat .bar", -50, -30)
+    stack()
+    a, b = bounds("#chat"), bounds("main")
+    pull("header", a["x"]+a["width"]+15-b["x"], a["y"]+3-b["y"], highlight=True)
+    a, b = bounds("#chat"), bounds("main")
+    assert abs(a["x"]+a["width"]+8-b["x"])<1 and abs(a["y"]-b["y"])<1
+    pull("header", 51, 23)
+    stack()
+    assert abs(bounds("#chat")["x"]-a["x"]-51)<1
+    assert page.locator("#note").input_value() == "Still typing"
+    page.locator("header").dblclick(position={"x":45,"y":18})
+    assert page.locator(".placed").count() == 0
+    assert not errors, errors
+    page.close()
+    print("PASS magnetic stack, moving a pair, pulling the player free, reverse docking, draft and layout reset")
+
+
 def reconnect(browser, url):
     """A short MP3 ends naturally. The next stream represents a recovered station."""
     page = browser.new_page(viewport={"width": 375, "height": 760}, is_mobile=True, has_touch=True)
@@ -198,7 +268,9 @@ def reconnect(browser, url):
         ])
 
     short, long = tone(1), tone(30)
-    snapshot = dict(title="Live test", length=30, seconds=0, status="Ready", listeners=1, instance="before")
+    message = ("WOW! Which wave was my favourite? MIDNIGHT WAVE, hands down! " * 5)[:236] + "END!"
+    snapshot = dict(title="Live test", length=30, seconds=0, status="Ready", listeners=1, instance="before",
+                    studioPost=dict(name="Alex", text=message))
     offline = False
 
     def stream(route):
@@ -232,10 +304,19 @@ def reconnect(browser, url):
     page.locator("#status", has_text="On air").wait_for(timeout=5000)
     assert len(streams) == 2 and "resume=1" in streams[-1]
     assert page.locator("#listeners").inner_text() == "3 listeners"
-    snapshot.update(instance="restarted")
+    page.locator("#originalNote").wait_for()
+    assert page.locator("#originalNote").evaluate("""el => {
+        if (el.scrollHeight <= el.clientHeight || !el.textContent.endsWith('END!')) return false;
+        el.scrollTop = el.scrollHeight;
+        return el.scrollTop > 0 && el.scrollWidth <= el.clientWidth+1;
+    }""")
+    if os.environ.get("NIGHTWAVE_REVIEW"):
+        page.screenshot(path=os.path.join(os.environ["NIGHTWAVE_REVIEW"],"web-long-message.png"),full_page=True)
+    snapshot.update(instance="restarted", studioPost=dict(name="Alex",text="Back here."))
     page.wait_for_function("document.querySelector('audio').currentSrc.includes('resume=1') && document.querySelector('audio').currentTime > .15")
     page.wait_for_timeout(2400)
     assert len(streams) == 3 and not page.evaluate("document.querySelector('audio').paused"), streams
+    assert page.locator("#originalNote").evaluate("el=>el.textContent==='Back here.' && el.scrollTop===0")
     page.locator("#toggle").tap()
     snapshot.update(instance="again")
     page.wait_for_timeout(2300)
@@ -265,6 +346,7 @@ if __name__ == "__main__":
                 chrome = playwright.chromium.launch()
                 for index, url in enumerate(urls):
                     check(chrome, url, index == 1)
+                magnets(chrome, urls[0])
                 reconnect(chrome, urls[1])
                 chrome.close()
         finally:

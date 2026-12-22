@@ -347,11 +347,21 @@ internal sealed class Mixer(StudioChat? chat = null) : ISampleProvider
         }
     }
 
+    internal bool CanType(Song track)
+    {
+        lock (gate)
+        {
+            if (!Listening || !narrator || now != track || next == null || second == null || skip ||
+                waiting || retiring != null || comment != null) return false;
+            int introSpan = AlignedSpan(track, pending == null ? 6 * Hz : pending.Data.Length + 2 * Hz);
+            return track.Frames - frame - introSpan > 12 * Hz;
+        }
+    }
     public bool Comment(Song track, long window, Announcement line, StudioChat.Post post)
     {
         lock (gate)
         {
-            if (CommentWindow(track, 0) != window || post.Direct || post.Transition || line.From != track.Track.Seed ||
+            if (CommentWindow(track, 0) != window || post.Direct || post.FromHost || line.From != track.Track.Seed ||
                 line.To != line.From || line.Data.Length is < 1 or > Announcement.MaxCommentSeconds * Hz ||
                 line.ExplicitBanter != explicitBanter) return false;
             comment = line;

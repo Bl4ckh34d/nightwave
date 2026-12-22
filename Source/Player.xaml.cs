@@ -20,6 +20,8 @@ public partial class Player : Window
     internal bool ClosingStation => closing;
     bool positioning;
     long chatVersion;
+    ChatHistory? history;
+    internal void EnableChatHistory() => history = new(Station.Inbox);
     StudioMessage? post;
     bool adjusting, closing, canClose, editing;
     int lastUpdate;
@@ -40,12 +42,8 @@ public partial class Player : Window
             { Source = Note, Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
         FloatName.SetBinding(TextBox.TextProperty, new Binding(nameof(TextBox.Text))
             { Source = ListenerName, Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
-        LocationChanged += (_, _) =>
-        {
-            if (positioning) return;
-            if (ChatWindow.Docked) ChatWindow.Follow();
-            if (ListWindow.Docked) ListWindow.Follow();
-        };
+        LocationChanged += (_, _) => FollowPanels();
+        if (ChatWindow.Link?.Other == true && ListWindow.Link?.Other == true) ListWindow.Attach(ListWindow.Home);
         StateChanged += (_, _) => { if (WindowState == WindowState.Normal) ArrangePanels(); };
         ApplySize();
         Volume.Value = Station.Options.Volume;
@@ -104,8 +102,15 @@ public partial class Player : Window
         var compact = Station.Options.Compact;
         OnAirName.FontSize = OnAirText.FontSize = compact ? 21 : 15;
         OnAirPost.Visibility = post == null ? Visibility.Collapsed : Visibility.Visible;
-        OnAirPost.Measure(new Size(540, double.PositiveInfinity));
-        Chassis.Height = 386 + (post == null ? 0 : Math.Ceiling(OnAirPost.DesiredSize.Height));
+        // A new message may arrive before the parent has remeasured its old
+        // content. Measure the actual text, then reserve up to five full lines.
+        OnAirText.LineHeight = compact ? 28 : 21;
+        var available = new Size(517, double.PositiveInfinity);
+        OnAirText.Measure(available);
+        OnAirName.Measure(available);
+        OnAirScroll.Height = Math.Min(OnAirText.LineHeight * 5, Math.Ceiling(OnAirText.DesiredSize.Height));
+        double extra = 22 + Math.Ceiling(OnAirName.DesiredSize.Height) + OnAirScroll.Height;
+        Chassis.Height = 386 + (post == null ? 0 : extra);
         Height = Chassis.Height * (compact ? .5 : 1);
         ArrangePanels();
     }
@@ -170,6 +175,7 @@ public partial class Player : Window
     }
     void Tick()
     {
+        history?.Checkpoint();
         var state = Station.Bus.State;
         bool playing = !Station.Bus.StationPaused && state.Now != null && (Station.Bus.PhoneListening || (!state.Paused && !Station.Bus.Muted));
         var interval = TimeSpan.FromMilliseconds(playing ? 41 : 250);
@@ -192,6 +198,7 @@ public partial class Player : Window
             post = current;
             OnAirName.Text = current?.Name ?? "";
             OnAirText.Text = current?.Text ?? "";
+            OnAirScroll.ScrollToTop();
             SizePost();
         }
         var running = Station.Running && !Station.Stopping;
@@ -291,7 +298,7 @@ public partial class Player : Window
     void SendClick(object sender, RoutedEventArgs e)
     {
         if (!SendNote.IsEnabled) return;
-        bool separate = Window.GetWindow((DependencyObject)sender) == ChatWindow && ChatWindow.Floating;
+        bool separate = Window.GetWindow((DependencyObject)sender) == ChatWindow && FloatingInput.IsVisible;
         if (!StudioMessage.ValidName(ListenerName.Text))
         {
             MessageBox.Show(this, StudioMessage.NameHint, "Nightwave");
@@ -406,41 +413,13 @@ public partial class Player : Window
         else return;
         e.Handled = true;
     }
-    internal void ArrangePanels(SideWindow? opening = null)
+    internal async Task ClearHistory()
     {
-        if (positioning || !IsLoaded || WindowState != WindowState.Normal || closing) return;
-        bool chat = ChatWindow.Docked || (opening == ChatWindow && !opening.Floating);
-        bool list = ListWindow.Docked || (opening == ListWindow && !opening.Floating);
-        if (!chat && !list) return;
-        positioning = true;
-        try
-        {
-            var work = SideWindow.WorkArea(this, Left + Width / 2, Top + 15);
-            double chatWidth = chat ? ChatWindow.PreferredWidth : 0;
-            double chatHeight = ChatWindow.PreferredHeight;
-            double listWidth = list ? ListWindow.PreferredWidth : 0;
-            double listHeight = ListWindow.PreferredHeight;
-            if (!work.IsEmpty)
-            {
-                var room = work.Width - Width;
-                if (chat && list && room < ChatWindow.MinWidth + ListWindow.MinWidth)
-                {
-                    if (opening == ChatWindow) { ListWindow.Toggle(); list = false; listWidth = 0; }
-                    else { ChatWindow.Toggle(); chat = false; chatWidth = 0; }
-                }
-                if (chat) chatWidth = Math.Min(chatWidth, Math.Max(ChatWindow.MinWidth, room - (list ? ListWindow.MinWidth : 0)));
-                if (list) listWidth = Math.Min(listWidth, Math.Max(ListWindow.MinWidth, room - chatWidth));
-                chatHeight = Math.Min(chatHeight, work.Height);
-                listHeight = Math.Min(listHeight, work.Height);
-                double minLeft = work.Left + chatWidth;
-                Left = Math.Clamp(Left, minLeft, Math.Max(minLeft, work.Right - Width - listWidth));
-                var height = Math.Max(Height, Math.Max(chat ? chatHeight : 0, list ? listHeight : 0));
-                Top = Math.Clamp(Top, work.Top, Math.Max(work.Top, work.Bottom - height));
-            }
-            if (chat) ChatWindow.Place(chatWidth, chatHeight);
-            if (list) ListWindow.Place(listWidth, listHeight);
-        }
-        finally { positioning = false; }
+        if (MessageBox.Show(ChatWindow, "Clear chat history for everyone? Pending studio requests will stay in the queue.",
+            "Nightwave", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        Station.Inbox.Chat.Clear();
+        RefreshChat();
+        if (history != null) await history.Flush();
     }
 
     void RefreshChat()
@@ -478,7 +457,7 @@ public partial class Player : Window
     {
         if (e.OriginalSource is not DependencyObject obj || App.OnButton(obj)) return;
         if (e.ClickCount == 2) SwitchSize();
-        else { DragMove(); ArrangePanels(); }
+        else BeginDrag(this, (UIElement)sender, e);
     }
     async void ClosingPlayer(object? sender, CancelEventArgs e)
     {
@@ -497,6 +476,7 @@ public partial class Player : Window
         ReleaseDevice();
         if (Station.Stopping) { while (Station.Stopping) await Task.Delay(75); }
         else await Station.Stop();
+        if (history != null) await history.Flush();
         canClose = true;
         _ = Dispatcher.BeginInvoke(new Action(Close));
     }

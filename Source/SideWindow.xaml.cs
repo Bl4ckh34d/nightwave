@@ -19,17 +19,20 @@ public partial class SideWindow : Window
     readonly Button toggle;
     bool resizing;
     double customWidth, customHeight;
-    internal bool Floating { get; private set; }
+    internal DockLink? Link { get; private set; }
+    internal DockLink Home => new(left ? DockEdge.Left : DockEdge.Right);
+    internal bool Floating => Link == null;
     internal bool Docked => IsVisible && !Floating;
     internal double PreferredWidth => customWidth > 0 ? customWidth : player.Station.Options.Compact ? 272 : 336;
     internal double PreferredHeight => customHeight > 0 ? customHeight : player.Height;
-    internal PanelPosition Placement => new(Floating, Floating ? Left : 0, Floating ? Top : 0, customWidth, customHeight);
+    internal PanelPosition Placement => new(Floating, Floating ? Left : 0, Floating ? Top : 0, customWidth, customHeight, Link);
 
     internal SideWindow(Player player, FrameworkElement view, Button toggle, bool left, PanelPosition? saved)
     {
         this.player = player;
         this.left = left;
         this.toggle = toggle;
+        Link = Home;
         InitializeComponent();
         player.Receiver.Children.Remove(view);
         Body.Content = view;
@@ -38,6 +41,13 @@ public partial class SideWindow : Window
         AutomationProperties.SetName(Dismiss, "Close " + Heading.Text.ToLowerInvariant());
         Dismiss.ToolTip = AutomationProperties.GetName(Dismiss) + "  (Esc)";
         PreviewKeyDown += player.Shortcut;
+        if (left)
+        {
+            var clear = new MenuItem { Header = "Clear chat history…" };
+            clear.Click += async (_, _) => await player.ClearHistory();
+            Handle.ContextMenu = new ContextMenu { Items = { clear } };
+            Handle.ToolTip += " Right-click to clear history.";
+        }
         SourceInitialized += (_, _) => ((HwndSource)PresentationSource.FromVisual(this)).AddHook(Sizing);
         if (saved != null)
         {
@@ -47,9 +57,18 @@ public partial class SideWindow : Window
             {
                 Left = saved.Left;
                 Top = saved.Top;
-                Floating = true;
+                Link = null;
             }
+            else if (saved.Link is { } link && Enum.IsDefined(link.Edge) && Math.Abs(link.Offset) < 100000)
+                Link = link;
         }
+        UpdateHeader();
+    }
+
+    internal void Attach(DockLink? link)
+    {
+        if (Link == link) return;
+        Link = link;
         UpdateHeader();
     }
 
@@ -61,17 +80,23 @@ public partial class SideWindow : Window
         DockIcon.Data = Geometry.Parse(Floating
             ? "M1,2 H18 V16 H1 Z M7,2 V16 M10,9 H16 M13,6 L10,9 L13,12"
             : "M8,3 H2 V17 H16 V11 M9,10 L18,1 M11,1 H18 V8");
+        bool growLeft = Link?.Edge == DockEdge.Left || (left && Floating);
+        bool growUp = Link?.Edge == DockEdge.Top;
         DockIcon.LayoutTransform = Floating && !left ? new ScaleTransform(-1,1) : null;
         var chrome = WindowChrome.GetWindowChrome(this);
-        chrome.ResizeBorderThickness = Floating ? new Thickness(5) : new Thickness(left ? 5 : 0, 0, left ? 0 : 5, 6);
-        Grip.HorizontalAlignment = left ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-        GripLines.LayoutTransform = left ? new ScaleTransform(-1, 1) : null;
-        WindowChrome.SetResizeGripDirection(Grip, left ? ResizeGripDirection.BottomLeft : ResizeGripDirection.BottomRight);
-        if (left)
+        chrome.ResizeBorderThickness = Link?.Edge switch
         {
-            MinHeight = Floating ? 208 : 164;
-            player.FloatingInput.Visibility = Floating ? Visibility.Visible : Visibility.Collapsed;
-        }
+            DockEdge.Left => new Thickness(5,0,0,6), DockEdge.Right => new Thickness(0,0,5,6),
+            DockEdge.Top => new Thickness(0,5,6,0), DockEdge.Bottom => new Thickness(0,0,5,6),
+            _ => new Thickness(5)
+        };
+        Grip.HorizontalAlignment = growLeft ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+        Grip.VerticalAlignment = growUp ? VerticalAlignment.Top : VerticalAlignment.Bottom;
+        GripLines.LayoutTransform = new ScaleTransform(growLeft ? -1 : 1, growUp ? -1 : 1);
+        WindowChrome.SetResizeGripDirection(Grip, growLeft ? ResizeGripDirection.BottomLeft :
+            growUp ? ResizeGripDirection.TopRight : ResizeGripDirection.BottomRight);
+        Grid.SetRow(Grip, growUp ? 0 : 1);
+        if (left) MinHeight = Floating ? 208 : 164;
         else Detail.Text = Width < 304 ? "320 kbps" : "MP3 / 320 kbps";
     }
 
@@ -80,7 +105,7 @@ public partial class SideWindow : Window
         if (IsVisible) { DismissPanel(); return; }
         Owner ??= player;
         if (Floating) FitFloating();
-        else player.ArrangePanels(this);
+        player.ArrangePanels(this);
         toggle.Background = (Brush)FindResource("Sun");
         Show();
         player.RefreshUI();
@@ -103,20 +128,15 @@ public partial class SideWindow : Window
         DismissPanel();
     }
 
-    internal void Place(double width, double height)
+    internal void Place(Box bounds)
     {
-        Width = width;
-        Height = height;
-        Follow();
-    }
-    internal void Follow()
-    {
-        if (Floating || player.WindowState != WindowState.Normal) return;
-        Left = left ? player.Left - Width : player.Left + player.Width;
-        Top = player.Top;
+        Width = bounds.Width;
+        Height = bounds.Height;
+        Left = bounds.Left;
+        Top = bounds.Top;
     }
 
-    void FitFloating()
+    internal void FitFloating()
     {
         var work = WorkArea(player, Left + 40, Top + 16);
         if (work.IsEmpty) work = WorkArea(player, player.Left + 24, player.Top + 12);
@@ -130,20 +150,16 @@ public partial class SideWindow : Window
     }
 
     void DockClick(object sender, RoutedEventArgs e) => SetFloating(!Floating);
-    internal void SetFloating(bool floating, bool dragged = false)
+    internal void SetFloating(bool floating)
     {
         if (Floating == floating) return;
-        Floating = floating;
-        UpdateHeader();
+        Attach(floating ? null : Home);
         if (floating)
         {
-            if (customWidth == 0) customWidth = dragged ? Width : Math.Max(Width, 340);
+            if (customWidth == 0) customWidth = Math.Max(Width, 340);
             if (customHeight == 0) customHeight = Math.Max(Height, left ? 360 : 300);
-            if (!dragged)
-            {
-                Left = left ? player.Left - customWidth - 18 : player.Left + player.Width + 18;
-                Top += 22;
-            }
+            Left = left ? player.Left - customWidth - 24 : player.Left + player.Width + 24;
+            Top += 22;
             FitFloating();
         }
         player.ArrangePanels(this);
@@ -153,19 +169,7 @@ public partial class SideWindow : Window
     {
         if (e.OriginalSource is not DependencyObject target || App.OnButton(target)) return;
         if (e.ClickCount == 2) { SetFloating(!Floating); return; }
-        var start = new Point(Left, Top);
-        if (e.LeftButton != MouseButtonState.Pressed) return;
-        DragMove();
-        if (WindowState == WindowState.Normal && (start - new Point(Left, Top)).Length > 1)
-            FinishMove();
-    }
-
-    internal void FinishMove()
-    {
-        double edge = left ? player.Left - Width : player.Left + player.Width;
-        bool snap = Math.Abs(edge - Left) <= 16 && Math.Abs(player.Top - Top) <= 28;
-        SetFloating(!snap, dragged: true);
-        if (snap) Follow();
+        player.BeginDrag(this, (UIElement)sender, e);
     }
 
     // Only native resize gestures set a custom size. Compact mode, changing
@@ -185,7 +189,7 @@ public partial class SideWindow : Window
     {
         customWidth = Width;
         customHeight = Height;
-        if (!Floating) player.ArrangePanels(this);
+        player.ArrangePanels(this);
     }
 
     protected override void OnRenderSizeChanged(SizeChangedInfo info)

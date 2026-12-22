@@ -43,9 +43,9 @@
                       <TextBlock Text="{Binding Clock}" DockPanel.Dock="Right" FontSize="12" Foreground="{StaticResource Muted}" Margin="6,0,0,0"/>
                       <TextBlock x:Name="Directed" DockPanel.Dock="Right" FontSize="12" Text="To studio" Foreground="{StaticResource Amber}" Margin="6,0,0,0"/>
                       <TextBlock x:Name="Author" Text="{Binding Name}" Foreground="{StaticResource Mint}" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                      <TextBlock x:Name="IntroSong" Text="{Binding Song}" Visibility="Collapsed" Margin="8,0,0,0"
+                      <TextBlock x:Name="IntroSong" Text="{Binding Caption}" Visibility="Collapsed" Margin="8,0,0,0"
                                  Foreground="{StaticResource Phosphor}" VerticalAlignment="Center" FontSize="12"
-                                 TextTrimming="CharacterEllipsis" ToolTip="{Binding Song}"/>
+                                 TextTrimming="CharacterEllipsis" ToolTip="{Binding Caption}"/>
                     </DockPanel>
                     <TextBlock Text="{Binding Text}" TextWrapping="Wrap" Margin="0,2,0,0"/>
                     <Border x:Name="Response" Margin="0,7,0,0" BorderThickness="2,0,0,0" BorderBrush="{StaticResource Sweep}" Padding="9,0,0,0">
@@ -62,7 +62,7 @@
                 <DataTemplate.Triggers>
                   <DataTrigger Binding="{Binding Direct}" Value="False"><Setter TargetName="Directed" Property="Visibility" Value="Collapsed"/></DataTrigger>
                   <DataTrigger Binding="{Binding Song}" Value="{x:Null}"><Setter TargetName="Response" Property="Visibility" Value="Collapsed"/></DataTrigger>
-                  <DataTrigger Binding="{Binding Transition}" Value="True">
+                  <DataTrigger Binding="{Binding FromHost}" Value="True">
                     <Setter TargetName="Author" Property="Foreground" Value="{StaticResource Amber}"/>
                     <Setter TargetName="IntroSong" Property="Visibility" Value="Visible"/>
                     <Setter TargetName="Response" Property="Visibility" Value="Collapsed"/>
@@ -82,7 +82,8 @@
   <Border x:Name="Chassis" Width="570" Height="386" UseLayoutRounding="False" Background="{StaticResource Steel}" BorderBrush="{StaticResource Ink}" BorderThickness="2" Padding="1">
     <Border BorderThickness="1,1,1,1" BorderBrush="{StaticResource Ridge}" Padding="11,0,11,9">
       <StackPanel>
-        <Grid Height="42" Background="{StaticResource Zero}" MouseLeftButtonDown="Drag">
+        <Grid Height="42" Background="{StaticResource Zero}" MouseLeftButtonDown="Drag" Cursor="SizeAll"
+              ToolTip="Drag to move connected windows. Shift-drag to pull the player free. Double-click to switch size.">
           <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
           <StackPanel Orientation="Horizontal" VerticalAlignment="Center" ToolTip="Double-click the title bar to switch size  (Ctrl+D)">
             <Path Data="M0,11 V16 M5,6 V21 M10,1 V26 M15,9 V18 M20,4 V23 M25,10 V17" Stroke="{StaticResource Mint}" StrokeThickness="3" Width="27" Height="26" Stretch="Fill" VerticalAlignment="Center"/>
@@ -211,7 +212,15 @@
         <Border x:Name="OnAirPost" Visibility="Collapsed" Margin="0,6,0,0" Background="{StaticResource LCD}" BorderBrush="{StaticResource Mint}" BorderThickness="3,0,0,0" Padding="10,6">
           <StackPanel>
             <TextBlock x:Name="OnAirName" Foreground="{StaticResource Mint}" FontWeight="SemiBold" TextWrapping="Wrap"/>
-            <TextBlock x:Name="OnAirText" Foreground="{StaticResource Text}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+            <ScrollViewer x:Name="OnAirScroll" Margin="0,2,0,0" VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="On-air message">
+              <ScrollViewer.Resources>
+                <Style TargetType="ScrollBar" BasedOn="{StaticResource ListScrollBar}">
+                  <Setter Property="Width" Value="21"/>
+                </Style>
+              </ScrollViewer.Resources>
+              <TextBlock x:Name="OnAirText" Foreground="{StaticResource Text}" TextWrapping="Wrap" LineStackingStrategy="BlockLineHeight"/>
+            </ScrollViewer>
           </StackPanel>
         </Border>
       </StackPanel>

@@ -27,10 +27,12 @@ Automatic setup targets Windows x64 with a [supported NVIDIA GPU and working dri
 
 ### Side panels
 
-Open **Studio chat** on the left and **Playlist** on the right. Each panel scrolls independently. Use the outer edge, bottom edge or striped corner to make either panel wider or taller.
+Open **Studio chat** and **Playlist** with the player buttons. Drag the title bar of any of the three windows toward the top, bottom, left or right edge of another. A mint outline marks the target. Release to snap. Try stacking the playlist under chat and moving the pair beside the player.
 
-- **Windows**. Drag a panel by its title bar to detach it. Drop it beside its original edge to snap it back. You can also double-click its title bar or use the mint button next to Close. Docked panels move with the player. A floating chat window has its own input with the same name and draft. The app remembers each panel's size and docking choice when you exit.
-- **Desktop browser**. Click the mint button to open chat or the playlist in a separate browser window. Click it again to dock. Allow pop-ups for this site if prompted. Double-click a resize handle to reset the panel size. Keep the original player tab open for audio and updates.
+Drag the player to move the whole group. Pull a side panel away to detach it. A panel attached to that panel travels with it. **Shift-drag** moves just the window you grab and disables snapping for that drag. Use an outer edge or a striped corner to resize a side panel.
+
+- **Windows**. Double-click a side panel's title bar or click its mint button to detach it or return it to its original side. Double-click the player title to switch sizes. The app remembers panel sizes and connections on exit. A floating chat window has its own input with the same name and draft.
+- **Desktop browser**. Snapping works inside the player page. Double-click a title bar to reset the layout. The layout also resets when you open or close a panel or resize the browser. Double-click a resize handle to reset a panel's size. The mint button still opens a separate browser window. Use it again to dock the panel. Allow pop-ups if prompted and keep the original tab open for audio.
 - **Phone**. Tap either button to open a full-height drawer. Close it to return to the player. Your draft stays in the message box.
 
 ![Studio chat and the playlist docked beside the player](docs/panels.png)
@@ -55,13 +57,16 @@ Enter an optional **Name** and a message on either player. Press **Enter** or **
 
 - **Read along between songs.** Chat shows the host's name, the incoming title and the spoken script when Mara or Miles introduces a track. The browser waits for the transition to reach the buffered stream. Direct replies stay under the original message while it's still in chat. All other introductions get their own post. Only listener messages go back to the hosts for future comments.
 - **Chat with other listeners.** Mara and Miles can pick up a shared joke or conversation when they write a voice break. The host gets up to ten fresh messages at once. Ordinary chat stays out of music generation and leaves the request queue free.
-- **Listen for a reply during a song.** With narration on and both upcoming songs ready, the host can briefly join the conversation. If a slot opens during recording, the player cancels the comment and refills the queue first. The music dips for up to two sentences, then returns smoothly. Each song can have one such comment, with up to 12 seconds of speech. The host can pass on routine chatter. Nightwave skips late recordings to protect the next transition. The comment appears with the discussion when it airs. Song downloads stay music-only.
+- **Look for a typed reply.** With narration on, an active listener and two upcoming songs ready, Mara or Miles can write back in chat. After considering a conversation the host waits a random 75–120 seconds before considering fresh messages again. The host can pass. Typing uses no speech synthesis and leaves the original messages eligible for spoken replies. A new song slot or a chance to speak interrupts typing.
+- **Listen for a reply during a song.** With narration on and both upcoming songs ready, the host can briefly join the conversation. If a slot opens during recording, the player cancels the comment and refills the queue first. The music dips for up to two sentences, then returns smoothly. Each song can have one such comment, with up to 12 seconds of speech. The host waits at least 22 seconds into the song, needs time before the next transition and waits 45 seconds between attempts. The host can pass on routine chatter. Nightwave skips late recordings to protect the next transition. The comment appears with the discussion when it airs. Song downloads stay music-only.
 - **Address the host.** Tap **@** to add the current host's name, or type “@Mara, chocolate or vanilla? Tell me why.” Clear requests such as “Play liquid DnB” also go directly to the studio. Use **@** for an unusual theme, a message in another language or a question you want answered individually. For example, “@Miles Bitte Bossa Nova mit rauer Frauenstimme auf Französisch über den letzten Zug nach Paris.”
 - **To studio** marks a direct request. The current host handles it, even if the host setting changes later. These messages are also visible to everyone.
 
 A song request can use a genre outside your rotation for the **next new generation**. It leaves your checkboxes alone. Songs already rendering or ready to play stay in order. Greetings and questions wait for a host when narration is off. Sending a message keeps an idle station asleep.
 
-Chat keeps the last 50 posts of the session in memory, including host introductions. Stopping the station clears chat. The separate local inbox retains up to eight pending messages, each with up to 240 characters and an optional 32-character name. Restarting does not import the old inbox into chat.
+The on-air message below the player grows to five lines. Scroll the text to read longer posts while the sender's name stays visible.
+
+The last 50 posts, including host replies and introductions, survive Stop and restart. Anyone with station access can read this history. Right-click the **Studio chat** title bar on Windows and choose **Clear chat history** to clear it for everyone. The separate inbox keeps up to eight pending requests with up to 240 characters and an optional 32-character name. Clearing the chat leaves those requests in the queue. Restarting does not replay old chat as fresh conversation.
 
 **Listeners can see the original message and name below the player when the reply goes on air.** The phone follows its buffered audio.
 
@@ -149,7 +154,7 @@ Nightwave uses CUDA for Gemma when the configured llama.cpp includes `ggml-cuda.
 
 Model generation runs locally. The installer checks the size and SHA-256 of its direct downloads. ACE and the Python package managers handle their own dependencies. Keep the engine folder in place after setup.
 
-Settings, the guest link key, engine paths, pending messages (`inbox.json`) and a bounded log live under `%LOCALAPPDATA%\Nightwave`. Open **Local models → Open local settings and logs** for diagnostics. Nightwave requests cleanup of its own temporary ACE sessions. If the service is interrupted, a session can remain in ACE. The shared ACE service may keep running after the player closes.
+Settings, the guest link key, engine paths, chat history (`chat.json`), pending messages (`inbox.json`) and a bounded log live under `%LOCALAPPDATA%\Nightwave`. Open **Local models → Open local settings and logs** for diagnostics. Nightwave requests cleanup of its own temporary ACE sessions. If the service is interrupted, a session can remain in ACE. The shared ACE service may keep running after the player closes.
 
 ## Build and test
 
@@ -168,6 +173,7 @@ The optional audio test needs NumPy. The browser tests use FFmpeg, Python Playwr
 dotnet run --project Tests/Checks.csproj -- --setup-check
 dotnet run --project Tests/Checks.csproj -- --text-check
 dotnet run --project Tests/Checks.csproj -- --room-check
+dotnet run --project Tests/Checks.csproj -- --typing-check
 dotnet run --project Tests/Checks.csproj -- --comment-check
 dotnet run --project Tests/Checks.csproj -- --listener Mara "Play liquid DnB about a comet" Alex
 dotnet run --project Tests/Checks.csproj -- --compare-hosts "C:\Models\candidate.gguf"

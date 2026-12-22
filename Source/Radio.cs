@@ -16,6 +16,7 @@ internal sealed class Radio
     public int Listeners => Bus.Audience(Running && !Stopping);
     readonly HashSet<string> used = [];
     readonly Queue<Tune> recent = [];
+    long nextText;
     CancellationTokenSource? life;
     Task? broadcast;
     public Radio(Settings settings) { Options = settings; Bus = new(Inbox.Chat); Bus.Apply(settings); }
@@ -51,7 +52,7 @@ internal sealed class Radio
         life.Dispose();
         life = null;
         Bus.Clear();
-        Inbox.Chat.Clear();
+        Inbox.Chat.EndSession();
         Upcoming = null;
         VoiceState = "";
         Status = "Ready";
@@ -94,6 +95,15 @@ internal sealed class Radio
                     lastTopic = room.Through;
                     nextCheck = Environment.TickCount64 + 45000;
                     await JoinChat(playing, window, selected, room, ct);
+                    if (Bus.State.Speaking != null) nextText = Math.Max(nextText, Environment.TickCount64 + 18000);
+                    continue;
+                }
+                if (selected.Narrator && Environment.TickCount64 >= nextText && queue.Now is { } song &&
+                    Bus.CanType(song) && Inbox.Chat.Recent(forTyping: true) is { Json: not null, Last: not null } text)
+                {
+                    bool TimeToSpeak() => Environment.TickCount64 >= nextCheck &&
+                        Bus.CommentWindow(song, 55) != null && Inbox.Chat.Recent().Through > lastTopic;
+                    await TypeInChat(song, selected, text, TimeToSpeak, ct);
                     continue;
                 }
                 // With the queue full the normal producer sleeps until a handoff.
@@ -239,6 +249,33 @@ internal sealed class Radio
             }
         }
     }
+    internal async Task TypeInChat(Song song, Settings host, StudioChat.Discussion room, Func<bool> timeToSpeak, CancellationToken stop)
+    {
+        // Reuse the production worker. Never run a second GPU model alongside it.
+        using var job = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        job.CancelAfter(TimeSpan.FromSeconds(22));
+        bool Current() => !job.IsCancellationRequested && Options.Host == host.Host && Options.Narrator &&
+            Options.ExplicitBanter == host.ExplicitBanter && Bus.CanType(song) && !timeToSpeak() && room.Last!.InChat;
+        if (!Current()) return;
+        nextText = Environment.TickCount64 + 15000;
+        try
+        {
+            var reply = Host.TypeReply(room, host.Host, host.ExplicitBanter, job.Token);
+            while (!reply.IsCompleted && Current()) await Task.WhenAny(reply, Task.Delay(250, job.Token));
+            if (!reply.IsCompleted) job.Cancel();
+            var answer = await reply;
+            if (!Current()) return;
+            Inbox.Chat.FinishTyping(room, host.Host, answer);
+            nextText = Environment.TickCount64 + Random.Shared.Next(75000,120001);
+        }
+        catch (Exception) when (job.IsCancellationRequested) { }
+        catch (Exception e)
+        {
+            nextText = Environment.TickCount64 + 75000;
+            Paths.Log("Typing in chat " + e.GetType().Name);
+        }
+    }
+
     internal async Task JoinChat(Song song, long window, Settings host, StudioChat.Discussion room, CancellationToken stop)
     {
         using var job = CancellationTokenSource.CreateLinkedTokenSource(stop);

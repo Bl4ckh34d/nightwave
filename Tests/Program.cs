@@ -26,6 +26,25 @@ if (args is ["--text-check"])
     return;
 }
 
+if (args is ["--typing-check"])
+{
+    // One synthetic room, no chat files, no real requests, no TTS and no GPU.
+    Paths.Models = Models.Load();
+    using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(75));
+    foreach (string speaker in new[] { "Mara", "Miles" })
+    {
+        var chat = new StudioChat();
+        chat.Add(new("Which is better with midnight pancakes, maple syrup or chocolate? Pick one and tell me why.", "Sam"),false);
+        var discussion = chat.Recent(forTyping: true);
+        var prompt = Host.TypingPrompt(discussion.Json!,speaker,true,null);
+        var answer = Host.TypedLine(await Host.RunCompletion(prompt,false,limit.Token,80,null),speaker,true,"Sam",null);
+        chat.FinishTyping(discussion,speaker,answer);
+        Check(answer != null && chat.Read(true).Last().ChatTo == "Sam" && chat.Recent() == discussion, speaker + " typed without spending a spoken reply");
+        Console.WriteLine(answer);
+    }
+    return;
+}
+
 if (args is ["--comment-check"])
 {
     // A real short voice over a silent test track. No station, saved messages or audio files.
@@ -133,6 +152,8 @@ if (args is ["--playlist-server"])
         for (int i = 0; i < 9; i++) mock.Bus.Read(samples, 0, samples.Length);
         await Add("Still Orbit", "Space Ambient", 78, 3);
         await Add("Low Pressure", "Drum & Bass", 174, 4);
+        mock.Inbox.Chat.Add(new("Anyone else still on the night bus?", "Rae"), false);
+        mock.Inbox.Chat.FinishTyping(mock.Inbox.Chat.Recent(forTyping: true), "Mara", "Save me a window seat!");
         await using var ownerApp = await http.StartWeb(0, null);
         await using var guestApp = await http.StartWeb(0, key);
         Console.WriteLine(ownerApp.Urls.Single() + "/");
@@ -478,6 +499,10 @@ var fourth = Tone(4, .13f, .2f);
         Host.CheckComment("That fucking rocked!", "Miles", false) == null &&
         Host.CheckComment(string.Join(" ",Enumerable.Repeat("word",29))+".","Miles",true) == null,
         "mid-song scripts are brief, optional and respect language settings");
+    Check(Host.TypedLine("Sam Chocolate, obviously!", "Mara", true, "Sam", null) == "Chocolate, obviously!" &&
+        Host.TypedLine("Sam: Chocolate!", "Mara", true, "Sam", "Chocolate!") == null &&
+        Host.TypedLine("SKIP", "Miles", false, "Sam", null) == null,
+        "text-only replies omit duplicate names, repeated speech and skipped messages");
     var studio = new StudioChat();
     studio.Add(new("The bass is shaking the biscuit tin.","Sam"),false);
     var thread = studio.Recent();
@@ -491,13 +516,19 @@ var fourth = Tone(4, .13f, .2f);
     var transition = new Announcement(1,2,"Mara",Enumerable.Repeat(.12f,hz*2).ToArray());
     mix.Enqueue(bed,two,transition);
     Check(mix.CommentWindow(bed,55) == null, "fill the second advance slot before writing a chat reaction");
+    Check(!mix.CanType(bed), "typing waits for the full two-song queue");
     var spare = new Song(third.Track with { Genre = "Trance" }, third.Pcm, "");
     mix.Load(spare);
     long? beforeRefill = mix.CommentWindow(bed,55);
     Check(beforeRefill != null, "chat reactions may use spare time with two ready songs");
+    Check(mix.CanType(bed), "typing is possible during active playback with two songs ready");
+    mix.HoldStation(true);
+    Check(!mix.CanType(bed), "no typing while the station is on hold");
+    mix.HoldStation(false);
     mix.Apply(config);
     Check(mix.State.Next == two && mix.Production.Second == null && mix.CommentWindow(bed,0) == null,
         "a new vacancy preempts pending mid-song speech");
+    Check(!mix.CanType(bed), "a newly vacant song slot preempts typing too");
     mix.Load(third);
     long slot = mix.CommentWindow(bed,55)!.Value;
     Check(slot != beforeRefill, "refilling a slot cannot resurrect a cancelled recording");
@@ -1075,6 +1106,62 @@ try
             !await Install.Verified(file,example with { Hash = new string('0',64) },CancellationToken.None),
             "resume with a byte range and check the complete hash");
     }
+    // Restore only displayed chat. Old messages must not trigger more recordings.
+    {
+        var firstSession = new ListenerInbox();
+        var archive = new ChatHistory(firstSession);
+        for (int n = 0; n < 52; n++) firstSession.Chat.Add(new("Line " + n, "Zoë"), false);
+        var untouched = firstSession.Chat.Recent();
+        var thread = firstSession.Chat.Recent(forTyping: true);
+        firstSession.Chat.FinishTyping(thread, "Mara", "Now you're talking.");
+        firstSession.Chat.FinishTyping(thread, "Mara", "Duplicate!");
+        Check(firstSession.Chat.Recent() == untouched && firstSession.Chat.Recent(forTyping: true) == default &&
+            firstSession.Chat.Read(true)[^1] is { ChatTo: "Zoë", Name: "Mara", Text: "Now you're talking.", Song: null },
+            "typed response stays visible once, without consuming or entering spoken chat");
+        firstSession.TryAdd("Play jazz", "Robin");
+        var requestPost = firstSession.Chat.Find(firstSession.Peek()!)!;
+        requestPost.Broadcast("Blue Hours", new(1, 2, "Mara", [], Script:"Here you go!"));
+        firstSession.Delivered(firstSession.Peek()!);
+        var introMix = new Mixer(firstSession.Chat);
+        introMix.Load(one);
+        introMix.Enqueue(one, two, new(1, 2, "Miles", new float[hz], Script:"Time for a change."));
+        introMix.Skip();
+        introMix.Read(audio, 0, audio.Length);
+        archive.Checkpoint();
+        firstSession.TryAdd("Play jazz", "Robin");
+        await archive.Flush();
+        var expectedHistory = firstSession.Chat.Read(false);
+        var restarted = new ListenerInbox();
+        var restored = new ChatHistory(restarted);
+        Check(expectedHistory.Length == StudioChat.Capacity && restarted.Chat.Read(true).SequenceEqual(expectedHistory) &&
+            restarted.Chat.Read(false).SequenceEqual(expectedHistory) && expectedHistory[^2].Transition &&
+            expectedHistory[^3].Reply == "Here you go!", "restart preserves 50 chat rows, times, titles, host lines and replies");
+        Check(restarted.Chat.Recent(forTyping: true) == default && expectedHistory[^4].ChatTo == "Zoë",
+            "typed host replies survive a restart without starting another discussion");
+        Check(restarted.Count == 1 && restarted.Chat.Recent() == default && restarted.Chat.Find(restarted.Peek()!)?.Id == expectedHistory[^1].Id,
+            "history never requeues old messages and an identical pending request still has its own reply slot");
+        restarted.Chat.Add(new("Another tune?", "Robin"), false);
+        Check(restarted.Chat.Recent().Last?.Id == expectedHistory[^1].Id + 1 &&
+            !restarted.Chat.Recent().Json!.Contains("Line "), "only new conversation enters the next host prompt");
+        restarted.Chat.EndSession();
+        Check(restarted.Chat.Read(false).Length == StudioChat.Capacity && restarted.Chat.Recent() == default &&
+            restarted.Chat.Recent(forTyping: true) == default, "stop retains displayed chat without replaying the conversation");
+        restarted.Chat.Clear();
+        await restored.Flush();
+        var cleared = new ListenerInbox();
+        _ = new ChatHistory(cleared);
+        Check(cleared.Count == 1 && cleared.Chat.Read(true).Length == 0, "clearing history preserves pending requests without republishing them");
+        cleared.Delivered(cleared.Peek()!);
+        File.WriteAllText(Path.Combine(Paths.Data,"chat.json"), "{");
+        var recovering = new ListenerInbox();
+        var damaged = new ChatHistory(recovering);
+        recovering.Chat.Add(new("Back on air"), false);
+        await damaged.Flush();
+        var recovered = new ListenerInbox();
+        _ = new ChatHistory(recovered);
+        Check(recovered.Chat.Read(false).Single().Text == "Back on air", "malformed history cannot prevent a fresh chat");
+        File.Delete(Path.Combine(Paths.Data,"chat.json"));
+    }
     var inbox = new ListenerInbox();
     Check(!inbox.TryAdd("  ") && !inbox.TryAdd(new string('x', 241)), "reject empty and overlong studio messages");
     Check(inbox.TryAdd("  Deep   House ") && inbox.TryAdd("Hallo Mara!") && inbox.Count == 2, "station accepts two messages");
@@ -1191,8 +1278,39 @@ try
           "the host finishes the answer before naming the two tracks");
     Check(!JsonSerializer.Serialize(personal).Contains("private studio note") && !JsonSerializer.Serialize(personalSlot).Contains("Alex"),
           "live reply context stays out of serialized song data");
+    {
+        var main = new Box(-940, 50, 285, 193);
+        var floating = new Box(0, 0, 300, 350);
+        bool[] justChat = [false, true, false];
+        foreach (DockEdge edge in Enum.GetValues<DockEdge>())
+        {
+            var edgeBox = new DockLink(edge).Place(floating, main);
+            var near = edgeBox.Move(7, -11);
+            var hit = Magnets.Find([main,near,null], justChat);
+            Check(hit is { } magnet && near.Move(magnet.X,magnet.Y) == edgeBox &&
+                DockLink.Between(edgeBox,main,false).Edge == edge, "magnetic " + edge + " edge, including corner alignment");
+        }
+        Check(Magnets.Find([main,new Box(-630,50,300,350),null],justChat) == null &&
+            Magnets.Find([main,new Box(-650,235,300,350),null],justChat) == null,
+            "magnet releases beyond reach and ignores tiny corner overlaps");
+        var panel = new DockLink(DockEdge.Right).Place(floating, main);
+        Check(Magnets.Find([main,panel.Move(7,0),panel],justChat) == null, "snap never covers a third window");
+        var lower = new DockLink(DockEdge.Bottom).Place(floating,panel);
+        Box?[] layout = [main,panel,lower];
+        var free = Magnets.Connect(layout,[null,null,null],justChat,new Snap(1,2,0,0));
+        Check(free[1] is { Other: true, Edge: DockEdge.Top } && free[2] == null, "snap two loose panels without the player");
+        var joined = Magnets.Connect(layout,free,[true,false,false],new Snap(0,1,0,0));
+        Check(joined[1] is { Other: false, Edge: DockEdge.Right } && joined[2] is { Other: true, Edge: DockEdge.Bottom },
+            "player snaps to either end of a detached pair");
+        var split = Magnets.Connect(layout,joined,[true,false,false],null);
+        Check(split[1] == null && split[2]?.Other == true, "pulling the player away leaves the other pair together");
+        var moved = main.Move(-200,50) with { Width = 570 };
+        var wide = joined[1]!.Place(panel,moved);
+        Check(wide.Left == moved.Right && joined[2]!.Place(lower,wide).Top == wide.Bottom,
+            "moving or resizing an anchor keeps the entire chain flush");
+    }
     solo = solo with { Seconds=0, Compact=false, ExplicitBanter=false, PhoneEnabled=true,
-        ChatWindow = new(true,-960,120,418,490), PlaylistWindow = new(false,0,0,315,600), Volume=0, RestoreVolume=21 };
+        ChatWindow = new(true,-960,120,418,490), PlaylistWindow = new(false,0,0,315,600,new(DockEdge.Bottom,true,12)), Volume=0, RestoreVolume=21 };
     solo.Save();
     var read = Settings.Load();
     Check(read.Male && !read.Narrator && read.Genres.SequenceEqual(solo.Genres), "settings persisted");
@@ -1261,7 +1379,7 @@ finally
     if (File.Exists(Paths.SettingsFile)) File.Delete(Paths.SettingsFile);
     var inboxPath = Path.Combine(temp.FullName, "inbox.json");
     if (File.Exists(inboxPath)) File.Delete(inboxPath);
-    foreach (string leaf in new[] {"fixture.bin","fixture.bin.nightwave-part","station.log"})
+    foreach (string leaf in new[] {"fixture.bin","fixture.bin.nightwave-part","station.log","chat.json","chat.json.new"})
     {
         var path = Path.Combine(temp.FullName,leaf);
         if (File.Exists(path)) File.Delete(path);

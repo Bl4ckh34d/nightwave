@@ -151,7 +151,7 @@ internal static class VisualOptions
     public static bool Valid(int visual, int seconds) => visual >= 0 && visual < Names.Length && Intervals.Contains(seconds);
 }
 
-internal sealed record PanelPosition(bool Floating, double Left, double Top, double Width, double Height);
+internal sealed record PanelPosition(bool Floating, double Left, double Top, double Width, double Height, DockLink? Link = null);
 
 internal record Settings
 {

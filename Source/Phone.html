@@ -133,7 +133,9 @@ dialog::backdrop { background: var(--ink); opacity: .85 }
 #inbox { margin: 8px 0 0; font-size: 14px; color: var(--phosphor) }
 #inbox:empty { display: none }
 #post { margin: var(--gap) 0 0; padding: 8px 12px; border: 1px solid var(--off); background: var(--glass); overflow-wrap: anywhere; line-height: 1.4; font-size: 15px }
-#sender { color: var(--mint); margin-right: 8px }
+#sender { display: block; color: var(--mint); margin-bottom: 4px }
+#originalNote { display: block; max-height: 7em; overflow-y: auto; overscroll-behavior: contain; scrollbar-color: var(--soft) var(--ink) }
+#originalNote:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
 .bar, .actions { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--steel) }
 h2 { font-size: 21px; margin: 0 auto 0 0 }
 #close { width: 44px }
@@ -247,7 +249,7 @@ input[type=search]::placeholder { color: var(--soft) }
 #chatLog p { margin: 4px 0 0 }
 #chatLog .response { margin: 8px 0 0; padding-left: 12px; border-left: 2px solid var(--sweep) }
 #chatLog .direct { color: var(--amber); margin-left: 8px }
-#chatLog .response strong, #chatLog .transition strong { color: var(--amber); margin-right: 8px }
+#chatLog .response strong, #chatLog .transition strong, #chatLog .typed strong { color: var(--amber); margin-right: 8px }
 #chatLog small { color: var(--phosphor); font-size: 14px }
 #chatFoot {
     background: var(--panel); border-top: 1px solid var(--ridge); padding: 8px 12px 12px;
@@ -268,6 +270,11 @@ input[type=search]::placeholder { color: var(--soft) }
         flex: 0 1 var(--wide,348px); min-width: 290px; max-width: none;
         height: var(--tall, var(--deck-height)); min-height: 300px;
     }
+    #receiver header, #receiver .bar { cursor: grab; user-select: none; touch-action: none }
+    #receiver > .placed { position: absolute; inset: auto; left: var(--x); top: var(--y); width: var(--placed-width); margin: 0 }
+    #receiver > .moving > :is(header,.bar) { cursor: grabbing }
+    #receiver > .will-snap { outline: 2px solid var(--mint); outline-offset: -2px }
+    #receiver > main.placed:has(#stage.expanded) { z-index: 6 !important }
     .side .bar { gap: 4px; padding-inline: 8px 4px }
     .side .bar .detach { display: flex }
     .side h2 { font-size: 17px; gap: 4px }
@@ -398,7 +405,7 @@ button[aria-busy="true"] { cursor: progress }
   </form>
   <p id="inbox" role="status"></p>
   </div></div>
-  <p id="post" hidden aria-live="polite"><strong id="sender"></strong><span id="originalNote"></span></p>
+  <p id="post" hidden aria-live="polite"><strong id="sender"></strong><span id="originalNote" tabindex="0" aria-label="On-air message"></span></p>
   <audio id="radio" preload="none"></audio>
 </main>
 <dialog class="side" id="chat" aria-labelledby="chatTitle">
@@ -1043,6 +1050,169 @@ function sizePanels() {
 }
 sizePanels();
 new ResizeObserver(sizePanels).observe(deck);
+// The browser moves the existing player and dialogs inside the page. Native
+// pop-outs still use the browser's window controls and share the same audio.
+const magnets = (() => {
+    const parts = [deck,chat,playlist], links = new Map();
+    const gap = 8, reach = 18;
+    let moving = false;
+    const shown = () => parts.filter(p => p === deck || localPanel(p));
+    const box = p => {
+        const r = p.getBoundingClientRect();
+        return new DOMRect(r.x + scrollX,r.y + scrollY,r.width,r.height);
+    };
+    function position(p,x,y) {
+        p.style.setProperty('--x',x + 'px');
+        p.style.setProperty('--y',y + 'px');
+    }
+    function reset() {
+        moving = false;
+        links.clear();
+        for (const p of parts) {
+            p.classList.remove('placed','moving','will-snap');
+            for (const key of ['--x','--y','--placed-width','z-index']) p.style.removeProperty(key);
+        }
+    }
+    function reflow() {
+        if (moving || !deck.classList.contains('placed')) return;
+        for (const [p,link] of links) {
+            const a = box(link.anchor), b = box(p);
+            const across = link.side ? a.height-b.height : a.width-b.width;
+            const offset = link.end ? across : link.offset;
+            if (link.side) position(p,link.before ? a.left-b.width-gap : a.right+gap,a.top+offset);
+            else position(p,a.left+offset,link.before ? a.top-b.height-gap : a.bottom+gap);
+        }
+    }
+    function snap(boxes,group) {
+        let best;
+        for (const [p,b] of boxes) if (group.has(p)) {
+            for (const [target,a] of boxes) if (!group.has(target)) {
+                consider(true,a.left-b.right-gap);
+                consider(true,a.right-b.left+gap);
+                consider(false,a.top-b.bottom-gap);
+                consider(false,a.bottom-b.top+gap);
+                function consider(side,d) {
+                    if (Math.abs(d) > reach) return;
+                    const start = side ? a.top-b.top : a.left-b.left;
+                    const end = side ? a.bottom-b.bottom : a.right-b.right;
+                    let shift = Math.abs(start) <= Math.abs(end) ? start : end;
+                    if (Math.abs(shift) > reach) shift = 0;
+                    const x = side ? d : shift, y = side ? shift : d;
+                    const overlap = side ? Math.min(a.bottom,b.bottom+y)-Math.max(a.top,b.top+y)
+                        : Math.min(a.right,b.right+x)-Math.max(a.left,b.left+x);
+                    const score = Math.abs(d) + .15*Math.abs(shift);
+                    if (overlap < 42 || (best && score >= best.score)) return;
+                    for (const part of group) {
+                        const r = boxes.get(part);
+                        if (r.x+x < 0 || r.y+y < 0 || r.right+x > document.documentElement.clientWidth+1) return;
+                        for (const [other,o] of boxes) if (!group.has(other) &&
+                            r.left+x < o.right+gap && r.right+x > o.left-gap &&
+                            r.top+y < o.bottom+gap && r.bottom+y > o.top-gap) return;
+                    }
+                    best = {p,target,x,y,score};
+                }
+            }
+        }
+        return best;
+    }
+    function connect(group,hit,source) {
+        const edges = [];
+        for (const [p,{anchor}] of links)
+            if (group.has(p) === group.has(anchor)) edges.push([p,anchor]);
+        if (hit) edges.push([hit.p,hit.target]);
+        links.clear();
+        const visited = new Set();
+        function visit(anchor) {
+            if (!anchor || visited.has(anchor)) return;
+            visited.add(anchor);
+            for (const pair of edges) {
+                if (!pair.includes(anchor)) continue;
+                const p = pair.find(node => node !== anchor);
+                if (visited.has(p)) continue;
+                const a = box(anchor), b = box(p);
+                const side = Math.min(Math.abs(a.left-b.right-gap),Math.abs(a.right-b.left+gap)) < 1;
+                const before = side ? b.left < a.left : b.top < a.top;
+                const offset = side ? b.top-a.top : b.left-a.left;
+                const end = Math.abs(offset) > 1 && Math.abs(side ? b.bottom-a.bottom : b.right-a.right) < 1;
+                links.set(p,{anchor,side,before,offset,end});
+                visit(p);
+            }
+        }
+        [deck,hit?.target,source,...parts].forEach(visit);
+        reflow();
+    }
+    const observer = new ResizeObserver(reflow);
+    for (const source of parts) {
+        observer.observe(source);
+        const handle = source.querySelector(source === deck ? 'header' : '.bar');
+        handle.title = 'Drag to snap. Shift-drag moves one window. Double-click to reset the layout.';
+        handle.addEventListener('dblclick',e => {
+            if (!e.target.closest('button') && !popped.has(source)) reset();
+        });
+        handle.onpointerdown = e => {
+            if (drawer.matches || moving || popped.has(source) || !e.isPrimary || e.button || e.target.closest('button')) return;
+            const visible = shown();
+            if (visible.length < 2) return;
+            e.preventDefault();
+            handle.setPointerCapture(e.pointerId);
+            const start = new Map(visible.map(p => [p,box(p)])), group = new Set([source]);
+            let hit;
+            handle.onpointermove = move => {
+                if (e.pointerId !== move.pointerId) return;
+                let x = move.pageX-e.pageX, y = move.pageY-e.pageY;
+                if (!moving) {
+                    if (Math.hypot(x,y) < 4) return;
+                    moving = true;
+                    if (!deck.classList.contains('placed')) {
+                        for (const [p,r] of start) {
+                            p.style.setProperty('--placed-width',r.width+'px');
+                            position(p,r.x,r.y);
+                            p.classList.add('placed');
+                            if (p !== deck) links.set(p,{anchor:deck,side:true,before:p===chat,offset:0});
+                        }
+                    }
+                    if (!e.shiftKey) for (const [p,{anchor}] of links) if (group.has(anchor)) group.add(p);
+                    for (const p of visible) {
+                        p.classList.toggle('moving',group.has(p));
+                        p.style.zIndex = group.has(p) ? '3' : '1';
+                    }
+                }
+                const width = document.documentElement.clientWidth;
+                for (const p of group) {
+                    const r = start.get(p);
+                    x = Math.max(-r.x,Math.min(x,width-r.right));
+                    y = Math.max(y,-r.y);
+                }
+                const boxes = new Map(start);
+                for (const p of group) {
+                    const b = start.get(p);
+                    boxes.set(p,new DOMRect(b.x+x,b.y+y,b.width,b.height));
+                }
+                hit = !e.shiftKey && snap(boxes,group);
+                for (const [p,b] of boxes) {
+                    p.classList.toggle('will-snap',p===hit?.target);
+                    if (group.has(p)) position(p,b.x+(hit?.x || 0),b.y+(hit?.y || 0));
+                }
+            };
+            function finish(commit) {
+                handle.onpointermove = handle.onpointerup = handle.onlostpointercapture = null;
+                if (!moving) return;
+                moving = false;
+                for (const p of visible) p.classList.remove('moving','will-snap');
+                if (commit) connect(group,hit,source);
+                else for (const [p,r] of start) position(p,r.x,r.y);
+            }
+            handle.onpointerup = event => {
+                if (event.pointerId !== e.pointerId) return;
+                handle.onpointermove(event);
+                finish(true);
+            };
+            handle.onlostpointercapture = () => finish(false);
+        };
+    }
+    window.addEventListener('resize',reset);
+    return {reset,reflow};
+})();
 function addGrips(panel) {
     for (const axis of ['edge','bottom','corner']) {
         const grip = document.createElement('div');
@@ -1055,23 +1225,31 @@ function addGrips(panel) {
             grip.setPointerCapture(event.pointerId);
             const start = panel.getBoundingClientRect();
             const other = panel === chat ? playlist : chat;
-            const space = receiver.clientWidth - deck.offsetWidth - 8 - (localPanel(other) ? other.offsetWidth + 8 : 0);
+            const placed = panel.classList.contains('placed');
+            const space = placed ? document.documentElement.clientWidth - start.x :
+                receiver.clientWidth - deck.offsetWidth - 8 - (localPanel(other) ? other.offsetWidth + 8 : 0);
             const maxHeight = Math.max(300,innerHeight - 16);
             grip.onpointermove = move => {
                 if (move.pointerId !== event.pointerId) return;
                 // The receiver is centred, so each outer edge moves by half the size change.
                 if (axis !== 'bottom') {
-                    const width = start.width + (panel === chat ? -2 : 2) * (move.clientX - event.clientX);
-                    panel.style.setProperty('--wide', Math.max(290,Math.min(space,width)) + 'px');
+                    const width = start.width + (panel === chat ? -1 : 1) * (placed ? 1 : 2) * (move.clientX - event.clientX);
+                    const size = Math.max(290,Math.min(placed && panel===chat ? start.right : space,width));
+                    panel.style.setProperty('--wide',size + 'px');
+                    if (placed) {
+                        panel.style.setProperty('--placed-width',size+'px');
+                        if (panel===chat) panel.style.setProperty('--x',start.right-size+'px');
+                    }
                 }
                 if (axis !== 'edge') {
-                    const height = start.height + (move.clientY - event.clientY) * (start.height >= deck.offsetHeight ? 2 : 1);
+                    const height = start.height + (move.clientY - event.clientY) * (!placed && start.height >= deck.offsetHeight ? 2 : 1);
                     panel.style.setProperty('--tall',Math.min(maxHeight,Math.max(300,height)) + 'px');
                 }
             };
             grip.onlostpointercapture = () => { grip.onpointermove = null; };
         };
         grip.ondblclick = () => {
+            magnets.reset();
             panel.style.removeProperty('--wide');
             panel.style.removeProperty('--tall');
         };
@@ -1115,6 +1293,7 @@ function popOut(panel) {
         byId('notice').textContent = 'Allow pop-ups for Nightwave to detach a panel.';
         return;
     }
+    magnets.reset();
     const log = panel === chat ? chatScroll : songs;
     const offset = log.scrollTop;
     popped.set(panel, popup);
@@ -1164,9 +1343,9 @@ function showChat(s) {
             row.dataset.id = post.id;
             add(row,'time',stamp.format(new Date(post.time))).dateTime = post.time;
             add(row,'strong',post.name);
-            if (post.transition) {
-                row.className = 'transition';
-                add(row,'small',post.song);
+            if (post.transition || post.chatTo != null) {
+                row.className = post.transition ? 'transition' : 'typed';
+                add(row,'small',post.transition ? post.song : post.chatTo ? 'To ' + post.chatTo : 'In chat');
             } else if (post.direct) add(row,'small','To studio').className = 'direct';
             add(row,'p',post.text);
             chatLog.insertBefore(row,cursor);
@@ -1186,6 +1365,7 @@ function showChat(s) {
     followChat = false;
 }
 function panelLayout(panel) {
+    magnets.reset();
     const open = panel.open;
     panelButton(panel).setAttribute('aria-expanded',String(open));
     if (panel === chat) {
@@ -1376,6 +1556,7 @@ async function update() {
         if (message && (byId('originalNote').textContent !== message.text || byId('sender').textContent !== message.name)) {
             byId('sender').textContent = message.name;
             byId('originalNote').textContent = message.text;
+            byId('originalNote').scrollTop = 0;
         }
         byId('post').hidden = !message;
         if (Number.isInteger(s.visual)) scene?.configure(s.visual,s.visualSeconds);

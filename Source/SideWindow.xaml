@@ -9,8 +9,8 @@
   <Border x:Name="Frame" Background="{StaticResource Ink}" BorderBrush="{StaticResource Ridge}" BorderThickness="1">
     <Grid>
       <Grid.RowDefinitions><RowDefinition Height="36"/><RowDefinition/></Grid.RowDefinitions>
-      <DockPanel Background="{StaticResource Steel}" Cursor="SizeAll" MouseLeftButtonDown="MovePanel"
-                 ToolTip="Drag to move. Double-click to detach or dock.">
+      <DockPanel x:Name="Handle" Background="{StaticResource Steel}" Cursor="SizeAll" MouseLeftButtonDown="MovePanel"
+                 ToolTip="Drag near an edge to snap. Pull away to detach. Shift-drag moves one window. Double-click to dock or detach.">
         <Path x:Name="IconPath" Fill="{StaticResource Mint}" Width="20" Height="20" Stretch="Uniform"
               Margin="10,0,7,0" VerticalAlignment="Center"/>
         <TextBlock x:Name="Heading" FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center"/>

@@ -220,6 +220,11 @@ static class Review
                 if (player.Messages.Items.Count != 3 || player.Messages.Items[2] is not ChatLine
                     { Transition: true, Name: "Mara", Song: "After Hours", Reply: null })
                     throw new Exception("Unprompted transition in chat");
+                radio.Inbox.Chat.FinishTyping(radio.Inbox.Chat.Recent(forTyping:true),"Mara","Save me a window seat!");
+                player.RefreshUI();
+                await Task.Delay(50);
+                if (player.Messages.Items[3] is not ChatLine { ChatTo: "Alex", Name: "Mara", Reply: null })
+                    throw new Exception("Text-only host reply");
                 Capture(player.ChatWindow.Frame, Path.Combine(destination, "chat-transitions.png"));
                 list.Scroll.ScrollToEnd();
                 await Task.Delay(80);
@@ -242,8 +247,7 @@ static class Review
                 player.ListenerName.Text = "Lena";
                 player.Note.Text = "The night bus is still here";
                 chatWindow.DockButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                listWindow.Left += 72;
-                listWindow.FinishMove();
+                player.MoveForReview(listWindow, 72, 0);
                 await Task.Delay(65);
                 if (!listWindow.Floating || !chatWindow.Floating || !player.FloatingInput.IsVisible ||
                     player.FloatName.Text != "Lena" || player.FloatNote.Text != player.Note.Text)
@@ -270,9 +274,8 @@ static class Review
                 await Task.Delay(50);
                 if (!chatWindow.Floating || player.FloatNote.Text != "Unsent text" || Math.Abs(chatWindow.ActualHeight - 445) > 1)
                     throw new Exception("Panel reopen");
-                chatWindow.Left = player.Left - chatWindow.Width + 6;
-                chatWindow.Top = player.Top + 8;
-                chatWindow.FinishMove();
+                player.MoveForReview(chatWindow, player.Left - chatWindow.Width + 6 - chatWindow.Left,
+                    player.Top + 8 - chatWindow.Top);
                 listWindow.DockButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 player.Top -= 24;
                 await Task.Delay(55);
@@ -280,6 +283,45 @@ static class Review
                     Math.Abs(chatWindow.Left + chatWindow.ActualWidth - player.Left) > 1 || player.FloatingInput.IsVisible ||
                     player.Note.Text != "Unsent text" || radio.Bus.State != playback)
                     throw new Exception("Reattach altered draft, position or playback");
+                void MoveTo(Window window, double x, double y, bool alone = false) =>
+                    player.MoveForReview(window, x - window.Left, y - window.Top, alone);
+                void CheckFlush(Window upper, Window lower, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
+                {
+                    if (Math.Abs(upper.Top + upper.Height - lower.Top) > 1 || Math.Abs(upper.Left - lower.Left) > 1)
+                        throw new Exception($"Stack at {line} {upper.Left}, {upper.Top} + {upper.Height} vs {lower.Left}, {lower.Top}");
+                }
+                MoveTo(listWindow, chatWindow.Left + 9, chatWindow.Top + chatWindow.Height - 10);
+                if (Math.Abs(chatWindow.Left + chatWindow.Width - listWindow.Left - listWindow.Width) > 1)
+                    throw new Exception("Far edge alignment");
+                MoveTo(listWindow, chatWindow.Left + 2, chatWindow.Top + chatWindow.Height - 8);
+                CheckFlush(chatWindow,listWindow);
+                if (listWindow.Link is not { Other: true, Edge: DockEdge.Bottom }) throw new Exception("Panel snap");
+                player.MoveForReview(player,80,60);
+                CheckFlush(chatWindow,listWindow);
+                if (Math.Abs(chatWindow.Left + chatWindow.Width - player.Left) > 1) throw new Exception("Group movement");
+                player.MoveForReview(player,110,10,true);
+                if (!chatWindow.Floating || listWindow.Floating || !player.FloatingInput.IsVisible)
+                    throw new Exception("Free pair and composer");
+                player.MoveForReview(chatWindow,-70,-50);
+                CheckFlush(chatWindow,listWindow);
+                MoveTo(player,chatWindow.Left - player.Width + 8,chatWindow.Top + 6);
+                if (chatWindow.Link is not { Edge: DockEdge.Right } || player.FloatingInput.IsVisible)
+                    throw new Exception("Reverse magnet");
+                player.SwitchSize();
+                await Task.Delay(60);
+                CheckFlush(chatWindow,listWindow);
+                if (Math.Abs(player.Left + player.Width - chatWindow.Left) > 1) throw new Exception("Compact chain");
+                player.SwitchSize();
+                MoveTo(chatWindow,player.Left+7,player.Top+player.Height+4);
+                CheckFlush(player,chatWindow);
+                CheckFlush(chatWindow,listWindow);
+                chatWindow.Height += 40;
+                chatWindow.RememberSize();
+                CheckFlush(chatWindow,listWindow);
+                MoveTo(listWindow,player.Left+6,player.Top-listWindow.Height-9);
+                CheckFlush(listWindow,player);
+                if (player.Note.Text != "Unsent text" || radio.Bus.State != playback)
+                    throw new Exception("Snapping changed draft or playback");
                 Keyboard.ClearFocus();
                 player.Note.Clear();
                 KeyPress(Key.L);
@@ -295,6 +337,26 @@ static class Review
                 if (!player.OnAirPost.IsVisible || player.OnAirName.Text != "Alex" || player.ActualHeight <= 193)
                     throw new Exception("Listener post");
                 Capture(player.Case, Path.Combine(destination, "post.png"));
+                double shortHeight = player.Height;
+                var longMessage = string.Concat(Enumerable.Repeat("WOW! Which wave was my favourite? MIDNIGHT WAVE, hands down! ", 5))[..236] + "END!";
+                var longNote = message with { Context = message.Context! with { Text = longMessage } };
+                radio.Bus.Clear();
+                radio.Bus.Load(new Song(one.Track with { Listener = longNote },one.Pcm,""));
+                player.RefreshUI();
+                await Task.Delay(80);
+                Capture(player.Case, Path.Combine(destination,"onair-long.png"),144);
+                if (player.Height <= shortHeight || player.OnAirScroll.ScrollableHeight < 1 ||
+                    player.OnAirScroll.ActualHeight < 139 || player.OnAirScroll.VerticalOffset != 0)
+                    throw new Exception($"Long on-air note {shortHeight} vs {player.Height} scroll {player.OnAirScroll.ScrollableHeight} x {player.OnAirScroll.ActualHeight} at {player.OnAirScroll.VerticalOffset}, text {player.OnAirText.ActualHeight}");
+                player.OnAirScroll.ScrollToBottom();
+                await Task.Delay(50);
+                if (Math.Abs(player.OnAirScroll.ScrollableHeight - player.OnAirScroll.VerticalOffset) > 1)
+                    throw new Exception("End of on-air message not reachable");
+                Capture(player.Case, Path.Combine(destination,"onair-end.png"),144);
+                player.SwitchSize();
+                await Task.Delay(60);
+                Capture(player.Case, Path.Combine(destination,"onair-full.png"));
+                player.SwitchSize();
                 radio.Bus.Clear();
                 player.RefreshUI();
                 await Task.Delay(70);

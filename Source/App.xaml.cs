@@ -42,8 +42,10 @@ public partial class App : Application
                     new OptionsWindow(Settings.Load(), models: true).ShowDialog();
                 ShutdownMode = ShutdownMode.OnLastWindowClose;
             }
-            MainWindow = new Player();
-            MainWindow.Show();
+            var player = new Player();
+            player.EnableChatHistory();
+            MainWindow = player;
+            player.Show();
         }
         catch (Exception err)
         {

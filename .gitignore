@@ -12,6 +12,8 @@
 **/settings.json
 **/inbox.json
 **/inbox.json.new
+**/chat.json
+**/chat.json.new
 *.gguf
 *.safetensors
 *.pth

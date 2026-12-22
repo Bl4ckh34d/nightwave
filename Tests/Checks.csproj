@@ -10,9 +10,9 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Compile Include="../Source/PhoneServer.cs" />
-    <Compile Include="../Source/Playlist.cs" />
+    <Compile Include="../Source/Playlist.cs;../Source/Magnets.cs" />
     <Compile Include="../Source/Install.cs" />
-    <Compile Include="../Source/Listeners.cs" />
+    <Compile Include="../Source/Listeners.cs;../Source/ChatHistory.cs" />
     <Compile Include="../Source/Catalogue.cs" />
     <EmbeddedResource Include="../Source/Phone.html;../Source/Visuals.js;../Source/Shaders.js">
       <LogicalName>Nightwave.%(Filename)%(Extension)</LogicalName>
