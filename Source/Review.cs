@@ -61,6 +61,13 @@ static class Review
             var player = new Player();
             Open(player);
             await Task.Delay(150);
+            if (!player.ChatWindow.IsVisible || !player.ListWindow.IsVisible || !player.ChatPanel.IsVisible ||
+                !player.Playlist.IsVisible || player.Station.Running)
+                throw new Exception("Chat and playlist must open on startup without starting audio");
+            DockedSnapshot(player,829,193,Path.Combine(destination,"startup.png"));
+            player.ChatWindow.Toggle();
+            player.ListWindow.Toggle();
+            await Task.Delay(80);
             Capture(player.Case, Path.Combine(destination, "ready.png"));
             void VerifySize(int width, int height)
             {

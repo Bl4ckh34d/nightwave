@@ -20,7 +20,44 @@ def check(browser, url, guest):
     page.goto(url)
     page.locator("#download:enabled").wait_for(timeout=6000)
     assert page.locator("#settings").is_disabled() == guest
-    assert not any("playlist=" in q for q in queries)
+    assert page.locator("#chat[open]").is_visible() and page.locator("#playlist[open]").is_visible()
+    assert not page.locator("dialog:modal").count()
+    assert any("playlist=" in q and "chat=" in q for q in queries)
+    credit = page.get_by_role("link", name="ACE Music", exact=True)
+    assert credit.is_visible() and credit.get_attribute("href") == "https://acemusic.ai"
+    assert "noreferrer" in credit.get_attribute("rel")
+    assert credit.get_attribute("target") == "_blank"
+    assert page.evaluate("!document.activeElement.closest('.side')")
+    visits = []
+    def accept_credit(route):
+        visits.append((route.request.url, route.request.headers.get("referer")))
+        route.fulfill(content_type="text/html",body="<title>ACE Music</title>")
+    page.context.route("https://acemusic.ai/**", accept_credit)
+    with page.expect_popup(timeout=4000) as outbound:
+        credit.click()
+    outbound.value.wait_for_load_state()
+    outbound.value.close()
+    assert visits == [("https://acemusic.ai/",None)], visits
+    page.evaluate("window.scrollTo(0,0)")
+    assert page.locator("audio").evaluate("el=>el.paused")
+    page.locator("#chatLog li").first.wait_for(timeout=4000)
+    page.locator("#songs li").first.wait_for(timeout=4000)
+    for w,h in [(320,568),(760,360),(768,1024),(900,700),(1080,760),(1092,800),(1440,900),(375,760)]:
+        page.set_viewport_size({"width":w,"height":h})
+        page.evaluate("window.scrollTo(0,0)")
+        assert page.evaluate("""() => {
+            const boxes = ['main','#chat','#playlist'].map(s=>document.querySelector(s).getBoundingClientRect());
+            return window.scrollY===0 && boxes.every((a,i)=>a.width>0 && a.height>160 && a.left>=-1 && a.right<=innerWidth+1 &&
+                boxes.every((b,j)=> i===j || a.right<=b.left || b.right<=a.left || a.bottom<=b.top || b.bottom<=a.top)) &&
+                !document.querySelector('dialog:modal') && document.querySelector('#toggle').getBoundingClientRect().top>=0;
+        }"""), (w,h,page.evaluate("""[...document.querySelectorAll('main,.side')].map(p=>p.getBoundingClientRect().toJSON())"""))
+        if w in (375,900,1440) and os.environ.get("NIGHTWAVE_REVIEW") and not guest:
+            page.screenshot(path=os.path.join(os.environ["NIGHTWAVE_REVIEW"],f"startup-{w}.png"),full_page=True)
+    page.locator("#closeChat").tap()
+    page.locator("#closePlaylist").tap()
+    page.locator("#composerHome #note").wait_for()
+    assert not page.locator(".side[open]").count()
+    assert not any(q.startswith("live.mp3") for q in queries)
     page.locator("#toggle").tap()
     page.locator("#status", has_text="On air").wait_for(timeout=5000)
 
@@ -200,6 +237,8 @@ def check(browser, url, guest):
     page.locator("#openPlaylist").tap()
     assert page.locator("#chat").is_visible() and not page.locator("#playlist").is_visible()
     page.set_viewport_size({"width": 320, "height": 568})
+    page.wait_for_selector("#chat[open]:not(:modal)", timeout=5000)
+    page.locator("#openChat").tap()
     page.wait_for_selector("#chat:modal", timeout=5000)
     assert page.locator("#chat #note").input_value() == "Keep my draft"
     assert page.locator("#chat").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
@@ -245,7 +284,7 @@ def unique_names(browser, urls):
             assert page.locator("#note").input_value() == ""
         assigned = [page.locator("#listenerName").input_value() for page in (a,b)]
         assert all(name.startswith("Listener") and name[8:].isdigit() for name in assigned) and assigned[0]!=assigned[1], assigned
-        b.locator("#openChat").click()
+        assert b.locator("#chat[open]").is_visible()
         b.locator("#chatLog li").filter(has_text="Anonymous test").last.wait_for(timeout=4000)
         assert b.locator("#chatLog li").filter(has_text="Anonymous test").locator("strong").all_text_contents()==assigned
         print("PASS instant name reservations on private and guest players and numbered anonymous names")
@@ -259,8 +298,7 @@ def magnets(browser, url):
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.goto(url)
-    page.locator("#openChat").click()
-    page.locator("#openPlaylist").click()
+    assert page.locator("#chat[open]").is_visible() and page.locator("#playlist[open]").is_visible()
     page.locator("#chatLog .typed").wait_for(timeout=4000)
     page.locator("#note").fill("Still typing")
     def bounds(selector):

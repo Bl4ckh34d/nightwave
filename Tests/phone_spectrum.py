@@ -43,7 +43,7 @@ def check(browser, mode):
         elif url == URL + "Visuals.js":
             req.fulfill(body=HTML.with_name("Shaders.js").read_bytes() + b"\n" + HTML.with_name("Visuals.js").read_bytes(),
                         content_type="text/javascript")
-        elif url == URL + "state":
+        elif url.split("?")[0] == URL + "state":
             polls.append(url)
             req.fulfill(json={"title": "Spectrum check", "genre": "Techno", "bpm": 128,
                               "seconds": 30, "length": 120, "host": "Mara", "status": "Ready",

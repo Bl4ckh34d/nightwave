@@ -1,6 +1,6 @@
 # Nightwave
 
-Nightwave is a private radio station for Windows. Your PC writes and plays new music, with English commentary from Mara or Miles. Listen at your desk or tune in from a phone over Tailscale.
+Nightwave is a private radio station for Windows. Your PC uses [ACE Music](https://acemusic.ai) v1 Flash to generate music, with English commentary from Mara or Miles. Listen at your desk or tune in from a phone over Tailscale.
 
 Nightwave prepares up to two songs ahead. Pausing holds your place. A fresh installation keeps the **last 100 songs and last 10 announcements** as MP3s. Adjust each limit under **Settings → Station**. The music limit controls downloads for everyone, including guests.
 
@@ -27,13 +27,13 @@ Automatic setup targets Windows x64 with a [supported NVIDIA GPU and working dri
 
 ### Side panels
 
-Open **Studio chat** and **Playlist** with the player buttons. Drag the title bar of any of the three windows toward the top, bottom, left or right edge of another. A mint outline marks the target. Release to snap. Try stacking the playlist under chat and moving the pair beside the player.
+**Studio chat** and **Playlist** open each time you launch the player or load the web page. Use the player buttons to reopen a closed panel. Drag the title bar of any of the three windows toward the top, bottom, left or right edge of another. A mint outline marks the target. Release to snap. Try stacking the playlist under chat and moving the pair beside the player.
 
 Drag the player to move the whole group. Pull a side panel away to detach it. A panel attached to that panel travels with it. **Shift-drag** moves just the window you grab and disables snapping for that drag. Use an outer edge or a striped corner to resize a side panel.
 
 - **Windows**. Double-click a side panel's title bar or click its mint button to detach it or return it to its original side. Double-click the player title to switch sizes. The app remembers panel sizes and connections on exit. A floating chat window has its own input with the same name and draft.
 - **Desktop browser**. Snapping works inside the player page. Double-click a title bar to reset the layout. The layout also resets when you open or close a panel or resize the browser. Double-click a resize handle to reset a panel's size. The mint button still opens a separate browser window. Use it again to dock the panel. Allow pop-ups if prompted and keep the original tab open for audio.
-- **Phone**. Tap either button to open a full-height drawer. Close it to return to the player. Your draft stays in the message box.
+- **Phone**. Scroll below the player for chat and the playlist. Tap either player button to expand that panel into a full-height drawer. Closing the drawer preserves your draft.
 
 ![Studio chat and the playlist docked beside the player](docs/panels.png)
 
@@ -194,4 +194,4 @@ dotnet run --project Tests/Checks.csproj -- --vocal-check
 dotnet run --project Tests/Checks.csproj -- --broadcast Miles
 ```
 
-See [third-party notices](THIRD-PARTY-NOTICES.txt) for the bundled runtime and libraries. External programs and model weights are subject to their respective terms.
+See [third-party notices](THIRD-PARTY-NOTICES.txt) for the bundled runtime and libraries. External programs and model weights are subject to their respective terms. The [ACE Music v1 Flash Community License Agreement](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE) covers the music model weights.

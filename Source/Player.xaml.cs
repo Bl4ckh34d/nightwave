@@ -56,7 +56,13 @@ public partial class Player : Window
 
         RefreshUI();
         timer.Start();
-        Loaded += async (_, _) => await ConfigurePhone();
+        Loaded += async (_, _) =>
+        {
+            // The owner must be visible before showing the saved panel group.
+            if (!ChatWindow.IsVisible) ChatWindow.Toggle();
+            if (!ListWindow.IsVisible) ListWindow.Toggle();
+            await ConfigurePhone();
+        };
     }
     int SaveFromPhone(PhoneChange change)
     {
@@ -92,6 +98,7 @@ public partial class Player : Window
         ListenerName.FontSize = NameHint.FontSize = SendNote.FontSize = Note.FontSize = NoteHint.FontSize = compact ? 21 : 15;
         TextOptions.SetTextFormattingMode(Case, compact ? TextFormattingMode.Ideal : TextFormattingMode.Display);
         Wordmark.FontSize = compact ? 25 : 20;
+        AceCredit.FontSize = compact ? 20 : 14;
         ListenerCount.FontSize = compact ? 21 : 14;
         TitleLine.FontSize = compact ? 27 : 23;
         Duration.FontSize = StyleName.FontSize = compact ? 21 : 15;
@@ -495,6 +502,11 @@ public partial class Player : Window
         visualWindow = new VisualWindow { Owner = this };
         visualWindow.Closed += (_, _) => visualWindow = null;
         visualWindow.Show();
+    }
+    void OpenAceCredit(object sender, RoutedEventArgs e)
+    {
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://acemusic.ai") { UseShellExecute = true }); }
+        catch (Exception) { MessageBox.Show(this,"Visit https://acemusic.ai in your browser.", "ACE Music"); }
     }
     void ExitClick(object sender, RoutedEventArgs e) => Close();
     void Minimize(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
