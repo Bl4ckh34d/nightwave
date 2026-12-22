@@ -8,7 +8,8 @@ internal static class CreditChecks
         var ledger = new GuestCredits(() => now);
         string key = PhoneServer.NewInvite(), tab = Guid.NewGuid().ToString("N");
         var station = new Radio(new Settings { PhoneEnabled=true, GuestKey=key }) { Running=true };
-        var server = new PhoneServer(station,() => Task.FromResult(true),_ => Task.FromResult(200),ledger);
+        var server = new PhoneServer(station,() => Task.FromResult(true),_ => Task.FromResult(200),ledger,
+            new AdReview((_,_) => Task.FromResult("""{"kind":"ad","pitch":"Buy 5000 followers now"}""")));
         await using var guest = await server.StartWeb(0,key);
         await using var owner = await server.StartWeb(0,null);
         var url = guest.Urls.Single()+"/listen/"+key+"/";
@@ -38,6 +39,12 @@ internal static class CreditChecks
         var skip = new {trackId=one.Download.Id};
         check(!(await client.PostAsJsonAsync("skip",new {trackId=one.Download.Id,balance=999})).IsSuccessStatusCode &&
             station.Bus.State.Now==one, "guest skip ignores client-supplied funds");
+        var spam = await client.PostAsJsonAsync("studio",new {text="@Mara " + CheckAds.Pitch,name="Test"});
+        var afterAd = await State();
+        check((int)spam.StatusCode==422 && afterAd["kick"]!=null && afterAd["credits"]!["balance"]!.GetValue<int>()==0 &&
+            station.Inbox.Pending().Length==0 && station.Inbox.Chat.Read(false).Length==0 &&
+            (int)(await client.GetAsync("live.mp3?resume=1&session="+tab)).StatusCode==409,
+            "an ad never reaches chat, the studio or credits and an automatic retry fails");
         station.Inbox.TryAdd("Play house","Blue");
         var target = station.Inbox.Chat.Read(true).Single();
         await client.PostAsJsonAsync("studio",new {text="Play techno", name="Amber"});

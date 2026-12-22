@@ -53,7 +53,7 @@ internal record PhoneChange(PhoneOptions Before, PhoneOptions After)
 // Tailscale Serve publishes the private player. Funnel only points to the optional guest listener.
 // The browser can edit the station program. Model paths and PC settings stay local.
 internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
-    Func<PhoneChange, Task<int>> edit, GuestCredits? ledger = null)
+    Func<PhoneChange, Task<int>> edit, GuestCredits? ledger = null, AdReview? adReview = null)
 {
     // /settings carries both snapshots, including every genre if "Select all" was used.
     internal const int BodyLimit = 256 * 1024;
@@ -69,6 +69,8 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
     readonly string instance = Guid.NewGuid().ToString("N");
     string? encoder;
     readonly GuestCredits credits = ledger ?? new();
+    readonly AdReview ads = adReview ?? new();
+    readonly GuestPlayback playback = new();
     const string CreditCookie = "nightwave-guest";
 
     // Store only a derived, private key on the PC. Neither a display name
@@ -197,7 +199,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         app.MapGet(prefix + "/download/{id:guid}", Download);
         app.MapGet(prefix + "/live.mp3", (HttpContext ctx) => StreamAudio(ctx,visitor));
         app.MapPost(prefix + "/name", (HttpRequest req, NameClaim claim) => Reserve(Session(req),claim));
-        app.MapPost(prefix + "/studio", (HttpRequest req, StudioMessage note) => Submit(note,visitor,Session(req),visitor ? Browser(req) : Guid.Empty));
+        app.MapPost(prefix + "/studio", (HttpRequest req, StudioMessage note) => Submit(note,visitor,Session(req),visitor ? Browser(req) : Guid.Empty,req.HttpContext.RequestAborted));
         if (visitor)
         {
             app.MapPost(prefix + "/skip", (HttpRequest req, GuestSkip skip) =>
@@ -268,10 +270,18 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         return name == null ? Results.StatusCode(429) : Results.Json(new {name});
     }
 
-    IResult Submit(StudioMessage note, bool visitor, string session, Guid browser)
+    async Task<IResult> Submit(StudioMessage note, bool visitor, string session, Guid browser, CancellationToken cancel)
     {
         var message = StudioMessage.Create(note.Text, note.Name);
         if (message == null || session == "") return Results.BadRequest();
+        if (visitor)
+        {
+            bool? advertised = await ads.Check(message.Text,cancel);
+            cancel.ThrowIfCancellationRequested();
+            if (advertised == null) return Results.StatusCode(503);
+            if (advertised.Value)
+                return Results.Json(new { kick = playback.Kick(browser,session) },statusCode:422);
+        }
         bool direct = message.ToStudio;
         lock (guestPost)
         {
@@ -344,6 +354,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
             title = t?.Title, genre = t?.Genre, bpm = t?.Bpm,
             trackId = file?.Id, download = radio.DownloadStatus(file),
             myName = session == "" ? null : radio.Names.Touch(session),
+            kick = visitor ? playback.Notice(browser,session) : null,
             instance, stopped = radio.StoppedByUser || radio.Stopping, listeners = radio.Listeners,
             listVersion = listing?.Version,
             playlist = listing != null && query["listed"] != listing.Version ? listing.Rows : null,
@@ -391,6 +402,11 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         try
         {
             using var end = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted, listeners.Token);
+            string session = Guid.TryParseExact(ctx.Request.Query["session"],"N",out var tab) && tab != Guid.Empty
+                ? tab.ToString("N") : "";
+            var browser = visitor ? Browser(ctx.Request) : Guid.Empty;
+            using var subscription = visitor ? playback.Join(browser,session,ctx.Request.Query.ContainsKey("resume"),end) : null;
+            if (visitor && subscription == null) { ctx.Response.StatusCode = 409; return; }
             var token = end.Token;
             if (token.IsCancellationRequested || (ctx.Request.Query.ContainsKey("resume") && radio.StoppedByUser) ||
                 !await tuneIn())
@@ -420,8 +436,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
                 await foreach (var data in queue.Reader.ReadAllAsync(token))
                     await process.StandardInput.BaseStream.WriteAsync(data, token);
             }
-            using var meter = visitor && Guid.TryParseExact(ctx.Request.Query["session"],"N",out var tab) && tab != Guid.Empty
-                ? credits.Open(Browser(ctx.Request),tab.ToString("N")) : null;
+            using var meter = visitor ? credits.Open(browser,session) : null;
             async ValueTask Send(ReadOnlyMemory<byte> bytes, CancellationToken ct)
             {
                 await ctx.Response.Body.WriteAsync(bytes, ct);

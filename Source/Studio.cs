@@ -98,7 +98,8 @@ internal static class Host
         return await RunCompletion(prompt, json, cancel, tokens, null);
     }
 
-    internal static async Task<string> RunCompletion(string prompt, bool json, CancellationToken cancel, int tokens, int? margin)
+    internal static async Task<string> RunCompletion(string prompt, bool json, CancellationToken cancel, int tokens, int? margin,
+        int threads = 9, double? temperature = null)
     {
         cancel.ThrowIfCancellationRequested();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
@@ -117,7 +118,7 @@ internal static class Host
 #endif
         using var model = Local.Start(Paths.Llama, ["serve", "-m", Paths.Gemma, "--offline",
             "--host", "127.0.0.1", "--port", port.ToString(), ..backend,
-            "-c", "2048", "-np", "1", "-t", "9", "--no-webui", "--reasoning", "off", "--no-warmup"]);
+            "-c", "2048", "-np", "1", "-t", threads.ToString(CultureInfo.InvariantCulture), "--no-webui", "--reasoning", "off", "--no-warmup"]);
         var err = model.StandardError.ReadToEndAsync();
         var output = model.StandardOutput.ReadToEndAsync();
         try
@@ -138,7 +139,7 @@ internal static class Host
             {
                 ["messages"] = new[] { new { role = "user", content = prompt } },
                 ["max_tokens"] = tokens,
-                ["temperature"] = json ? .94 : .73,
+                ["temperature"] = temperature ?? (json ? .94 : .73),
                 ["top_p"] = .9,
                 ["stream"] = false
             };
@@ -715,6 +716,7 @@ internal static class Host
     public static async Task<float[]> Speak(string script, string name, bool banter, Tune next, CancellationToken cancel,
         int maxSeconds = Announcement.MaxSeconds)
     {
+        script = AdReview.ForSpeech(script);
         if (banter)
         {
             string direction = name == "Mara"

@@ -11,6 +11,8 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Compile Include="../Source/PhoneServer.cs" />
     <Compile Include="../Source/GuestCredits.cs" />
+    <Compile Include="../Source/AdReview.cs" />
+    <Compile Include="../Source/GuestPlayback.cs" />
     <Compile Include="../Source/Playlist.cs;../Source/Magnets.cs;../Source/RecordingLibrary.cs;../Source/Mp3Recording.cs" />
     <Compile Include="../Source/Install.cs" />
     <Compile Include="../Source/Listeners.cs;../Source/ListenerNames.cs;../Source/ChatHistory.cs;../Source/Reactions.cs" />

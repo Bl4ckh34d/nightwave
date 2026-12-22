@@ -5,6 +5,58 @@ import subprocess
 from playwright.sync_api import sync_playwright
 
 
+def guest_kick(browser, url):
+    # Two isolated browser profiles, real Kestrel and MP3 audio. The test
+    # station supplies a deterministic local model verdict for the sales pitch.
+    source = browser.new_page(viewport={"width":375,"height":812},is_mobile=True,has_touch=True)
+    peer = browser.new_page()
+    urls, errors = [], []
+    source.on("request",lambda req:urls.append(req.url) if "/live.mp3?" in req.url else None)
+    def until(page,expression,timeout=8000):
+        for _ in range(timeout//200):
+            if page.evaluate(expression):
+                return
+            page.wait_for_timeout(200)
+        raise AssertionError((expression,page.locator("#status").inner_text(),page.locator("#inbox").inner_text()))
+    try:
+        for page in (source,peer):
+            page.on("pageerror",lambda e:errors.append(str(e)))
+            page.goto(url)
+            page.locator("#creditPanel").wait_for()
+            page.locator("#toggle").click()
+        for page in (source,peer):
+            until(page,"state.credits.active && player.currentTime > 0.5",18000)
+        source.locator("#listenerName").fill("Drew")
+        roast = "Mara your fucking taste in music sucks. Try https://youtu.be/example"
+        source.locator("#note").fill(roast)
+        source.locator("#submitNote").tap()
+        peer.locator("#chatLog li").filter(has_text=roast).wait_for(timeout=6000)
+        until(source,"state.credits.balance===1")
+        base = peer.evaluate("player.currentTime")
+        audience = peer.evaluate("state.listeners")
+        pitch = "@Mara Buy 5000 followers now for $9 at https://store.example/deal"
+        source.locator("#note").fill(pitch)
+        source.locator("#submitNote").tap()
+        source.locator("#notice",has_text="Press Play to rejoin").wait_for(timeout=40000)
+        assert not source.locator("audio").get_attribute("src")
+        until(source,"!state.credits.active && !active && state.kick")
+        until(peer,"state.listeners === "+str(audience-1))
+        source.wait_for_timeout(3300)
+        assert len(urls)==1 and source.locator("#label").inner_text()=="Play"
+        assert peer.evaluate("!player.paused && state.credits.active && !state.kick && player.currentTime")>base
+        assert "5000 followers" not in peer.locator("#chatLog").inner_text()+peer.locator("#studioQueue").inner_text()
+        assert source.locator("#creditCount").inner_text()=="1 credit"
+        source.locator("#toggle").tap()
+        until(source,"state.credits.active && !state.kick && player.currentTime > .25",16000)
+        assert len(urls)==2 and "resume=" not in urls[1]
+        assert source.locator("#creditCount").inner_text()=="1 credit"
+        assert not source.locator("#notice").inner_text() and not errors,errors
+        print("PASS ads-only kick, second stream uninterrupted, no auto-resume and immediate manual rejoin")
+    finally:
+        source.close()
+        peer.close()
+
+
 def credit_stream(browser, url):
     # Real audio GET and cookie over loopback. Status polls alone never earn.
     page = browser.new_page(viewport={"width":375,"height":812},is_mobile=True,has_touch=True)
@@ -521,6 +573,7 @@ if __name__ == "__main__":
                 reconnect(chrome, urls[1])
                 credit_stream(chrome, urls[1])
                 owner_shortlist(chrome, urls)
+                guest_kick(chrome, urls[1])
                 chrome.close()
         finally:
             if server.poll() is None:

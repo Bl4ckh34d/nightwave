@@ -8,6 +8,13 @@ static void Check(bool condition, string label)
     Console.WriteLine("PASS " + label);
 }
 
+if (args is ["--ads-check"])
+{
+    Paths.Models = Models.Load();
+    await CheckAds.Model(Check);
+    return;
+}
+
 if (args is ["--text-check"])
 {
     Paths.Models = Models.Load();
@@ -149,6 +156,8 @@ if (args is ["--room-check"])
 if (args is ["--playlist-server"])
 {
     // Short-lived, loopback-only fixture for the mobile download test. No real inbox or station.
+    bool realAds = Environment.GetEnvironmentVariable("NIGHTWAVE_REAL_AD_TEST") == "1";
+    if (realAds) Paths.Models = Models.Load();
     var previewFolder = Directory.CreateTempSubdirectory("Nightwave-Playlist-");
     try
     {
@@ -160,7 +169,7 @@ if (args is ["--playlist-server"])
             int code = change.Apply(mock.Options,out var settings);
             if (code == 200) mock.Update(settings);
             return Task.FromResult(code);
-        });
+        },adReview: realAds ? null : new AdReview((_,_) => Task.FromResult("""{"kind":"ad","pitch":"Buy 5000 followers now"}""")));
         var sine = new float[Song.Hz * 2 * 25];
         for (int i = 0; i < sine.Length; i += 2)
         {
@@ -943,6 +952,7 @@ try
 {
     Paths.Data = temp.FullName;
     await CreditChecks.Run(one, two, third, Check);
+    await CheckAds.Run(Check);
     long clock = 0;
     var names = new ListenerNames(() => clock);
     Check(names.Claim("first","")=="Listener1" && names.Claim("second","")=="Listener2" &&

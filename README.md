@@ -124,6 +124,14 @@ Use the separate guest port. Keep the player on **17864** private. Anyone with t
 
 Guests can chat even when the eight-slot studio queue is full. The guest link accepts up to eight ordinary chat messages in five seconds and one direct studio request every five seconds. The four streams are shared between guests and private listeners. While sharing, use **Pause station** on the private web player or Pause on the PC to hold the station for everyone. Audio already buffered may still play briefly. The private web player's regular Play and Pause buttons only affect that device.
 
+### Guest chat and advertising
+
+Mara checks guest posts for unsolicited advertising, even when Miles is on air or narration is off. Roasts, swearing, criticism, and sharing music, including your own tracks, are welcome. Existing chat rate limits still apply.
+
+- Ordinary conversation skips review. A likely sales pitch goes to the local language model on CPU, one message at a time. It sees just that message. If the check is busy or offline, the player keeps the draft so you can try again.
+- A kick requires an advertising verdict and a matching quote from the post. A confirmed ad never reaches chat, the studio queue or the credit system. The sender's guest streams in that browser stop. Other listeners keep playing.
+- **Press Play to rejoin immediately.** There are no bans, strikes, mute timers or credit deductions. The station keeps the disconnect notice in memory to prevent automatic reconnection. Like any classifier, it can miss an ad or misinterpret a message.
+
 ### Free guest credits
 
 Open the guest link and press **Play**. The thin amber meter below the controls fills as you listen. Tap it to see the rules.

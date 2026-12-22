@@ -650,7 +650,7 @@ const playerSession = (() => {
 const sessionHeader = {'X-Nightwave-Session':playerSession};
 const send = (path, body, headers = {}) => fetch(path.slice(1), {
     method:'POST', headers:{'Content-Type':'application/json','X-Nightwave':'settings',...headers},
-    body:JSON.stringify(body), signal:AbortSignal.timeout(12000)
+    body:JSON.stringify(body), signal:AbortSignal.timeout(guest && path === '/studio' ? 42000 : 12000)
 });
 function selected() { return all.filter(item => checked.has(item.name)).map(item => item.name); }
 function count() {
@@ -892,6 +892,16 @@ byId('studio').onsubmit = async event => {
     inboxStatus();
     try {
         const result = await send('/studio',{text:note.value.trim(),name},sessionHeader);
+        if (guest && result.status === 422) {
+            note.value = '';
+            noteError = adNotice;
+            guestKicked((await result.json()).kick);
+            return;
+        }
+        if (guest && result.status === 503) {
+            noteError = 'Ad check unavailable. Try sending again shortly.';
+            return;
+        }
         if (result.status === 429) { noteError = 'Please wait a few seconds and try again.'; return; }
         if (result.status === 409) { noteError = 'Requests full. Chat is still open.'; return; }
         if (!result.ok) throw new Error();
@@ -1110,6 +1120,15 @@ function stop(error = '') {
     paint(error ? 'Disconnected' : 'Paused');
     byId('notice').textContent = error;
 }
+const adNotice = 'Mara blocked an ad and disconnected you. Press Play to rejoin.';
+let lastKick = '';
+function guestKicked(id) {
+    if (!guest || !id || lastKick === id) return;
+    lastKick = id;
+    stop(adNotice);
+    byId('notice').textContent = adNotice;
+    paint('Disconnected');
+}
 function reconnect() {
     if (!active || retryAt) return;
     retryAt = Date.now() + Math.min(16000,1000 * 2 ** Math.min(failures++,4));
@@ -1118,6 +1137,7 @@ function reconnect() {
 }
 function play() {
     if (active) return;
+    if (noteError === adNotice) { noteError = ''; inboxStatus(); }
     active = true;
     clockTimer = setInterval(localTime,100);
     byId('notice').textContent = '';
@@ -1930,7 +1950,10 @@ async function update() {
         if (!response.ok) throw new Error();
         const s = await response.json();
         state = s;
-        if (guest) syncCredit(s.credits);
+        if (guest) {
+            guestKicked(s.kick);
+            syncCredit(s.credits);
+        }
         if (restoreName) {
             restoreName = false;
             if (s.myName && !listenerName.value) displayName('',s.myName);
