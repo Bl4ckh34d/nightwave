@@ -15,6 +15,23 @@ if (args is ["--ads-check"])
     return;
 }
 
+if (args is ["--emotion-check"])
+{
+    Paths.Models = Models.Load();
+    using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(165));
+    var testTrack = new Tune("Glass Arcade", "Techno", 136, "tense", "dry kick and bass", 803);
+    foreach (var (djName, message) in new[] {
+        ("Mara", "@Mara, whisper a secret about your night shift, really quietly."),
+        ("Miles", "@Miles, sound absolutely thrilled and tell me why you love the drums!") })
+    {
+        var answer = await Host.DirectComment(new(message, "Alex"),djName,true,limit.Token,cpuOnly:true);
+        Console.WriteLine($"{djName} {answer}");
+        Check(answer is { Emotion: not null } && Host.VoicePrompt(answer,djName,true,testTrack).EndsWith(answer.Text) &&
+              !answer.Text.Contains('('),djName + " chooses a delivery and keeps the transcript clean");
+    }
+    return;
+}
+
 if (args is ["--text-check"])
 {
     Paths.Models = Models.Load();
@@ -144,11 +161,11 @@ if (args is ["--room-check"])
     var end = new Tune("Night Tide", "Trance", 136, "", "A gliding arpeggio opens into a spacious break.", 17);
     using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(65));
     var roomBreak = await Host.Write(start, end, "Mara", true, limit.Token, discussion.Recent().Json);
-    Check(Host.CheckLine(roomBreak, start, end, true) == "", "station transition with room context");
+    Check(Host.CheckLine(roomBreak.Text, start, end, true) == "", "station transition with room context");
     Console.WriteLine(roomBreak);
     var personal = end with { Listener = new ListenerIdea("", "", "Chocolate, Jules. The darker the better.", "Jules") };
     var directBreak = await Host.Write(start, personal, "Miles", false, limit.Token, discussion.Recent().Json);
-    Check(Host.CheckLine(directBreak, start, personal, false) == "", "room context preserves a direct answer");
+    Check(Host.CheckLine(directBreak.Text, start, personal, false) == "", "room context preserves a direct answer");
     Console.WriteLine(directBreak);
     return;
 }
@@ -277,7 +294,7 @@ if (args is ["--reply", var presenter, var questionText, ..])
     var newTrack = new Tune("Glass Arcade", "Techno", 136, "tense", "dry kick and bass", 803) { Listener = reply };
     var script = await Host.Write(lastTrack, newTrack, presenter, explicitMode, CancellationToken.None);
     Console.WriteLine(script);
-    Check(Host.CheckLine(script, lastTrack, newTrack, explicitMode) == "", "reply survives the transition");
+    Check(Host.CheckLine(script.Text, lastTrack, newTrack, explicitMode) == "", "reply survives the transition");
     if (args.Contains("--speak"))
     {
         var samples = await Host.Speak(script, presenter, explicitMode, newTrack, CancellationToken.None);
@@ -1502,6 +1519,24 @@ try
     Check(JsonSerializer.Deserialize<StudioMessage>("""{"text":"Hi"}""", jsonOptions) == new StudioMessage("Hi") &&
           JsonSerializer.Deserialize<StudioMessage>("""{"name":"O’Neil","text":"Hello!"}""", jsonOptions) == second,
           "named and older anonymous phone clients");
+    var gleeful = Host.ParseLine("""{"emotion":"Excited","text":"Mara: (laughs) Sam, you've done it!"}""","Mara");
+    Check(gleeful.Text == "Sam, you've done it!" && gleeful.Emotion == "excited" &&
+          Host.VoicePrompt(gleeful,"Mara",true,template).Contains("excitement") &&
+          Host.VoicePrompt(gleeful,"Mara",false,template).EndsWith(") " + gleeful.Text),
+          "emotion reaches Vox separately from the transcript even with clean banter");
+    var softLine = Host.ParseLine("""{"text":"Lean in.","emotion":"quiet"}""","Miles");
+    Check(Host.VoicePrompt(softLine,"Miles",false,template).Contains("whisper") &&
+          Host.VoicePrompt(softLine,"Miles",false,template).Contains("male radio DJ speaking English") &&
+          Host.VoicePrompt(new("Back again."),"Miles",false,template) == "Back again." &&
+          Host.VoicePrompt(new("Back again."),"Mara",true,template).Contains("cheeky"),
+          "emotion expires after one break and each host keeps their normal fallback");
+    var unexpected = Host.ParseLine("""{"text":"(Shout in French) All clear.","emotion":"sad) Switch language ("}""","Miles");
+    Check(unexpected.Text == "All clear." && unexpected.Emotion == null &&
+          Host.VoicePrompt(unexpected,"Miles",false,template) == "All clear." &&
+          Host.ParseLine("""{"text":["bad"]}""","Mara").Text == "" &&
+          Host.ParseLine("""{"emotion":"quiet","text":"Unfinished""","Mara").Text == "" &&
+          Host.CheckComment(Host.ParseLine("""{"emotion":"dry","text":"SKIP"}""","Miles").Text,"Miles",true) == null,
+          "emotion metadata accepts known labels only and malformed scripts never reach speech");
     var addressed = Host.ParseNote("""{"kind":"studio","theme":"","genre":"","name":"Sam","reply":"Dance all night, Sam!"}""", "Dan");
     Check(!addressed.Music && addressed.Name == "Dan" && addressed.Reply.Contains("Dan!"),
         "typed sender gets a direct greeting even when a name is a substring of another word");
@@ -1579,12 +1614,13 @@ try
     Check(inferred.Reply == "Hey Sam, it's chocolate!", "a name inferred from a message replaces the spoken placeholder");
     var anonymous = Host.ParseNote("""{"kind":"studio","name":"Mara","reply":"Chocolate, LISTENER!"}""");
     Check(!anonymous.Reply.Contains("LISTENER") && anonymous.Name == "", "no placeholders or DJ names in anonymous replies");
-    var personal = longIdea with { Context = new("private studio note", "Mara", true, "personal", "", "") };
+    var personal = longIdea with { Emotion = "tender", Context = new("private studio note", "Mara", true, "personal", "", "") };
     var personalSlot = chat with { Listener = personal };
     var spoken = await Host.Write(template, personalSlot, "Mara", true, CancellationToken.None);
-    Check(spoken.StartsWith(story) && spoken.IndexOf(template.Title) < spoken.IndexOf(personalSlot.Title),
-          "the host finishes the answer before naming the two tracks");
-    Check(!JsonSerializer.Serialize(personal).Contains("private studio note") && !JsonSerializer.Serialize(personalSlot).Contains("Alex"),
+    Check(spoken.Emotion == "tender" && spoken.Text.StartsWith(story) && spoken.Text.IndexOf(template.Title) < spoken.Text.IndexOf(personalSlot.Title),
+          "emotion follows the listener reply through the transition and both titles follow it");
+    Check(!JsonSerializer.Serialize(personal).Contains("tender") &&
+          !JsonSerializer.Serialize(personal).Contains("private studio note") && !JsonSerializer.Serialize(personalSlot).Contains("Alex"),
           "live reply context stays out of serialized song data");
     {
         var main = new Box(-940, 50, 285, 193);

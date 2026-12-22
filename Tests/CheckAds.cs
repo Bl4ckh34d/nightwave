@@ -73,9 +73,10 @@ internal static class CheckAds
         using var visitor = play.Join(id,"one",false,guest);
         using var second = play.Join(id,"two",false,tab);
         using var neighbor = play.Join(Guid.NewGuid(),"one",false,other);
+        play.Notice(id,"chatOnly");
         var kick = play.Kick(id,"one");
         check(guest.IsCancellationRequested && tab.IsCancellationRequested && !other.IsCancellationRequested &&
-            play.Notice(id,"two")==kick, "kick affects only the sender's browser, including its other streams");
+            play.Notice(id,"two")==kick && play.Notice(id,"chatOnly")==kick, "kick affects only the sender's browser, including its other streams");
         using var manual = new CancellationTokenSource();
         using var retry = play.Join(id,"one",true,manual);
         using var rejoin = play.Join(id,"one",false,manual);

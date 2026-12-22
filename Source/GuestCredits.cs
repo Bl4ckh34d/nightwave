@@ -133,6 +133,25 @@ internal sealed class GuestCredits
         }
     }
 
+    // Disconnect every meter for the same wallet before resetting it. A late
+    // encoder write or an in-flight reaction cannot refill the old balance.
+    internal void ResetForKick(Guid browser)
+    {
+        if (browser == Guid.Empty) return;
+        lock (gate)
+        {
+            streams.RemoveWhere(s => s.Browser == browser);
+            if (!accounts.TryGetValue(browser,out var account)) return;
+            account.Balance = 0;
+            // Retain bonus eligibility and reaction history across the kick.
+            account.NextChat = Math.Max(0,account.NextChat-account.Listening);
+            account.NextEmoji = Math.Max(0,account.NextEmoji-account.Listening);
+            account.Through = account.Listening = 0;
+            dirty = true;
+            Save();
+        }
+    }
+
     internal void Comment(Guid browser, string session)
     {
         lock (gate)

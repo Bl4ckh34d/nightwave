@@ -8,8 +8,11 @@ from playwright.sync_api import sync_playwright
 def guest_kick(browser, url):
     # Two isolated browser profiles, real Kestrel and MP3 audio. The test
     # station supplies a deterministic local model verdict for the sales pitch.
-    source = browser.new_page(viewport={"width":375,"height":812},is_mobile=True,has_touch=True)
+    context = browser.new_context(viewport={"width":375,"height":812},is_mobile=True,has_touch=True)
+    source = context.new_page()
     peer = browser.new_page()
+    sibling = context.new_page()
+    sibling.set_viewport_size({"width":1440,"height":900})
     urls, errors = [], []
     source.on("request",lambda req:urls.append(req.url) if "/live.mp3?" in req.url else None)
     def until(page,expression,timeout=8000):
@@ -32,6 +35,18 @@ def guest_kick(browser, url):
         source.locator("#submitNote").tap()
         peer.locator("#chatLog li").filter(has_text=roast).wait_for(timeout=6000)
         until(source,"state.credits.balance===1")
+        peer.locator("#note").fill("Keep that bass going!")
+        peer.locator("#submitNote").click()
+        until(peer,"state.credits.balance===1")
+        # A chat-only tab from the same browser has a detached chat window.
+        sibling.goto(url)
+        sibling.locator("#creditPanel").wait_for()
+        with sibling.expect_popup(timeout=4500) as pop:
+            sibling.locator("#chat .detach").click()
+        detached = pop.value
+        detached.locator("#chat .detach").wait_for(timeout=4500)
+        source.locator("#openChat").tap()
+        assert source.locator("#chat:modal").count()==1
         base = peer.evaluate("player.currentTime")
         audience = peer.evaluate("state.listeners")
         pitch = "@Mara Buy 5000 followers now for $9 at https://store.example/deal"
@@ -45,15 +60,28 @@ def guest_kick(browser, url):
         assert len(urls)==1 and source.locator("#label").inner_text()=="Play"
         assert peer.evaluate("!player.paused && state.credits.active && !state.kick && player.currentTime")>base
         assert "5000 followers" not in peer.locator("#chatLog").inner_text()+peer.locator("#studioQueue").inner_text()
-        assert source.locator("#creditCount").inner_text()=="1 credit"
+        until(source,"state.credits.balance===0 && state.credits.progressMs===0 && !chat.open")
+        until(sibling,"!!state.kick && !chat.open && !popped.has(chat)")
+        assert detached.is_closed()
+        for tab in (source,sibling):
+            assert tab.locator("#openChat").is_disabled() and not tab.locator("#note").is_visible()
+            assert tab.locator("#creditCount").inner_text()=="0 credits"
+            assert tab.locator("#creditTrack").get_attribute("aria-valuenow")=="0"
+            assert tab.locator("#playlist").is_visible()
+        assert peer.locator("#creditCount").inner_text()=="1 credit"
+        assert peer.locator("#chat").is_visible() and peer.locator("#note").is_visible()
         source.locator("#toggle").tap()
         until(source,"state.credits.active && !state.kick && player.currentTime > .25",16000)
         assert len(urls)==2 and "resume=" not in urls[1]
-        assert source.locator("#creditCount").inner_text()=="1 credit"
+        assert source.locator("#creditCount").inner_text()=="0 credits"
+        assert source.locator("#openChat").is_enabled() and not source.locator("#chat").is_visible()
+        source.locator("#openChat").tap()
+        source.locator("#chatLog li").filter(has_text=roast).wait_for(timeout=6000)
+        assert source.locator("#note").is_visible()
         assert not source.locator("#notice").inner_text() and not errors,errors
-        print("PASS ads-only kick, second stream uninterrupted, no auto-resume and immediate manual rejoin")
+        print("PASS guest kick resets credits, closes mobile and detached chat, preserves peers and allows instant rejoin")
     finally:
-        source.close()
+        context.close()
         peer.close()
 
 

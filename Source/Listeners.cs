@@ -511,6 +511,8 @@ internal record ListenerIdea(string Genre, string Theme, string Reply, string Na
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public ReplyContext? Context { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? Emotion { get; init; }
     public bool? Singing { get; init; }
     public string Language { get; init; } = "";
     public string Voice { get; init; } = "";

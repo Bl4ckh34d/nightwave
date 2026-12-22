@@ -351,7 +351,7 @@ internal sealed partial class Radio
         async Task Record()
         {
             VoiceState = "Reading chat";
-            string? script = room.Last!.Direct
+            HostLine? script = room.Last!.Direct
                 ? await Host.DirectComment(room.Last.Note,host.Host,host.ExplicitBanter,job.Token,cpuOnly)
                 : await Host.Comment(room.Json!,host.Host,host.ExplicitBanter,job.Token,cpuOnly);
             if (script == null || !Current()) return;
@@ -360,7 +360,7 @@ internal sealed partial class Radio
             var audio = await Host.Speak(script, host.Host, host.ExplicitBanter, song.Track,
                 job.Token, Announcement.MaxCommentSeconds);
             var line = new Announcement(song.Track.Seed, song.Track.Seed, host.Host, audio,
-                host.ExplicitBanter, script, room.Through);
+                host.ExplicitBanter, script.Text, room.Through);
             if (!Current() || !AirComment(song,window,line,room.Last)) Array.Clear(audio);
         }
         try
@@ -520,7 +520,7 @@ internal sealed partial class Radio
         try
         {
             VoiceState = "Writing";
-            string line;
+            HostLine line;
             // Leave an ongoing aside's discussion out of this intro. Fresh
             // posts stay available for the next opportunity.
             var room = midSpeech.IsCompleted ? Inbox.Chat.Recent() : default;
@@ -529,7 +529,7 @@ internal sealed partial class Radio
             {
                 Paths.Log("Local script fallback " + e.Message);
                 fallback = true;
-                line = Host.ShortIntro(now, then, host, banter);
+                line = new(Host.ShortIntro(now, then, host, banter));
             }
             finally { scriptReady?.TrySetResult(); }
             // ACE can render now. Serialize the two CPU speech jobs only.
@@ -541,7 +541,7 @@ internal sealed partial class Radio
             if (Options.KeepNarrator) _ = SaveVoice(then,data,host);
             VoiceState = fallback ? "Short intro" : "Ready";
             Paths.Log($"{host} {data.Length / 48000d:F1}s in {timer.Elapsed.TotalSeconds:F1}s");
-            return new(now.Seed, then.Seed, host, data, banter, line, fallback ? 0 : room.Through);
+            return new(now.Seed, then.Seed, host, data, banter, line.Text, fallback ? 0 : room.Through);
         }
         catch (Exception) when (ct.IsCancellationRequested) { return null; }
         catch (Exception e)

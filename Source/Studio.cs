@@ -72,8 +72,82 @@ internal static class Local
     }
 }
 
+internal sealed record HostLine(string Text, string? Emotion = null);
+
 internal static class Host
 {
+    // Only Nightwave's own English directions enter Vox's control prefix.
+    // A listener or the model can suggest a mood, never supply a raw prompt.
+    static readonly Dictionary<string,string> Emotions = new()
+    {
+        ["warm"] = "Warm and welcoming, gentle smile, relaxed and friendly",
+        ["playful"] = "Teasing and mischievous, a grin in the voice, lively timing",
+        ["amused"] = "Delighted, holding back a laugh, smiling through the words",
+        ["dry"] = "Dry, deadpan, understated sarcasm, deliberate pauses",
+        ["curious"] = "Genuinely curious, lively and inquisitive, with a rising inflection",
+        ["surprised"] = "Genuinely surprised, breathless at first, then delighted",
+        ["excited"] = "Thrilled and bursting with excitement, voice rising, big smile, fast and energetic",
+        ["fierce"] = "Fierce and defiant, intense, punchy, emphatic delivery",
+        ["annoyed"] = "Exasperated, clipped delivery, impatient but controlled",
+        ["angry"] = "Angry, sharp and forceful, a controlled growl, without shouting",
+        ["nervous"] = "Nervous and hesitant, slightly breathless with short pauses",
+        ["serious"] = "Serious and sincere, steady, measured and clear",
+        ["mysterious"] = "Mysterious and suspenseful, low and intimate, building anticipation",
+        ["tender"] = "Tender and sympathetic, soft, caring and reassuring",
+        ["sad"] = "Sad and wistful, low and restrained, slow thoughtful pauses",
+        ["quiet"] = "Soft, soothing, almost whispering, slow and intimate"
+    };
+
+    static readonly object SpeechFormat = new
+    {
+        type = "json_schema",
+        json_schema = new
+        {
+            name = "radio_speech", strict = true,
+            schema = new
+            {
+                type = "object",
+                properties = new
+                {
+                    emotion = new { type = "string", @enum = Emotions.Keys.ToArray() },
+                    text = new { type = "string" }
+                },
+                required = new[] { "emotion", "text" }, additionalProperties = false
+            }
+        }
+    };
+
+    static readonly string Performance = $"""
+        Return ONE JSON object with two string fields. "emotion" is how you feel delivering this line.
+        Choose one of {string.Join(", ", Emotions.Keys)}.
+        Match the situation, humour and music. Prefer a listener's explicit delivery request over your usual style.
+        Use "quiet" for a whisper, "excited" for a thrill, "dry" for deadpan wit.
+        "text" contains only the words to say, in English. Use natural spelling, no acting directions,
+        emotion labels or sound effects. Always speak English, even if asked to change languages.
+        """;
+
+    internal static HostLine ParseLine(string raw, string host)
+    {
+        try
+        {
+            if (JsonNode.Parse(raw) is JsonObject obj && obj["text"] is JsonValue words &&
+                words.TryGetValue<string>(out var text))
+            {
+                string mood = obj["emotion"]?.ToString().Trim().ToLowerInvariant() ?? "";
+                string script = CleanAside(text, host);
+                if (!Regex.IsMatch(script, @"[()]"))
+                    return new(script, Emotions.ContainsKey(mood) ? mood : null);
+            }
+        }
+        catch (JsonException) { }
+        // Existing script checks retry incomplete replies and skip broken asides.
+        return new("");
+    }
+
+    static async Task<HostLine> Perform(string prompt, string host, CancellationToken cancel,
+        int tokens = 288, bool cpuOnly = false) =>
+        ParseLine(await Complete(prompt + "\n" + Performance, true, cancel, tokens + 24, cpuOnly, SpeechFormat), host);
+
     internal static bool CudaInstalled =>
         File.Exists(Path.Combine(Path.GetDirectoryName(Paths.Llama) ?? "", "ggml-cuda.dll"));
 
@@ -83,23 +157,24 @@ internal static class Host
         free >= 2304 && free <= total ? Math.Max(1024, total - free + 896) : null;
 
     // The process is private to one request. No persistent ports or GPU reservation.
-    static async Task<string> Complete(string prompt, bool json, CancellationToken cancel, int tokens = 288, bool cpuOnly = false)
+    static async Task<string> Complete(string prompt, bool json, CancellationToken cancel, int tokens = 288,
+        bool cpuOnly = false, object? format = null)
     {
         int? margin = !cpuOnly && CudaInstalled && await Install.NvidiaMemory(cancel) is { } gpu
             ? GpuMargin(gpu.Total, gpu.Free) : null;
         if (margin != null)
         {
-            try { return await RunCompletion(prompt, json, cancel, tokens, margin); }
+            try { return await RunCompletion(prompt, json, cancel, tokens, margin, format:format); }
             catch (Exception ex) when (!cancel.IsCancellationRequested && ex is IOException or HttpRequestException or OperationCanceledException)
             {
                 Paths.Log("Gemma CUDA unavailable, retrying on CPU (" + ex.GetType().Name + ")");
             }
         }
-        return await RunCompletion(prompt, json, cancel, tokens, null);
+        return await RunCompletion(prompt, json, cancel, tokens, null, format:format);
     }
 
     internal static async Task<string> RunCompletion(string prompt, bool json, CancellationToken cancel, int tokens, int? margin,
-        int threads = 9, double? temperature = null)
+        int threads = 9, double? temperature = null, object? format = null)
     {
         cancel.ThrowIfCancellationRequested();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
@@ -139,11 +214,11 @@ internal static class Host
             {
                 ["messages"] = new[] { new { role = "user", content = prompt } },
                 ["max_tokens"] = tokens,
-                ["temperature"] = temperature ?? (json ? .94 : .73),
+                ["temperature"] = temperature ?? (json && format == null ? .94 : .73),
                 ["top_p"] = .9,
                 ["stream"] = false
             };
-            if (json) payload["response_format"] = new { type = "json_object" };
+            if (json) payload["response_format"] = format ?? new { type = "json_object" };
             var answer = await Local.Json(root + "/v1/chat/completions", payload, ct);
 #if CHECKS
             if (answer["timings"] is { } timing)
@@ -192,7 +267,9 @@ internal static class Host
             "no" for an explicit instrumental request, otherwise "". A genre alone does not imply singing.
             "language": requested language of the lyrics in English. Leave empty unless explicitly requested.
             "voice": requested singing voice, register and delivery in English. Leave empty if unspecified.
-            Keep the musical theme separate from voice and language. A polite request phrased as a question is still music.
+            Keep the musical theme separate from voice and language. A polite SONG request can be a question.
+            Asking the DJ to speak with a particular emotion, whisper or tell a story is studio talk.
+            Without a song wish, use kind "studio", mode "chat" or "question", and leave all music fields empty.
             {(requested != null ? $"This is a music request for {requested.Name}. Preserve the theme." : "")}
             Genre hints, not a restriction: {genres}
             """;
@@ -216,8 +293,9 @@ internal static class Host
         if (context.Mode is ("choice" or "personal" or "question" or "roast") && note["kind"]?.ToString() != "both")
             note["kind"] = "studio";
         string sender = SpeakerName(message.Name, note["name"]?.ToString() ?? "");
-        note["reply"] = await Respond(message.Text, sender, host, banter, context.Mode, context.First, context.Second, ct);
-        return ParseNote(note.ToJsonString(), message.Name) with { Context = context };
+        var answer = await Respond(message.Text, sender, host, banter, context.Mode, context.First, context.Second, ct);
+        note["reply"] = answer.Text;
+        return ParseNote(note.ToJsonString(), message.Name) with { Context = context, Emotion = answer.Emotion };
     }
 
     // Like ParseNote, use the explicit classification. Gemma sometimes fills in
@@ -225,15 +303,17 @@ internal static class Host
     internal static bool ChatOnly(JsonObject note) => note["kind"]?.ToString() == "studio" &&
         note["mode"]?.ToString() is "question" or "personal" or "choice" or "roast" or "chat";
 
-    internal static async Task<string?> DirectComment(StudioMessage message, string host, bool banter, CancellationToken ct, bool cpuOnly)
+    internal static async Task<HostLine?> DirectComment(StudioMessage message, string host, bool banter, CancellationToken ct, bool cpuOnly)
     {
         if (message.MusicCommand) return null;
         var (note, context) = await Classify(message,host,banter,ct,mixed:true,cpuOnly);
         if (!ChatOnly(note)) return null;
         string sender = SpeakerName(message.Name,note["name"]?.ToString() ?? "");
-        note["reply"] = await Respond(message.Text,sender,host,banter,context.Mode,context.First,context.Second,ct,
+        var answer = await Respond(message.Text,sender,host,banter,context.Mode,context.First,context.Second,ct,
             brief:true,cpuOnly);
-        return CheckComment(ParseNote(note.ToJsonString(),message.Name).Reply,host,banter);
+        note["reply"] = answer.Text;
+        var text = CheckComment(ParseNote(note.ToJsonString(),message.Name).Reply,host,banter);
+        return text == null ? null : answer with { Text = text };
     }
 
     static string Persona(string host, string mode)
@@ -247,7 +327,7 @@ internal static class Host
         return style + " " + preferences;
     }
 
-    static async Task<string> Respond(string text, string sender, string host, bool banter,
+    static async Task<HostLine> Respond(string text, string sender, string host, bool banter,
         string mode, string first, string second, CancellationToken ct, bool brief = false, bool cpuOnly = false)
     {
         string task = mode switch
@@ -269,14 +349,16 @@ internal static class Host
             {task}
             {(sender.Length > 0 ? $"Address them once within a sentence by their on-air name {JsonSerializer.Serialize(sender)}." : "Do not invent the listener's name.")}
             {(banter ? "Be bold. Swear naturally if it lands. If they give you shit, give some back." : "Keep it playful and clean. No swear words.")}
-            {(brief ? "This is a quick mid-song answer. One or two short sentences, up to 20 words total. No introduction." : "Match the length to the message. Keep it conversational, like a real radio break. Only tell a longer story when asked.")}
+            {(brief ? "This is a quick mid-song answer. Aim for one sentence under 18 words. No introduction. Keep names in the sentence." : "Match the length to the message. Keep it conversational, like a real radio break. Only tell a longer story when asked.")}
             Begin with the substance. Never dodge with a compliment about the question, feedback language or a change of subject.
-            Output only your spoken reply. No labels, roleplay actions, song announcements, segue, markdown or quotation marks.
+            No labels, roleplay actions, song announcements, segue, markdown or quotation marks.
             """;
         for (int attempt = 0; attempt < 2; attempt++)
         {
-            string reply = Spoken(await Complete(prompt, false, ct, brief ? 85 : 288, cpuOnly), host);
-            string problem = ReplyIssue(mode, reply, first, second, banter);
+            var reply = await Perform(prompt,host,ct,brief ? 85 : 288,cpuOnly);
+            string problem = ReplyIssue(mode, reply.Text, first, second, banter);
+            if (brief && problem.Length == 0 && CheckComment(WithName(reply.Text, sender),host,banter) == null)
+                problem = "Give just one short sentence under 18 words, with no separate greeting or exclamation.";
             if (problem.Length == 0) return reply;
             prompt += "\nTry again. " + problem;
         }
@@ -317,6 +399,14 @@ internal static class Host
         return inferred.Trim();
     }
 
+    static string WithName(string reply, string name)
+    {
+        reply = Regex.Replace(reply, @"\bLISTENER\b", _ => name.Length > 0 ? name : "mate");
+        if (name.Length > 0 && !Regex.IsMatch(reply, $@"(?<!\w){Regex.Escape(name)}(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            reply = $"Hey {name}! " + reply;
+        return reply;
+    }
+
     internal static ListenerIdea ParseNote(string json, string sender = "")
     {
         var response = JsonNode.Parse(json)!;
@@ -336,9 +426,7 @@ internal static class Host
         string name = SpeakerName(sender, response["name"]?.ToString() ?? "");
         string reply = Field("reply", 900);
         if (reply.Length < 3) throw new InvalidDataException("Missing studio response");
-        reply = Regex.Replace(reply, @"\bLISTENER\b", _ => name.Length > 0 ? name : "mate");
-        if (name.Length > 0 && !Regex.IsMatch(reply, $@"(?<!\w){Regex.Escape(name)}(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
-            reply = $"Hey {name}! " + reply;
+        reply = WithName(reply,name);
         if (!".!?".Contains(reply[^1])) reply += ".";
         if (studio || genre == "" && theme.EndsWith('?')) return new("", "", reply, name);
         string language = Field("language", 48), voice = Field("voice", 140);
@@ -616,7 +704,7 @@ internal static class Host
         return ParseChatPlan(await Complete(prompt,true,cancel,onlyEmoji ? 112 : 216), room, host, banter, onlyEmoji);
     }
 
-    internal static async Task<string?> Comment(string discussion, string host, bool banter, CancellationToken cancel, bool cpuOnly = false)
+    internal static async Task<HostLine?> Comment(string discussion, string host, bool banter, CancellationToken cancel, bool cpuOnly = false)
     {
         string prompt = $"""
             You are {host}, an English-speaking radio DJ. {Persona(host, "studio")}
@@ -629,24 +717,26 @@ internal static class Host
             private details or the messages aloud. No song introductions, promises, greetings,
             stage directions, labels, explanations or shout-outs. No changing the music.
             {(banter ? "Be cheeky. If listeners tease you, roast them back with a playful punchline about their exact words. Swear when it fits." : "Keep it playful and clean. No swearing.")}
-            Return only one or two short spoken English sentences, at most 24 words total.
-            If it's routine small talk, a test, a command or nothing calls for a reply, just return SKIP.
+            Write one or two short spoken English sentences, at most 24 words total.
+            If it's routine small talk, a test, a command or nothing calls for a reply, set "text" to "SKIP".
             """;
-        return CheckComment(await Complete(prompt, false, cancel, 80, cpuOnly), host, banter);
+        var answer = await Perform(prompt,host,cancel,80,cpuOnly);
+        var text = CheckComment(answer.Text,host,banter);
+        return text == null ? null : answer with { Text = text };
     }
 
-    public static async Task<string> Write(Tune last, Tune next, string name, bool banter, CancellationToken cancel,
+    public static async Task<HostLine> Write(Tune last, Tune next, string name, bool banter, CancellationToken cancel,
         string? discussion = null)
     {
         if (next.Listener is { } listener)
         {
             if (listener.Context is { } context && (context.Host != name || context.Banter != banter))
             {
-                string answer = await Respond(context.Text, listener.Name, name, banter, context.Mode, context.First, context.Second, cancel);
-                var current = ParseNote(JsonSerializer.Serialize(new { reply = answer }), listener.Name);
+                var answer = await Respond(context.Text, listener.Name, name, banter, context.Mode, context.First, context.Second, cancel);
+                var current = ParseNote(JsonSerializer.Serialize(new { reply = answer.Text }), listener.Name) with { Emotion = answer.Emotion };
                 next = next with { Listener = current };
             }
-            string direct = ShortIntro(last, next, name, banter);
+            var direct = new HostLine(ShortIntro(last, next, name, banter), next.Listener!.Emotion);
             if (discussion == null) return direct;
             // Keep a direct answer intact. The room gets at most one short
             // optional aside, regardless of how many listeners were chatting.
@@ -662,7 +752,7 @@ internal static class Host
                 string aside = CleanAside(await Complete(room, false, cancel, 92), name);
                 if (aside.Length > 0 && !aside.StartsWith("SKIP", StringComparison.OrdinalIgnoreCase) &&
                     ".!?".Contains(aside[^1]) && !Regex.IsMatch(aside, @"[<>\[\]#*|{}]") && (banter || !Explicit(aside)))
-                    return aside + " " + direct;
+                    return direct with { Text = aside + " " + direct.Text };
             }
             catch (Exception e) when (!cancel.IsCancellationRequested) { Paths.Log("Chat aside " + e.GetType().Name); }
             return direct;
@@ -684,13 +774,13 @@ internal static class Host
                 First react to one sound in {last.Title}. Then introduce {next.Title} by its exact name and hint at one audible change.
                 Mention both exact titles in order. Sound like you are talking to one listener. Vary your phrasing.
                 {RoomPrompt(discussion)}
-                No greeting, stage directions, quotes, markdown, label, artist, numbers, clichés or explanation. Output only the spoken words.
+                No greeting, stage directions, quotes, markdown, label, artist, numbers, clichés or explanation.
                 """;
         string problem = "";
         for (int attempt = 0; attempt < 2; attempt++)
         {
-            var script = Spoken(await Complete(prompt, false, cancel), name);
-            problem = CheckLine(script, last, next, banter);
+            var script = await Perform(prompt,name,cancel);
+            problem = CheckLine(script.Text, last, next, banter);
             if (problem == "") return script;
             prompt += "\nTry again. " + problem;
         }
@@ -713,17 +803,22 @@ internal static class Host
         return "";
     }
 
-    public static async Task<float[]> Speak(string script, string name, bool banter, Tune next, CancellationToken cancel,
+    internal static string VoicePrompt(HostLine line, string name, bool banter, Tune next)
+    {
+        string script = AdReview.ForSpeech(line.Text);
+        if (line.Emotion != null && Emotions.TryGetValue(line.Emotion, out string? delivery))
+            return $"({delivery}, {(name == "Mara" ? "female" : "male")} radio DJ speaking English) {script}";
+        if (!banter) return script;
+        string direction = name == "Mara"
+            ? "Confident female DJ speaking English, cheeky and playful, a grin in her voice"
+            : "Confident male DJ speaking English, dry wit and a sly smile, punchy timing";
+        return $"({direction}, {(Heavy(next) ? "energetic, building excitement" : "intimate late-night delivery")}) {script}";
+    }
+
+    public static async Task<float[]> Speak(HostLine line, string name, bool banter, Tune next, CancellationToken cancel,
         int maxSeconds = Announcement.MaxSeconds)
     {
-        script = AdReview.ForSpeech(script);
-        if (banter)
-        {
-            string direction = name == "Mara"
-                ? "Confident female DJ speaking English, cheeky and playful, a grin in her voice"
-                : "Confident male DJ speaking English, dry wit and a sly smile, punchy timing";
-            script = $"({direction}, {(Heavy(next) ? "energetic, building excitement" : "intimate late-night delivery")}) {script}";
-        }
+        string script = VoicePrompt(line, name, banter, next);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(55 + script.Length * .56, 110, 360)));
         var ct = timeout.Token;

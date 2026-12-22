@@ -104,7 +104,7 @@ dd { margin: 0; overflow-wrap: anywhere; font-weight: 600 }
 .transport { display: grid; grid-template-columns: minmax(0,1fr) repeat(3,52px); gap: 8px; align-items: center }
 .transport .key { min-height: 52px; color: var(--text); background: var(--steel) }
 .transport .key:disabled { background: var(--panel); color: var(--soft); box-shadow: none; cursor: default }
-body[data-guest] #settings, body[data-guest] #nextSong:disabled {
+body[data-guest] #settings, body[data-guest] #nextSong:disabled, body[data-guest] #openChat:disabled {
     color: var(--soft); background: var(--panel); opacity: .54; box-shadow: none; cursor: not-allowed;
 }
 body[data-guest] #nextSong:enabled { background: var(--mint); color: var(--ink); box-shadow: inset 0 -3px var(--sweep) }
@@ -894,7 +894,7 @@ byId('studio').onsubmit = async event => {
         const result = await send('/studio',{text:note.value.trim(),name},sessionHeader);
         if (guest && result.status === 422) {
             note.value = '';
-            noteError = adNotice;
+            noteError = '';
             guestKicked((await result.json()).kick);
             return;
         }
@@ -1120,12 +1120,26 @@ function stop(error = '') {
     paint(error ? 'Disconnected' : 'Paused');
     byId('notice').textContent = error;
 }
-const adNotice = 'Mara blocked an ad and disconnected you. Press Play to rejoin.';
+const adNotice = 'Mara blocked an ad, reset your credits and closed chat. Press Play to rejoin.';
 let lastKick = '';
 function guestKicked(id) {
     if (!guest || !id || lastKick === id) return;
     lastKick = id;
     stop(adNotice);
+    closePicker();
+    byId('composerHome').hidden = true;
+    byId('openChat').disabled = true;
+    if (popped.has(chat)) dock(chat,false);
+    else if (chat.open) chat.close();
+    byId('post').hidden = true;
+    clearTimeout(creditAward);
+    creditPanel.classList.remove('earned');
+    state.canSkip = false;
+    if (state.credits) {
+        Object.assign(state.credits,{balance:0,progressMs:0,active:false});
+        syncCredit(state.credits);
+    }
+    byId('toggle').focus({preventScroll:true});
     byId('notice').textContent = adNotice;
     paint('Disconnected');
 }
@@ -1137,7 +1151,6 @@ function reconnect() {
 }
 function play() {
     if (active) return;
-    if (noteError === adNotice) { noteError = ''; inboxStatus(); }
     active = true;
     clockTimer = setInterval(localTime,100);
     byId('notice').textContent = '';
@@ -1912,6 +1925,10 @@ byId('stationHold').onclick = async () => {
 player.onplaying = () => {
     if (!active || retryAt || player.paused) return;
     audible = true;
+    if (guest && byId('openChat').disabled) {
+        byId('composerHome').hidden = false;
+        byId('openChat').disabled = false;
+    }
     failures = stalledAt = 0;
     paint(state.stationPaused ? 'Station paused' : state.length ? 'On air' : state.status || 'Preparing audio');
     startMeter();
@@ -1939,6 +1956,7 @@ if (session) {
 async function update() {
     if (pending) return;
     pending = true;
+    const beforeKick = lastKick;
     try {
         const params = new URLSearchParams();
         if (playlist.open) {
@@ -1949,6 +1967,8 @@ async function update() {
         const response = await fetch(params.toString() ? 'state?' + params : 'state', {cache: 'no-store', headers:chat.open ? {...sessionHeader,...voterHeader} : sessionHeader, signal: AbortSignal.timeout(6000)});
         if (!response.ok) throw new Error();
         const s = await response.json();
+        // A poll begun before the ad verdict can still contain the old wallet.
+        if (guest && lastKick !== beforeKick) return;
         state = s;
         if (guest) {
             guestKicked(s.kick);

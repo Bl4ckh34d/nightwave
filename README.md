@@ -72,6 +72,7 @@ Enter an optional **Name** and a message on either player. Press **Enter** or **
 - **Look for replies.** With the narrator enabled, a listener tuned in and both upcoming tracks ready, Mara or Miles can react and write back several times during a song. The host considers fresh posts after a short random delay. Emoji-only checks have a 15–30 second cooldown. Written replies have a 35–60 second cooldown. The host can pass, use several emojis, write a reply, or do both. Music production and spoken breaks take priority. Reactions and typing leave the messages available for a spoken reply.
 - **Listen for a reply during a song.** Once one upcoming song is ready, the host can answer a queued question or pick up the room conversation over lowered music. After the first 22 seconds, the host can speak once per song for up to two sentences and 12 seconds, leaving room for the next transition. Attempts are spaced 35–55 seconds apart. If the answer airs, its message leaves the queue. If it runs long or the opportunity passes, the question stays queued for a later break. Song wishes and combined requests stay in the music queue.
 - **Address the host.** Tap **@** to add the current host's name, or type “@Mara, chocolate or vanilla? Tell me why.” Clear requests such as “Play liquid DnB” also go directly to the studio. Use **@** for an unusual theme, a message in another language or a question you want answered individually. For example, “@Miles Bitte Bossa Nova mit rauer Frauenstimme auf Französisch über den letzten Zug nach Paris.”
+- **Suggest a mood.** Try “@Mara, whisper a secret about the night shift” or “@Miles, tell me about your morning in your driest voice.” The local language model picks a delivery for each spoken break, including mid-song replies. VoxCPM2 keeps the host's voice and speaks English. The effect varies by line. You see only the spoken words in the transcript. A mood request leaves song vocals and future breaks alone.
 - **To studio** marks a message sent to the host. The queue counts messages, including comments and questions. Only music requests influence the next song. Mentioning Mara or Miles by name or explaining “you have to write @Mara” stays in ordinary chat. Use **@Mara**, **@Miles**, **@DJ**, **@studio**, **/dj** or **/request** to address the studio. The current host handles them.
 
 A song request can use a genre outside your rotation for the **next new generation**. It leaves your checkboxes alone. Songs already rendering or ready to play stay in order. Greetings and questions wait for a host when narration is off. Sending a message keeps an idle station asleep.
@@ -129,8 +130,8 @@ Guests can chat even when the eight-slot studio queue is full. The guest link ac
 Mara checks guest posts for unsolicited advertising, even when Miles is on air or narration is off. Roasts, swearing, criticism, and sharing music, including your own tracks, are welcome. Existing chat rate limits still apply.
 
 - Ordinary conversation skips review. A likely sales pitch goes to the local language model on CPU, one message at a time. It sees just that message. If the check is busy or offline, the player keeps the draft so you can try again.
-- A kick requires an advertising verdict and a matching quote from the post. A confirmed ad never reaches chat, the studio queue or the credit system. The sender's guest streams in that browser stop. Other listeners keep playing.
-- **Press Play to rejoin immediately.** There are no bans, strikes, mute timers or credit deductions. The station keeps the disconnect notice in memory to prevent automatic reconnection. Like any classifier, it can miss an ad or misinterpret a message.
+- A kick requires an advertising verdict and a matching quote from the post. A confirmed ad stays out of chat and the studio queue. The sender loses all credits and progress toward the next credit. Nightwave stops their guest streams and closes their chat panels and pop-outs in that browser. Other listeners keep playing with their own balances and chat unchanged.
+- **Press Play to rejoin immediately.** You can earn credits again from zero and reopen chat. No ban or wait applies. The station keeps the disconnect notice in memory to prevent automatic reconnection. Like any classifier, it can miss an ad or misinterpret a message.
 
 ### Free guest credits
 
@@ -203,6 +204,8 @@ The optional audio test needs NumPy. The browser tests use FFmpeg, Python Playwr
 dotnet run --project Tests/Checks.csproj -- --setup-check
 dotnet run --project Tests/Checks.csproj -- --text-check
 dotnet run --project Tests/Checks.csproj -- --room-check
+dotnet run --project Tests/Checks.csproj -- --emotion-check
+dotnet run --project Tests/Checks.csproj -- --ads-check
 dotnet run --project Tests/Checks.csproj -- --typing-check
 dotnet run --project Tests/Checks.csproj -- --comment-check
 dotnet run --project Tests/Checks.csproj -- --direct-comment-check

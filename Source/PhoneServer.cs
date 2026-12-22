@@ -243,16 +243,20 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
     {
         string viewer = Viewer(req);
         if (viewer == "") return Results.BadRequest();
-        if (visitor) lock (guestPost)
+        lock (guestPost)
         {
-            long now = Environment.TickCount64;
-            while (reactionTimes.TryPeek(out long time) && now - time >= 5000) reactionTimes.Dequeue();
-            if (reactionTimes.Count >= 24) return Results.StatusCode(429);
-            reactionTimes.Enqueue(now);
+            if (visitor)
+            {
+                long now = Environment.TickCount64;
+                if (playback.Notice(Browser(req),Session(req)) != null) return Results.Conflict();
+                while (reactionTimes.TryPeek(out long time) && now - time >= 5000) reactionTimes.Dequeue();
+                if (reactionTimes.Count >= 24) return Results.StatusCode(429);
+                reactionTimes.Enqueue(now);
+            }
+            int status = radio.Inbox.Chat.React(tap,viewer,phone:true,out bool added);
+            if (visitor && added && Playing) credits.Reaction(Browser(req),Session(req),tap.Id);
+            return Results.StatusCode(status);
         }
-        int status = radio.Inbox.Chat.React(tap,viewer,phone:true,out bool added);
-        if (visitor && added && Playing) credits.Reaction(Browser(req),Session(req),tap.Id);
-        return Results.StatusCode(status);
     }
 
     static string Session(HttpRequest req) =>
@@ -276,16 +280,27 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         if (message == null || session == "") return Results.BadRequest();
         if (visitor)
         {
+            if (playback.Notice(browser,session) is Guid notice)
+                return Results.Json(new { kick = notice },statusCode:422);
             bool? advertised = await ads.Check(message.Text,cancel);
             cancel.ThrowIfCancellationRequested();
             if (advertised == null) return Results.StatusCode(503);
             if (advertised.Value)
-                return Results.Json(new { kick = playback.Kick(browser,session) },statusCode:422);
+            {
+                lock (guestPost)
+                {
+                    credits.ResetForKick(browser);
+                    return Results.Json(new { kick = playback.Kick(browser,session) },statusCode:422);
+                }
+            }
         }
         bool direct = message.ToStudio;
         lock (guestPost)
         {
             long now = Environment.TickCount64;
+            // A different tab may have been kicked while this post was under review.
+            if (visitor && playback.Notice(browser,session) is Guid kick)
+                return Results.Json(new { kick },statusCode:422);
             while (chatTimes.TryPeek(out long sent) && now - sent >= 5000) chatTimes.Dequeue();
             if (visitor && (direct ? now < nextMessage : chatTimes.Count >= 8)) return Results.StatusCode(429);
             string? name = radio.Names.Claim(session,message.Name);
@@ -334,7 +349,8 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         bool playlist = query["playlist"] == "1";
         var chat = radio.Inbox.Chat;
         long chatVersion = chat.Revision;
-        bool readChat = long.TryParse(query["chat"], out long previous) && previous != chatVersion;
+        var kick = visitor ? playback.Notice(browser,session) : null;
+        bool readChat = long.TryParse(query["chat"], out long previous) && previous != chatVersion && kick == null;
         var bus = radio.Bus.State;
         var settings = radio.Options;
         var head = radio.Bus.PhoneHead;
@@ -354,7 +370,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
             title = t?.Title, genre = t?.Genre, bpm = t?.Bpm,
             trackId = file?.Id, download = radio.DownloadStatus(file),
             myName = session == "" ? null : radio.Names.Touch(session),
-            kick = visitor ? playback.Notice(browser,session) : null,
+            kick,
             instance, stopped = radio.StoppedByUser || radio.Stopping, listeners = radio.Listeners,
             listVersion = listing?.Version,
             playlist = listing != null && query["listed"] != listing.Version ? listing.Rows : null,
@@ -366,8 +382,8 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
             host = speaker ?? (radio.Options.Narrator ? radio.Options.Host : null),
             speaking = speaker != null, status = delayed ? "Ready" : radio.Fault == null ? radio.QueueStatus : visitor ? "Retrying" : radio.Fault,
             stationPaused = radio.Bus.StationPaused, shared = !visitor && ValidInvite(radio.Options.GuestKey),
-            studioPost = (head == null ? bus.Comment : head.ChatPost?.Subject) ?? t?.Listener?.OnAir,
-            studioQueue = radio.StudioQueue(file,visitor ? browser : null), messages = radio.Inbox.Count, chatVersion,
+            studioPost = kick != null ? null : (head == null ? bus.Comment : head.ChatPost?.Subject) ?? t?.Listener?.OnAir,
+            studioQueue = kick != null ? null : radio.StudioQueue(file,visitor ? browser : null), messages = radio.Inbox.Count, chatVersion,
             emojis = readChat && previous == 0 ? StudioChat.Emojis : null,
             chat = readChat ? chat.Read(phone: true, viewer) : null,
             canSkip, credits = balance,

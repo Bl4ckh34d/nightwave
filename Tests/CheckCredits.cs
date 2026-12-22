@@ -39,12 +39,6 @@ internal static class CreditChecks
         var skip = new {trackId=one.Download.Id};
         check(!(await client.PostAsJsonAsync("skip",new {trackId=one.Download.Id,balance=999})).IsSuccessStatusCode &&
             station.Bus.State.Now==one, "guest skip ignores client-supplied funds");
-        var spam = await client.PostAsJsonAsync("studio",new {text="@Mara " + CheckAds.Pitch,name="Test"});
-        var afterAd = await State();
-        check((int)spam.StatusCode==422 && afterAd["kick"]!=null && afterAd["credits"]!["balance"]!.GetValue<int>()==0 &&
-            station.Inbox.Pending().Length==0 && station.Inbox.Chat.Read(false).Length==0 &&
-            (int)(await client.GetAsync("live.mp3?resume=1&session="+tab)).StatusCode==409,
-            "an ad never reaches chat, the studio or credits and an automatic retry fails");
         station.Inbox.TryAdd("Play house","Blue");
         var target = station.Inbox.Chat.Read(true).Single();
         await client.PostAsJsonAsync("studio",new {text="Play techno", name="Amber"});
@@ -77,6 +71,35 @@ internal static class CreditChecks
             (await client.PostAsJsonAsync(ownerUrl+"/shortlist",new {requestId=ownerItem})).IsSuccessStatusCode &&
             station.Inbox.Pending()[1].Name=="Silver" && ownerState["credits"]==null,
             "private shortlist is free and invisible to guest browsers");
+        Elapse(95);
+        var beforeKick = ledger.Status(id,tab);
+        var posts = station.Inbox.Chat.Read(true).Length;
+        var waiting = station.Inbox.Count;
+        var peer = Guid.NewGuid();
+        using var otherStream = ledger.Open(peer,"peer");
+        otherStream.Sent(true);
+        ledger.Comment(peer,"peer");
+        var spam = await client.PostAsJsonAsync("studio",new {text="@Mara " + CheckAds.Pitch,name="Test"});
+        var afterAd = (await client.GetFromJsonAsync<JsonNode>("state?chat=0"))!;
+        check((int)spam.StatusCode==422 && afterAd["kick"]!=null && beforeKick is {Balance:1,ProgressMs:35000} &&
+            afterAd["credits"]!["balance"]!.GetValue<int>()==0 && afterAd["credits"]!["progressMs"]!.GetValue<int>()==0 &&
+            station.Inbox.Pending().Length==waiting && station.Inbox.Chat.Read(false).Length==posts,
+            "kick resets a funded account without publishing the ad or deleting chat history");
+        check(afterAd["chat"]==null && (int)(await client.GetAsync("live.mp3?resume=1&session="+tab)).StatusCode==409 &&
+            !(await client.PostAsJsonAsync("studio",new {text="Hello again", name="Test"})).IsSuccessStatusCode &&
+            !(await client.PostAsJsonAsync("reaction",tap)).IsSuccessStatusCode,
+            "kick closes chat and prevents automatic rejoin");
+        Elapse(60);
+        ledger.Comment(id,tab);
+        ledger.Reaction(id,tab,42);
+        check(ledger.Status(id,tab) is {Balance:0,ProgressMs:0,Active:false} &&
+            new GuestCredits(() => now).Status(id,tab) is {Balance:0,ProgressMs:0} &&
+            ledger.Status(peer,"peer").Balance==1,
+            "credit reset survives restart, ignores late audio and leaves another listener funded");
+        using var returned = ledger.Open(id,tab);
+        returned.Sent(true);
+        for (int i=0;i<60;i++) { now+=1000; returned.Sent(true); }
+        check(ledger.Status(id,tab) is {Balance:1,Active:true}, "kick allows earning again after manual rejoin");
         station.Bus.PhoneMix -= sink;
     }
 
