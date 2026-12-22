@@ -4,6 +4,29 @@
  WindowStyle="None">
   <WindowChrome.WindowChrome><WindowChrome CaptionHeight="0" ResizeBorderThickness="5" GlassFrameThickness="0" CornerRadius="0"/></WindowChrome.WindowChrome>
   <Window.Resources>
+    <Style x:Key="Retention" TargetType="ListBox">
+      <Setter Property="Height" Value="32"/><Setter Property="Width" Value="170"/>
+      <Setter Property="Margin" Value="6,0,12,0"/><Setter Property="Background" Value="{StaticResource Ink}"/>
+      <Setter Property="BorderBrush" Value="{StaticResource Ridge}"/>
+      <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+      <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Disabled"/>
+      <Setter Property="ItemsPanel"><Setter.Value><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></Setter.Value></Setter>
+      <Setter Property="ItemContainerStyle"><Setter.Value>
+        <Style TargetType="ListBoxItem">
+          <Setter Property="Foreground" Value="{StaticResource Soft}"/><Setter Property="Cursor" Value="Hand"/>
+          <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="9,4">
+              <ContentPresenter VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsSelected" Value="True"><Setter Property="Foreground" Value="{StaticResource Mint}"/><Setter Property="Background" Value="{StaticResource Off}"/><Setter Property="BorderBrush" Value="{StaticResource Sweep}"/></Trigger>
+              <Trigger Property="IsMouseOver" Value="True"><Setter Property="BorderBrush" Value="{StaticResource Mint}"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="BorderBrush" Value="{StaticResource Focus}"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate></Setter.Value></Setter>
+        </Style>
+      </Setter.Value></Setter>
+    </Style>
     <Style x:Key="SceneChoice" TargetType="RadioButton">
       <Setter Property="Cursor" Value="Hand"/>
       <Setter Property="Foreground" Value="{StaticResource Text}"/>
@@ -94,10 +117,15 @@
           </DockPanel>
           <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
             <Button DockPanel.Dock="Right" Click="SongsClick" Content="Open folder" ToolTip="Open the Songs folder"/>
-            <CheckBox DockPanel.Dock="Left" x:Name="KeepNarrator" Content="Keep narrator files" Width="207"
-                      ToolTip="Save new voice breaks to Songs/Announcements."/>
-            <CheckBox x:Name="KeepMusic" Content="Keep music files" ToolTip="Save new songs to the Songs folder."/>
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="Music" Margin="6,0,0,0" VerticalAlignment="Center"/>
+              <ListBox x:Name="KeepMusic" Style="{StaticResource Retention}" AutomationProperties.Name="Keep music files"/>
+              <TextBlock Text="Narrator" VerticalAlignment="Center"/>
+              <ListBox x:Name="KeepNarrator" Style="{StaticResource Retention}" AutomationProperties.Name="Keep narrator files"/>
+            </StackPanel>
           </DockPanel>
+          <TextBlock DockPanel.Dock="Top" Margin="6,0,0,8" Foreground="{StaticResource Soft}" TextWrapping="Wrap"
+                     Text="Saving deletes older recordings beyond each limit. Everyone can download the music you keep."/>
           <Border DockPanel.Dock="Top" BorderThickness="0,1,0,0" BorderBrush="{StaticResource Line}" Padding="3,11,3,8">
             <DockPanel>
               <TextBlock x:Name="Count" DockPanel.Dock="Right" FontWeight="SemiBold" Foreground="{StaticResource Mint}" VerticalAlignment="Center"/>

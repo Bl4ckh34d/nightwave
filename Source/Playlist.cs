@@ -3,10 +3,10 @@ namespace Nightwave;
 // The playlist never owns an audio deck, a listener message or a source file path.
 // Only this projection crosses the HTTP boundary.
 internal sealed record PlaylistRow(string Section, string Title, string Genre, int Bpm, int Length,
-    Guid? Id, string Status)
+    Guid? Id, string Status, string? Prompt = null)
 {
     internal static PlaylistRow Draft(Tune tune) =>
-        new("Up next", tune.Title, tune.Genre, tune.Bpm, 0, null, "Generating");
+        new("Up next", tune.Title, tune.Genre, tune.Bpm, 0, null, "Generating", tune.Prompt);
 }
 
 // One compressed copy per completed song, shared by the desktop and all phones.
@@ -15,6 +15,7 @@ internal sealed class TrackFile
 {
     internal readonly Guid Id = Guid.NewGuid();
     internal readonly string Title, Genre;
+    internal readonly string? Prompt;
     internal readonly int Bpm, Length;
     internal string Name => "Nightwave - " + SafeTitle(Title) + ".mp3";
     volatile byte[]? audio;
@@ -26,11 +27,22 @@ internal sealed class TrackFile
     {
         Title = track.Title;
         Genre = track.Genre;
+        Prompt = track.Prompt;
         Bpm = track.Bpm;
         Length = length;
     }
 
-    internal PlaylistRow Row(string section) => new(section, Title, Genre, Bpm, Length, Id, Status);
+    internal TrackFile(PlaylistRow row)
+    {
+        Id = row.Id!.Value;
+        Title = row.Title;
+        Genre = row.Genre;
+        Bpm = row.Bpm;
+        Length = row.Length;
+        Prompt = row.Prompt;
+    }
+
+    internal PlaylistRow Row(string section) => new(section, Title, Genre, Bpm, Length, Id, Status, Prompt);
 
     static string SafeTitle(string title)
     {
@@ -43,6 +55,12 @@ internal sealed class TrackFile
     // The input is the finished stereo WAV, before deck gain, crossfades or speech.
     // Drain both output pipes while writing. Never wait for FFmpeg on the mixer thread.
     internal async Task Encode(byte[] wave, CancellationToken stop)
+    {
+        using var stream = new MemoryStream(wave,false);
+        await Encode(stream,stop);
+    }
+
+    internal async Task Encode(Stream wave, CancellationToken stop)
     {
         try
         {
@@ -65,7 +83,7 @@ internal sealed class TrackFile
                 async Task Feed()
                 {
                     await using var input = process.StandardInput.BaseStream;
-                    await input.WriteAsync(wave, ct);
+                    await wave.CopyToAsync(input, ct);
                 }
                 await Task.WhenAll(Feed(), copy, errors, process.WaitForExitAsync(ct));
                 if (process.ExitCode != 0 || output.Length < Math.Max(1, Length) * 40000L)

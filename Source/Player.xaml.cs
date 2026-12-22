@@ -23,6 +23,7 @@ public partial class Player : Window
     ChatHistory? history;
     internal void EnableChatHistory() => history = new(Station.Inbox);
     StudioMessage? post;
+    StudioMessage[] waitingPosts = [];
     bool adjusting, closing, canClose, editing;
     int lastUpdate;
     string? outputFailure;
@@ -36,6 +37,7 @@ public partial class Player : Window
             return Station.Running && device != null;
         }), change => Dispatcher.InvokeAsync(() => SaveFromPhone(change)).Task);
         InitializeComponent();
+        QueueRows.SizeChanged += (_,_) => { if (waitingPosts.Length != 0) SizePost(); };
         ChatWindow = new(this, ChatPanel, ChatButton, true, Station.Options.ChatWindow);
         ListWindow = new(this, Playlist, PlaylistButton, false, Station.Options.PlaylistWindow);
         FloatNote.SetBinding(TextBox.TextProperty, new Binding(nameof(TextBox.Text))
@@ -101,7 +103,11 @@ public partial class Player : Window
     {
         var compact = Station.Options.Compact;
         OnAirName.FontSize = OnAirText.FontSize = compact ? 21 : 15;
-        OnAirPost.Visibility = post == null ? Visibility.Collapsed : Visibility.Visible;
+        CurrentMessage.Visibility = post == null ? Visibility.Collapsed : Visibility.Visible;
+        QueueScroll.Visibility = waitingPosts.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        OnAirPost.Visibility = post == null && waitingPosts.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        QueueRows.FontSize = compact ? 20 : 14;
+        QueueScroll.MaxHeight = compact ? 150 : 107;
         // A new message may arrive before the parent has remeasured its old
         // content. Measure the actual text, then reserve up to five full lines.
         OnAirText.LineHeight = compact ? 28 : 21;
@@ -109,8 +115,10 @@ public partial class Player : Window
         OnAirText.Measure(available);
         OnAirName.Measure(available);
         OnAirScroll.Height = Math.Min(OnAirText.LineHeight * 5, Math.Ceiling(OnAirText.DesiredSize.Height));
-        double extra = 22 + Math.Ceiling(OnAirName.DesiredSize.Height) + OnAirScroll.Height;
-        Chassis.Height = 386 + (post == null ? 0 : extra);
+        QueueScroll.Measure(available);
+        double extra = post == null ? 0 : 2 + Math.Ceiling(OnAirName.DesiredSize.Height) + OnAirScroll.Height;
+        if (waitingPosts.Length != 0) extra += Math.Min(QueueScroll.MaxHeight, Math.Ceiling(QueueScroll.DesiredSize.Height));
+        Chassis.Height = 386 + (extra <= 0 ? 0 : 20 + extra);
         Height = Chassis.Height * (compact ? .5 : 1);
         ArrangePanels();
     }
@@ -193,14 +201,22 @@ public partial class Player : Window
         var song = bus.Now;
         var t = song?.Track;
         var current = bus.Comment ?? t?.Listener?.OnAir;
-        if (post != current)
+        var waiting = Station.StudioQueue();
+        bool newPost = post != current;
+        if (newPost)
         {
             post = current;
             OnAirName.Text = current?.Name ?? "";
             OnAirText.Text = current?.Text ?? "";
             OnAirScroll.ScrollToTop();
-            SizePost();
         }
+        bool changed = !waitingPosts.SequenceEqual(waiting);
+        if (changed)
+        {
+            waitingPosts = waiting;
+            QueueRows.ItemsSource = waiting;
+        }
+        if (newPost || changed) SizePost();
         var running = Station.Running && !Station.Stopping;
         var hint = Station.Upcoming;
         var next = bus.Next?.Track ?? hint;
@@ -252,11 +268,13 @@ public partial class Player : Window
         Skip.IsEnabled = onAir && !bus.Mixing && !bus.Skip;
         Stop.IsEnabled = running;
         DownloadButton.Tag = song?.Download.Id;
-        DownloadButton.IsEnabled = onAir && song!.Download.Audio != null;
-        DownloadButton.ToolTip = song?.Download.Status switch
+        string? download = Station.DownloadStatus(song?.Download);
+        DownloadButton.IsEnabled = onAir && download == "Ready";
+        DownloadButton.ToolTip = download switch
         {
             "Ready" => "Download " + t!.Title + " as MP3  (Ctrl+S)",
             "Encoding" => "Preparing MP3…",
+            "Off" => "Music downloads are off for this track.",
             "Unavailable" => "MP3 unavailable. Check FFmpeg in Local models.",
             _ => "Play a song to download it"
         };
@@ -441,7 +459,7 @@ public partial class Player : Window
     internal void TogglePlaylist(object sender, RoutedEventArgs e) => ListWindow.Toggle();
     async void DownloadClick(object sender, RoutedEventArgs e)
     {
-        if (DownloadButton.Tag is Guid id) await PlaylistPanel.Save(this, Station.Bus, id);
+        if (DownloadButton.Tag is Guid id) await PlaylistPanel.Save(this, Station, id);
     }
     void SpectrumClick(object sender, MouseButtonEventArgs e) => ToggleVisual(sender, e);
     void ToggleVisual(object sender, RoutedEventArgs e)

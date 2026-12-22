@@ -38,15 +38,38 @@ def check(browser, url, guest):
         finally:
             result.delete()
 
+    if not guest:
+        for music, narrator in (("0","2"), ("1","1"), ("2","0")):
+            page.locator("#settings").tap()
+            page.locator("#keepMusic:enabled").wait_for(timeout=3500)
+            page.locator("#keepMusic").select_option(music)
+            page.locator("#keepNarrator").select_option(narrator)
+            if music == "1" and os.environ.get("NIGHTWAVE_REVIEW"):
+                page.screenshot(path=os.path.join(os.environ["NIGHTWAVE_REVIEW"],"phone-retention.png"))
+            page.locator("#save").tap()
+            page.locator("#options").wait_for(state="hidden",timeout=3500)
+            page.locator("#download:disabled" if music=="0" else "#download:enabled").wait_for(timeout=4500)
+            if music == "0":
+                page.locator("#openPlaylist").tap()
+                page.locator("#songs li").first.wait_for(timeout=4000)
+                assert not page.locator("#songs button.key:enabled").count()
+                page.locator("#closePlaylist").tap()
     download("#download", "Phosphor _ Échos")
     page.locator("#openPlaylist").tap()
     page.wait_for_selector("#songs li")
     assert page.locator("#songs h3").all_text_contents() == ["Now playing", "Up next", "Recently played"]
     assert page.locator("#songs strong").all_text_contents() == ["Phosphor / Échos", "Still Orbit", "Low Pressure", "Night Lines", "Crosswind"]
-    assert page.locator("#songs button:enabled").count() == 5
-    download("#songs li.playing button", "Phosphor _ Échos")
-    download("#songs ol:nth-of-type(2) li:first-child button", "Still Orbit")
-    download("#songs ol:last-child li:first-child button", "Night Lines")
+    assert page.locator("#songs .key:enabled").count() == 5
+    hint = page.locator("#songs li.playing .prompt")
+    hint.tap()
+    assert page.locator("#songs li.playing [role=tooltip]").inner_text() == "A rising acid bass line and a sparse electro beat."
+    if os.environ.get("NIGHTWAVE_REVIEW") and guest:
+        page.screenshot(path=os.path.join(os.environ["NIGHTWAVE_REVIEW"],"prompt.png"))
+    hint.tap()
+    assert not page.locator("#songs li.playing [role=tooltip]").is_visible()
+    download("#songs li.playing .key", "Phosphor _ Échos")
+    download("#songs ol:nth-of-type(2) li:first-child .key", "Still Orbit")
+    download("#songs ol:last-child li:first-child .key", "Night Lines")
     for w, h in ((320, 568), (375, 760), (760, 360), (430, 932)):
         page.set_viewport_size({"width": w, "height": h})
         assert page.evaluate("""() => ['main', '.transport', '#playlist','#songs'].every(s => {
@@ -63,18 +86,30 @@ def check(browser, url, guest):
     page.locator("#listenerName").fill("Sky" if guest else "Mina")
     page.locator("#note").fill("Any downtempo next?" if guest else "This mix is <perfect>.")
     page.locator("#openChat").tap()
-    page.locator("#chatLog .response").first.wait_for(timeout=5000)
-    assert page.locator("#chatLog .response strong").all_text_contents() == ["Mara"]
-    assert page.locator("#chatLog .transition strong").all_text_contents() == ["Miles"]
-    assert page.locator("#chatLog .transition small").inner_text() == "Night Lines"
-    assert page.locator("#chatLog .transition p").inner_text() == "Still feeling that bass? Night Lines takes us into trance."
+    page.locator("#chatLog .transition").last.wait_for(timeout=5000)
+    assert page.locator("#chatLog .transition strong").all_text_contents() == ["Miles", "Mara"]
+    assert page.locator("#chatLog .transition small").first.inner_text() == "Night Lines"
+    assert page.locator("#chatLog .transition p").first.inner_text() == "Still feeling that bass? Night Lines takes us into trance."
+    assert "Jules" in page.locator("#chatLog .transition blockquote").inner_text()
+    assert "crooked electro" in page.locator("#chatLog .transition p").last.inner_text()
+    assert "Rae" in page.locator("#chatLog .typed blockquote").inner_text()
+    post = page.locator('#chatLog li[data-id="4"]')
+    assert "Mara" in post.locator(".reactions").inner_text()
+    post.locator(".react").tap()
+    assert post.locator(".emoji-picker button").count() == 12
+    post.get_by_role("button", name="Fire", exact=True).tap()
+    post.locator('.reactions [aria-pressed="true"]').wait_for(timeout=4500)
+    assert "2" in post.locator(".reactions").inner_text()
+    post.locator(".reactions button").tap()
+    post.locator('.reactions [aria-pressed="false"]').wait_for(timeout=4500)
+    assert "1" in post.locator(".reactions").inner_text()
     if not guest and os.environ.get("NIGHTWAVE_REVIEW"):
         page.screenshot(path=os.path.join(os.environ["NIGHTWAVE_REVIEW"],"phone-intro.png"))
     assert page.locator("#chat").evaluate("el => el.matches(':modal')")
     assert page.locator("#chat #note").input_value()
     page.locator("#submitNote").tap()
     page.locator("#chatLog li").filter(has_text="Sky" if guest else "Mina").wait_for(timeout=5000)
-    assert page.locator("#chatLog li").count() == (6 if guest else 5)
+    assert page.locator("#chatLog li").count() == (7 if guest else 6)
     assert page.locator("#chatLog .typed strong").all_text_contents() == ["Mara"]
     assert page.locator("#chatLog .typed small").inner_text() == "To Rae"
     assert page.locator("#chatLog .typed p").inner_text() == "Save me a window seat!"
@@ -89,6 +124,7 @@ def check(browser, url, guest):
         page.locator("#chatLog li").filter(has_text="Chocolate").wait_for(timeout=5000)
         assert page.locator("#chatCount").inner_text() == "1 queued"
         assert page.locator("#chatLog li").last.locator(".direct").inner_text() == "To studio"
+        assert "Chocolate" in page.locator("#studioQueue").text_content()
     assert len([q for q in queries if q == "studio"]) == (2 if guest else 1)
     evidence = os.environ.get("NIGHTWAVE_REVIEW")
     if evidence and guest:
@@ -143,13 +179,13 @@ def check(browser, url, guest):
     tracks = detach("playlist")
     assert floating.locator("#note").input_value() == "Keep my draft"
     assert tracks.locator("#songs li").count() == 5
-    assert floating.locator("#chatLog .transition strong").all_text_contents() == ["Miles"]
+    assert floating.locator("#chatLog .transition strong").all_text_contents() == ["Miles", "Mara"]
     if guest:
         floating.locator("#note").fill("Posted from a separate window")
         floating.locator("#submitNote").click()
         floating.locator("#chatLog li").filter(has_text="Posted from a separate window").wait_for(timeout=4500)
         with tracks.expect_download(timeout=5000) as got:
-            tracks.locator("#songs li.playing button").click()
+            tracks.locator("#songs li.playing .key").click()
         assert got.value.suggested_filename == "Nightwave - Phosphor _ Échos.mp3"
         got.value.delete()
     floating.locator("#note").fill("Keep my draft")
@@ -270,7 +306,8 @@ def reconnect(browser, url):
     short, long = tone(1), tone(30)
     message = ("WOW! Which wave was my favourite? MIDNIGHT WAVE, hands down! " * 5)[:236] + "END!"
     snapshot = dict(title="Live test", length=30, seconds=0, status="Ready", listeners=1, instance="before",
-                    studioPost=dict(name="Alex", text=message))
+                    studioPost=dict(name="Alex", text=message),
+                    studioQueue=[dict(name="Ren",text="Play jazz"),dict(name="Joy",text="@Mara go faster")])
     offline = False
 
     def stream(route):
@@ -305,6 +342,9 @@ def reconnect(browser, url):
     assert len(streams) == 2 and "resume=1" in streams[-1]
     assert page.locator("#listeners").inner_text() == "3 listeners"
     page.locator("#originalNote").wait_for()
+    assert page.locator("#studioQueue li b").all_text_contents() == ["Ren","Joy"]
+    assert "go faster" in page.locator("#studioQueue").inner_text()
+    assert page.evaluate("""getComputedStyle(document.querySelector('#originalNote')).color !== getComputedStyle(document.querySelector('#studioQueue li')).color""")
     assert page.locator("#originalNote").evaluate("""el => {
         if (el.scrollHeight <= el.clientHeight || !el.textContent.endsWith('END!')) return false;
         el.scrollTop = el.scrollHeight;

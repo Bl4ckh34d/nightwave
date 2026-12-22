@@ -42,7 +42,9 @@ public partial class App : Application
                     new OptionsWindow(Settings.Load(), models: true).ShowDialog();
                 ShutdownMode = ShutdownMode.OnLastWindowClose;
             }
+            Settings.ApplyPendingRetention();
             var player = new Player();
+            player.Station.OpenArchive();
             player.EnableChatHistory();
             MainWindow = player;
             player.Show();

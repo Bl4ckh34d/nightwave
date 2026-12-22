@@ -16,17 +16,86 @@ internal sealed class Radio
     public int Listeners => Bus.Audience(Running && !Stopping);
     readonly HashSet<string> used = [];
     readonly Queue<Tune> recent = [];
-    long nextText;
+    long nextText, nextReaction;
+    internal static int ReactionDelay() => Random.Shared.Next(15000,30001);
+    internal static int TextDelay() => Random.Shared.Next(35000,60001);
     CancellationTokenSource? life;
     Task? broadcast;
     public Radio(Settings settings) { Options = settings; Bus = new(Inbox.Chat); Bus.Apply(settings); }
 
+    readonly object storage = new();
+    RecordingLibrary? archive;
+
+    // Explicit opt-in keeps preview players and test mixers away from user files.
+    internal void OpenArchive()
+    {
+        lock (storage)
+        {
+            if (archive != null) return;
+            archive = new RecordingLibrary();
+            MusicSaveError = archive.Apply(false,Options.MusicFiles,startup:true);
+            VoiceSaveError = archive.Apply(true,Options.NarratorFiles,startup:true);
+        }
+    }
+
     public void Update(Settings options)
     {
+        var previous = Options;
         Options = options;
-        if (!options.KeepMusic) MusicSaveError = null;
-        if (!options.KeepNarrator) VoiceSaveError = null;
         Bus.Apply(options);
+        lock (storage)
+        {
+            if (options.MusicFiles != previous.MusicFiles)
+                MusicSaveError = archive?.Apply(false,options.MusicFiles,startup:!previous.KeepMusic);
+            if (options.NarratorFiles != previous.NarratorFiles)
+                VoiceSaveError = archive?.Apply(true,options.NarratorFiles,startup:!previous.KeepNarrator);
+        }
+    }
+
+    internal void SaveMusic(Song song, byte[] master)
+    {
+        lock (storage)
+        {
+            var options = Options;
+            if (!options.KeepMusic) return;
+            string? path = null;
+            MusicSaveError = Recordings.Export(options,song.Track,music:master,saved:p => path = p) ??
+                archive?.Apply(false,options.MusicFiles,saved:path,id:song.Download.Id);
+        }
+    }
+    internal void SaveVoice(Tune track, float[] data, string host)
+    {
+        lock (storage)
+        {
+            var options = Options;
+            if (!options.KeepNarrator) return;
+            string? path = null;
+            VoiceSaveError = Recordings.Export(options,track,speech:data,host:host,saved:p => path = p) ??
+                archive?.Apply(true,options.NarratorFiles,saved:path);
+        }
+    }
+    internal string? DownloadStatus(TrackFile? file) => file == null ? null :
+        !Options.KeepMusic || archive != null && !archive.Available.ContainsKey(file.Id) ? "Off" : file.Status;
+
+    internal async Task<TrackFile?> Download(Guid id, CancellationToken stop)
+    {
+        if (!Options.KeepMusic) return null;
+        var live = Bus.FindTrack(id);
+        if (archive == null) return live?.Audio != null ? live : null;
+        if (!archive.Available.TryGetValue(id,out var entry)) return null;
+        if (live?.Audio != null) return live;
+        try
+        {
+            var song = new TrackFile(entry.Row!);
+            await using var input = RecordingLibrary.Open(entry);
+            await song.Encode(input,stop);
+            return song.Audio != null && Options.KeepMusic && archive.Available.ContainsKey(id) ? song : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Paths.Log("Saved song download " + e.GetType().Name);
+            return null;
+        }
     }
     public void Start(bool phoneOnly = false)
     {
@@ -90,20 +159,22 @@ internal sealed class Radio
                 // rechecks the queue while recording and again before going on air.
                 if (selected.Narrator && queue.Now is { } playing && Environment.TickCount64 >= nextCheck &&
                     Bus.CommentWindow(playing, 55) is long window &&
-                    Inbox.Chat.Recent() is { Json: not null, Last: not null } room && room.Through > lastTopic)
+                    Inbox.Chat.Recent() is { Ready: true, Json: not null, Last: not null } room && room.Through > lastTopic)
                 {
                     lastTopic = room.Through;
-                    nextCheck = Environment.TickCount64 + 45000;
+                    nextCheck = Environment.TickCount64 + Random.Shared.Next(35000,55001);
                     await JoinChat(playing, window, selected, room, ct);
                     if (Bus.State.Speaking != null) nextText = Math.Max(nextText, Environment.TickCount64 + 18000);
                     continue;
                 }
-                if (selected.Narrator && Environment.TickCount64 >= nextText && queue.Now is { } song &&
-                    Bus.CanType(song) && Inbox.Chat.Recent(forTyping: true) is { Json: not null, Last: not null } text)
+                bool allowText = Environment.TickCount64 >= nextText;
+                if (selected.Narrator && (allowText || Environment.TickCount64 >= nextReaction) && queue.Now is { } song &&
+                    Bus.CanType(song) && Inbox.Chat.Recent(forTyping: allowText, forReactions: !allowText)
+                        is { Ready: true, Json: not null, Last: not null } text)
                 {
                     bool TimeToSpeak() => Environment.TickCount64 >= nextCheck &&
-                        Bus.CommentWindow(song, 55) != null && Inbox.Chat.Recent().Through > lastTopic;
-                    await TypeInChat(song, selected, text, TimeToSpeak, ct);
+                        Bus.CommentWindow(song, 55) != null && Inbox.Chat.Recent() is { Ready: true } fresh && fresh.Through > lastTopic;
+                    await TypeInChat(song, selected, text, TimeToSpeak, ct, onlyEmoji: !allowText);
                     continue;
                 }
                 // With the queue full the normal producer sleeps until a handoff.
@@ -249,7 +320,7 @@ internal sealed class Radio
             }
         }
     }
-    internal async Task TypeInChat(Song song, Settings host, StudioChat.Discussion room, Func<bool> timeToSpeak, CancellationToken stop)
+    internal async Task TypeInChat(Song song, Settings host, StudioChat.Discussion room, Func<bool> timeToSpeak, CancellationToken stop, bool onlyEmoji = false)
     {
         // Reuse the production worker. Never run a second GPU model alongside it.
         using var job = CancellationTokenSource.CreateLinkedTokenSource(stop);
@@ -257,21 +328,46 @@ internal sealed class Radio
         bool Current() => !job.IsCancellationRequested && Options.Host == host.Host && Options.Narrator &&
             Options.ExplicitBanter == host.ExplicitBanter && Bus.CanType(song) && !timeToSpeak() && room.Last!.InChat;
         if (!Current()) return;
-        nextText = Environment.TickCount64 + 15000;
+        nextReaction = Environment.TickCount64 + 15000;
+        if (!onlyEmoji) nextText = nextReaction;
         try
         {
-            var reply = Host.TypeReply(room, host.Host, host.ExplicitBanter, job.Token);
+            var reply = Host.TypeReply(room, host.Host, host.ExplicitBanter, job.Token, onlyEmoji);
             while (!reply.IsCompleted && Current()) await Task.WhenAny(reply, Task.Delay(250, job.Token));
             if (!reply.IsCompleted) job.Cancel();
-            var answer = await reply;
+            var plan = await reply;
             if (!Current()) return;
-            Inbox.Chat.FinishTyping(room, host.Host, answer);
-            nextText = Environment.TickCount64 + Random.Shared.Next(75000,120001);
+            job.CancelAfter(Timeout.Infinite);
+            // Gemma has exited. Stagger the taps, then allow for typing time.
+            // Yield promptly if a new song or voice break needs the worker.
+            async Task<bool> Pause(int milliseconds)
+            {
+                long due = Environment.TickCount64 + milliseconds;
+                while (Current())
+                {
+                    long left = due - Environment.TickCount64;
+                    if (left <= 0) return true;
+                    await Task.Delay((int)Math.Min(200,left), job.Token);
+                }
+                return false;
+            }
+            foreach (var reaction in plan.Reactions)
+            {
+                if (!await Pause(Random.Shared.Next(450,1901))) return;
+                Inbox.Chat.React(reaction, host.Host);
+            }
+            Inbox.Chat.FinishReactions(room);
+            nextReaction = Environment.TickCount64 + ReactionDelay();
+            if (onlyEmoji) return;
+            if (plan.Reply != null && !await Pause(Random.Shared.Next(1500,5501) + 12 * plan.Reply.Length)) return;
+            Inbox.Chat.FinishTyping(room, host.Host, plan.Reply);
+            nextText = Environment.TickCount64 + TextDelay();
         }
         catch (Exception) when (job.IsCancellationRequested) { }
         catch (Exception e)
         {
-            nextText = Environment.TickCount64 + 75000;
+            nextReaction = Environment.TickCount64 + ReactionDelay();
+            if (!onlyEmoji) nextText = Environment.TickCount64 + TextDelay();
             Paths.Log("Typing in chat " + e.GetType().Name);
         }
     }
@@ -296,7 +392,7 @@ internal sealed class Radio
             if (Current() && Bus.Comment(song, window, line, room.Last!))
             {
                 Inbox.Chat.Covered(room.Through);
-                if (copy != null) VoiceSaveError = Recordings.Export(Options, song.Track, speech: copy, host: host.Host);
+                if (copy != null) SaveVoice(song.Track,copy,host.Host);
             }
             else Array.Clear(audio);
         }
@@ -314,7 +410,31 @@ internal sealed class Radio
         finally { VoiceState = ""; }
     }
 
-    public PlaylistRow[] Playlist(TrackFile? audible = null)
+    public StudioMessage[] StudioQueue(TrackFile? audible = null)
+    {
+        // The phone can still be playing the previous deck after a handoff.
+        var decks = Bus.Production;
+        var rows = new List<StudioMessage>();
+        void Add(Song? song)
+        {
+            if (song?.Track.Listener?.OnAir is { } note) rows.Add(note);
+        }
+        if (audible != null && audible != decks.Now?.Download) Add(decks.Now);
+        Add(decks.Next);
+        Add(decks.Second);
+        rows.AddRange(Inbox.Pending().Select(m => m.Name.Length == 0 ? m with { Name = "Listener" } : m));
+        return rows.ToArray();
+    }
+
+    // Keep one immutable view per playback clock. The phone can trail the
+    // speakers, but neither needs to rebuild the archive on every refresh.
+    internal sealed record Listing(string Version, PlaylistRow[] Rows);
+    sealed record CachedList(PlaylistRow[] Live, object? Archive, bool Enabled, Listing View);
+    readonly CachedList?[] lists = new CachedList?[2];
+
+    public PlaylistRow[] Playlist(TrackFile? audible = null) => ListSnapshot(audible).Rows;
+
+    internal Listing ListSnapshot(TrackFile? audible)
     {
         var rows = Bus.Playlist(Upcoming, audible);
         var currentStatus = Status;
@@ -322,7 +442,31 @@ internal sealed class Radio
             if (rows[i].Id == null)
                 rows[i] = rows[i] with { Status = currentStatus.StartsWith("Rendering ") ? currentStatus :
                     currentStatus is "Finishing intro" or "Writing intro" ? currentStatus : "Generating" };
-        return rows;
+        var available = archive?.Available;
+        bool enabled = Options.KeepMusic;
+        lock (lists)
+        {
+            int index = audible == null ? 0 : 1;
+            var cached = lists[index];
+            if (cached != null && enabled == cached.Enabled && ReferenceEquals(cached.Archive,available) &&
+                rows.SequenceEqual(cached.Live)) return cached.View;
+            var visible = new List<PlaylistRow>(rows.Length);
+            foreach (var row in rows)
+            {
+                if (row.Id == null || enabled && (available == null || available.ContainsKey(row.Id.Value)))
+                    visible.Add(row);
+                else if (row.Section != "Recently played") visible.Add(row with {Status="Off"});
+            }
+            if (enabled && available != null)
+            {
+                var ids = visible.Select(row=>row.Id).ToHashSet();
+                foreach (var entry in available.Values)
+                    if (!ids.Contains(entry.Row!.Id)) visible.Add(entry.Row);
+            }
+            var view = new Listing(Guid.NewGuid().ToString("N"),visible.ToArray());
+            lists[index] = new(rows,available,enabled,view);
+            return view;
+        }
     }
 
     public string FirstTrackStatus => Status switch
@@ -377,15 +521,14 @@ internal sealed class Radio
             await scriptReady.WaitAsync(token);
         }
         byte[]? master = null;
-        var song = await Ace.Create(draft, s => Status = s, planned, token, (t, bytes) =>
-        {
-            master = bytes;
-            MusicSaveError = Recordings.Export(Options,t,music:bytes);
-        });
+        var song = await Ace.Create(draft, s => Status = s, planned, token, (_, bytes) => master = bytes);
         // The generation job ends when the song is queued. Encoding can finish
         // afterwards, but stopping the station also stops its encoder.
-        if (master != null && !token.IsCancellationRequested)
-            _ = song.Download.Encode(master, stationStop);
+        if (master != null && !token.IsCancellationRequested && Options.KeepMusic)
+        {
+            SaveMusic(song,master);
+            if (Options.KeepMusic) _ = song.Download.Encode(master, stationStop);
+        }
         Paths.Log($"Complete including design {clock.Elapsed.TotalSeconds:F1}s");
         return song;
     }
@@ -411,7 +554,7 @@ internal sealed class Radio
             VoiceState = "Recording";
             var data = await Host.Speak(line, host, banter, then, ct);
             ct.ThrowIfCancellationRequested();
-            VoiceSaveError = Recordings.Export(Options,then,speech:data,host:host);
+            SaveVoice(then,data,host);
             VoiceState = fallback ? "Short intro" : "Ready";
             Paths.Log($"{host} {data.Length / 48000d:F1}s in {timer.Elapsed.TotalSeconds:F1}s");
             return new(now.Seed, then.Seed, host, data, banter, line, fallback ? 0 : room.Through);

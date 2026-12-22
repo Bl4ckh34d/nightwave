@@ -15,10 +15,10 @@ internal record TrackCommand(string Direction);
 internal record PhoneOptions([property: JsonRequired] string[] Genres, [property: JsonRequired] bool Narrator,
     [property: JsonRequired] bool Male, [property: JsonRequired] bool ExplicitBanter, [property: JsonRequired] int Seconds,
     [property: JsonRequired] bool Mixed, [property: JsonRequired] int Visual, [property: JsonRequired] int VisualSeconds,
-    [property: JsonRequired] bool KeepNarrator, [property: JsonRequired] bool KeepMusic)
+    [property: JsonRequired] Retention NarratorFiles, [property: JsonRequired] Retention MusicFiles)
 {
     public static PhoneOptions From(Settings s) => new(s.Genres, s.Narrator, s.Male, s.ExplicitBanter, s.Seconds,
-        s.Mixed, s.Visual, s.VisualSeconds, s.KeepNarrator, s.KeepMusic);
+        s.Mixed, s.Visual, s.VisualSeconds, s.NarratorFiles, s.MusicFiles);
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -29,6 +29,7 @@ internal record PhoneChange(PhoneOptions Before, PhoneOptions After)
         updated = current;
         if (Before?.Genres == null || After?.Genres == null ||
             After.Genres.Length == 0 || After.Genres.Length > Genre.All.Length ||
+            !Enum.IsDefined(After.NarratorFiles) || !Enum.IsDefined(After.MusicFiles) ||
             !VisualOptions.Valid(After.Visual, After.VisualSeconds) ||
             After.Seconds is not (0 or 120 or 165 or 210 or 270)) return 400;
         var valid = Genre.Valid(After.Genres);
@@ -39,7 +40,7 @@ internal record PhoneChange(PhoneOptions Before, PhoneOptions After)
         {
             Genres = valid, Narrator = After.Narrator, Male = After.Male,
             ExplicitBanter = After.ExplicitBanter, Seconds = After.Seconds,
-            KeepNarrator = After.KeepNarrator, KeepMusic = After.KeepMusic,
+            NarratorFiles = After.NarratorFiles, MusicFiles = After.MusicFiles,
             Mixed = After.Mixed, Visual = After.Visual, VisualSeconds = After.VisualSeconds
         };
         return 200;
@@ -77,7 +78,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
     string? servingKey;
     readonly object guestPost = new();
     long nextMessage;
-    readonly Queue<long> chatTimes = [];
+    readonly Queue<long> chatTimes = [], reactionTimes = [];
     readonly byte[] guestPage = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(Local.Resource("Phone.html"))
         .Replace("<body>","<body data-guest>"));
     public static string NewInvite() => Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(18)).ToLowerInvariant();
@@ -165,7 +166,8 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         });
         app.MapGet(prefix + "/", () => Results.Bytes(visitor ? guestPage : page, "text/html; charset=utf-8"));
         app.MapGet(prefix + "/Visuals.js", () => Results.Bytes(visuals, "text/javascript; charset=utf-8"));
-        app.MapGet(prefix + "/state", (HttpRequest req) => Snapshot(visitor, req.Query));
+        app.MapGet(prefix + "/state", (HttpRequest req) => Snapshot(visitor, req.Query, Viewer(req)));
+        app.MapPost(prefix + "/reaction", (HttpRequest req, ReactionTap tap) => React(tap, Viewer(req), visitor));
         app.MapGet(prefix + "/download/{id:guid}", Download);
         app.MapGet(prefix + "/live.mp3", StreamAudio);
         app.MapPost(prefix + "/studio", (StudioMessage note) => Submit(note,visitor));
@@ -189,6 +191,22 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         }
         try { await app.StartAsync(); return app; }
         catch { await app.DisposeAsync(); throw; }
+    }
+
+    static string Viewer(HttpRequest req) =>
+        Guid.TryParseExact(req.Headers["X-Nightwave-Viewer"].ToString(), "N", out var id) && id != Guid.Empty ? id.ToString("N") : "";
+
+    IResult React(ReactionTap tap, string viewer, bool visitor)
+    {
+        if (viewer == "") return Results.BadRequest();
+        if (visitor) lock (guestPost)
+        {
+            long now = Environment.TickCount64;
+            while (reactionTimes.TryPeek(out long time) && now - time >= 5000) reactionTimes.Dequeue();
+            if (reactionTimes.Count >= 24) return Results.StatusCode(429);
+            reactionTimes.Enqueue(now);
+        }
+        return Results.StatusCode(radio.Inbox.Chat.React(tap, viewer, phone:true));
     }
 
     IResult Submit(StudioMessage note, bool visitor)
@@ -225,21 +243,21 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         return Results.Ok();
     }
 
-    // A song ID can only resolve to a completed in-memory MP3. There is no
-    // filesystem lookup or encoder job on the HTTP path.
+    // Only the station resolves IDs, including older retained tracks. The
+    // same retention check applies to every URL, even after a settings change.
     async Task Download(HttpContext ctx, Guid id)
     {
         if (!downloads.Wait(0)) { ctx.Response.StatusCode = 429; return; }
         try
         {
-            var file = radio.Bus.FindTrack(id);
+            var file = await radio.Download(id,ctx.RequestAborted);
             if (file?.Audio is not { } bytes) { ctx.Response.StatusCode = 404; return; }
             await Results.File(bytes, "audio/mpeg", file.Name, enableRangeProcessing: true).ExecuteAsync(ctx);
         }
         finally { downloads.Release(); }
     }
 
-    IResult Snapshot(bool visitor, IQueryCollection query)
+    IResult Snapshot(bool visitor, IQueryCollection query, string viewer)
     {
         bool playlist = query["playlist"] == "1";
         var chat = radio.Inbox.Chat;
@@ -250,15 +268,17 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         var head = radio.Bus.PhoneHead;
         var t = head?.Track ?? bus.Now?.Track;
         var file = head?.Download ?? bus.Now?.Download;
+        var listing = playlist ? radio.ListSnapshot(file) : null;
         bool delayed = head != null && head.Track != bus.Now?.Track;
         string? speaker = head == null ? bus.Speaking : head.Speaker;
         var next = delayed ? bus.Now?.Track : bus.Next?.Track ?? radio.Upcoming;
         return Results.Json(new
         {
             title = t?.Title, genre = t?.Genre, bpm = t?.Bpm,
-            trackId = file?.Id, download = file?.Status,
+            trackId = file?.Id, download = radio.DownloadStatus(file),
             instance, stopped = radio.StoppedByUser || radio.Stopping, listeners = radio.Listeners,
-            playlist = playlist ? radio.Playlist(file) : null,
+            listVersion = listing?.Version,
+            playlist = listing != null && query["listed"] != listing.Version ? listing.Rows : null,
             visual = settings.VisualSeconds == VisualOptions.PerSong ? (head?.Scene ?? bus.Now?.Scene ?? settings.Visual) : settings.Visual,
             visualSeconds = Math.Max(0,settings.VisualSeconds), vocals = t?.Vocals == true,
             seconds = Math.Round((head?.Frame ?? bus.Frame) / (double)Song.Hz, 3),
@@ -267,9 +287,10 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
             host = speaker ?? (radio.Options.Narrator ? radio.Options.Host : null),
             speaking = speaker != null, status = delayed ? "Ready" : radio.Fault == null ? radio.QueueStatus : visitor ? "Retrying" : radio.Fault,
             stationPaused = radio.Bus.StationPaused, shared = !visitor && ValidInvite(radio.Options.GuestKey),
-            studioPost = (head == null ? bus.Comment : head.ChatPost is { Direct: false, FromHost: false } room ? room.Note : null) ?? t?.Listener?.OnAir,
-            messages = radio.Inbox.Count, chatVersion,
-            chat = readChat ? chat.Read(phone: true) : null,
+            studioPost = (head == null ? bus.Comment : head.ChatPost?.Subject) ?? t?.Listener?.OnAir,
+            studioQueue = radio.StudioQueue(file), messages = radio.Inbox.Count, chatVersion,
+            emojis = readChat && previous == 0 ? StudioChat.Emojis : null,
+            chat = readChat ? chat.Read(phone: true, viewer) : null,
             canSkip = !visitor && radio.Running && !radio.Stopping && bus.Now != null && !bus.Mixing && !bus.Skip,
             live = radio.Bus.PhoneListening || (radio.Running && !bus.Paused && !radio.Bus.Muted)
         });

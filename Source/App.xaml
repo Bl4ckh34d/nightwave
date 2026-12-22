@@ -4,6 +4,7 @@
     <!-- Hallmark v2 · app screen · custom desktop receiver · cool metal, mint phosphor, amber transport -->
     <!-- Live spectrum and the two-deck handoff carry the design. WPF system effects control motion. -->
     <FontFamily x:Key="Body">Segoe UI</FontFamily>
+    <FontFamily x:Key="Emoji">Segoe UI Emoji, Segoe UI Symbol, Segoe UI</FontFamily>
     <FontFamily x:Key="Face">Bahnschrift, Segoe UI</FontFamily>
     <FontFamily x:Key="Digits">Consolas</FontFamily>
     <SolidColorBrush x:Key="Shell" Color="#252D3B"/>

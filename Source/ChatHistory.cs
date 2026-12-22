@@ -2,7 +2,7 @@ namespace Nightwave;
 
 // The queue is already saved in inbox.json. Only link positions to displayed
 // rows so loading a private, older inbox can never create a new public post.
-internal sealed record ChatArchive(ChatLine[] Posts, long[] Requests);
+internal sealed record ChatArchive(ChatLine[] Posts, long[] Requests, SavedReactions[]? Votes = null);
 
 internal sealed class ChatHistory
 {

@@ -2,7 +2,7 @@
 
 Nightwave is a private radio station for Windows. Your PC writes and plays new music, with English commentary from Mara or Miles. Listen at your desk or tune in from a phone over Tailscale.
 
-**By default, songs and announcements stay in memory during playback.** Nightwave prepares up to two tracks ahead and keeps the last ten songs as MP3s in memory. Pausing holds your place. Stopping the station or closing the player clears the queue and playlist. The next session starts with a newly generated track. Older recordings from previous versions are left untouched.
+Nightwave prepares up to two songs ahead. Pausing holds your place. On a fresh installation it keeps the **last 10 songs and last 10 announcements** on the PC. Choose **All**, **Last 10** or **None** separately in **Settings → Station**. The music limit controls downloads for everyone, including guests.
 
 ![Nightwave desktop player](docs/player.png)
 
@@ -41,34 +41,43 @@ Drag the player to move the whole group. Pull a side panel away to detach it. A 
 
 ![Song downloads](docs/playlist.png)
 
-Open **Playlist** using the list icon beside the download arrow on either player. **Now playing** follows the song you hear, including the phone buffer. **Up next** lists new tracks in broadcast order. **Recently played** holds the last ten, newest first. The playlist updates as the station plays.
+Open **Playlist** with the list icon beside the download arrow. **Now playing** follows the song you hear, including the phone buffer. **Up next** shows the production queue. **Recently played** and **Saved songs** show retained tracks. Tap, hover over or focus the info button beside a web playlist title to read its music prompt. Older recordings without a prompt omit the button.
 
-Use **Download current song** to save the live title, or the arrow beside any finished track to save that song. The desktop opens a save dialog. The web player downloads to your device. You get the full 48 kHz stereo MP3 at 320 kbps, including sung vocals, without the host or crossfade. Downloading leaves the station and queue alone. It works with both recording switches off. An MP3 takes about 2.4 MB per minute. **Encoding** means FFmpeg is preparing it.
+Use **Download current song** or the arrow beside a retained track. You get a 48 kHz stereo MP3 at 320 kbps with the complete song and any sung vocals. The host and crossfade stay out of the download. Current songs are encoded in the background. Nightwave converts older WAVs when you request them. An MP3 takes about 2.4 MB per minute.
 
 ### Save recordings on this PC
 
-Both recording switches are off by default. Change them separately in **Settings → Station** or the private browser player. **Keep music files** writes new 48 kHz stereo PCM24 songs to `Songs` next to the EXE. **Keep narrator files** saves new 48 kHz mono PCM16 voice breaks in `Songs/Announcements`. Use **Open folder** on the PC to find the files.
+Set **Music** and **Narrator** independently on the PC or in the private web player. Music goes to `Songs` beside the EXE as 48 kHz stereo PCM24 WAV. Voice breaks go to `Songs/Announcements` as 48 kHz mono PCM16 WAV. Use **Open folder** to see them.
 
-The switches apply when each recording finishes. Turning one off preserves existing files. The station never loads an archive into the playback queue. A recording can include a spoken listener name or request. If the folder is unwritable or an export would leave less than 1 GB, playback continues and the PC shows a save error.
+| Setting | Files kept on the PC | Song downloads when applied to Music |
+| --- | --- | --- |
+| All | Every Nightwave recording of that type | All retained songs, including earlier sessions |
+| Last 10 | Ten most recently saved recordings of that type | Up to ten total, including finished songs waiting to play |
+| None | No new recordings of that type | Off, including previous links |
+
+**Lowering a limit permanently deletes older Nightwave recordings of that type when you save.** Selecting None removes all managed recordings of that type. Independently downloaded MP3s stay in place. Keep personal files outside the recording folders. An upgrade maps the former enabled checkboxes to All and disabled checkboxes to None. Check your music limit before sharing the guest link.
+
+Stop clears the live queue. Retained songs remain downloadable across restarts and never rejoin the playback queue automatically. The web player can show the original music prompt stored with a song. A saved announcement can include a listener's name or request. If an export would leave less than 1 GB free, or the folder is unwritable, the PC shows a save error and playback continues.
 
 ### Talk to the studio
 
 Enter an optional **Name** and a message on either player. Press **Enter** or **Send**. Everyone with access to the station, including guests, can read the chat.
 
-- **Read along between songs.** Chat shows the host's name, the incoming title and the spoken script when Mara or Miles introduces a track. The browser waits for the transition to reach the buffered stream. Direct replies stay under the original message while it's still in chat. All other introductions get their own post. Only listener messages go back to the hosts for future comments.
+- **Read along.** Each spoken line appears once as a new chat post when the host comes on air, including after **Next**. Replies quote the listener when the original message is still available. The phone follows the buffered stream. Only listener posts go into future host discussions.
 - **Chat with other listeners.** Mara and Miles can pick up a shared joke or conversation when they write a voice break. The host gets up to ten fresh messages at once. Ordinary chat stays out of music generation and leaves the request queue free.
-- **Look for a typed reply.** With narration on, an active listener and two upcoming songs ready, Mara or Miles can write back in chat. After considering a conversation the host waits a random 75–120 seconds before considering fresh messages again. The host can pass. Typing uses no speech synthesis and leaves the original messages eligible for spoken replies. A new song slot or a chance to speak interrupts typing.
-- **Listen for a reply during a song.** With narration on and both upcoming songs ready, the host can briefly join the conversation. If a slot opens during recording, the player cancels the comment and refills the queue first. The music dips for up to two sentences, then returns smoothly. Each song can have one such comment, with up to 12 seconds of speech. The host waits at least 22 seconds into the song, needs time before the next transition and waits 45 seconds between attempts. The host can pass on routine chatter. Nightwave skips late recordings to protect the next transition. The comment appears with the discussion when it airs. Song downloads stay music-only.
+- **React to a message.** Use the smile button to pick one or more emojis. Tap a reaction again to remove yours. Everyone sees the count and which host joined in. Your own reactions are highlighted on this device.
+- **Look for replies.** With the narrator enabled, a listener tuned in and both upcoming tracks ready, Mara or Miles can react and write back several times during a song. The host considers fresh posts after a short random delay. Emoji-only checks have a 15–30 second cooldown. Written replies have a 35–60 second cooldown. The host can pass, use several emojis, write a reply, or do both. Music production and spoken breaks take priority. Reactions and typing leave the messages available for a spoken reply.
+- **Listen for a reply during a song.** The host can dip the music for up to two sentences once per song. A spoken break lasts up to 12 seconds and can start after the first 22 seconds if enough time remains before the transition. Attempts are spaced 35–55 seconds apart. If a song slot opens, the host cancels recording and refills the queue.
 - **Address the host.** Tap **@** to add the current host's name, or type “@Mara, chocolate or vanilla? Tell me why.” Clear requests such as “Play liquid DnB” also go directly to the studio. Use **@** for an unusual theme, a message in another language or a question you want answered individually. For example, “@Miles Bitte Bossa Nova mit rauer Frauenstimme auf Französisch über den letzten Zug nach Paris.”
-- **To studio** marks a direct request. The current host handles it, even if the host setting changes later. These messages are also visible to everyone.
+- **To studio** marks a direct request. Simply mentioning Mara or Miles stays in ordinary chat. Use **@Mara**, **@Miles**, **@DJ**, **@studio**, **/dj** or **/request** to address the studio. Clear music requests also go to the studio. The current host handles them.
 
 A song request can use a genre outside your rotation for the **next new generation**. It leaves your checkboxes alone. Songs already rendering or ready to play stay in order. Greetings and questions wait for a host when narration is off. Sending a message keeps an idle station asleep.
 
-The on-air message below the player grows to five lines. Scroll the text to read longer posts while the sender's name stays visible.
+The current listener message is pinned in mint below the player. Scroll it to read more than five lines. The separate queue below it shows names and requests already assigned to upcoming songs, followed by pending requests in arrival order.
 
-The last 50 posts, including host replies and introductions, survive Stop and restart. Anyone with station access can read this history. Right-click the **Studio chat** title bar on Windows and choose **Clear chat history** to clear it for everyone. The separate inbox keeps up to eight pending requests with up to 240 characters and an optional 32-character name. Clearing the chat leaves those requests in the queue. Restarting does not replay old chat as fresh conversation.
+Nightwave saves the last 50 posts with their reactions, replies and announcements. Everyone with station access can read this history after Stop or restart. To clear it, right-click the **Studio chat** title bar on Windows and choose **Clear chat history**. The separate inbox keeps up to eight pending requests with up to 240 characters and an optional 32-character name. Restarting does not resubmit old chat to the host.
 
-**Listeners can see the original message and name below the player when the reply goes on air.** The phone follows its buffered audio.
+All listeners, including guests, can read queued messages and names. The current message follows the phone's audio buffer.
 
 ### Music visuals
 
@@ -99,7 +108,7 @@ Anyone who can reach that private address can listen, send messages, skip tracks
 
 ### Invite friends outside Tailscale
 
-Use the separate guest port. Keep the player on **17864** private. Anyone with the full invitation URL can listen, read the shared chat, download completed songs in the live playlist and send requests, including names that can be heard and displayed on air. The guest player has no access to saved folders or separate voice recordings. Guests have local Play and Pause. Skip and settings are disabled, and the guest service has no routes for station control.
+Use the separate guest port. Keep the player on **17864** private. Anyone with the full invitation URL can listen, read chat and queued requests, add reactions and send messages. **Guests can download every retained song covered by your Music setting, including earlier sessions, and view available music prompts.** Separate voice recordings stay private. Guest Play and Pause affect only that device. Only the private player has station controls, settings and Skip.
 
 1. Enable the phone player. Review `tailscale serve status` and make sure port 10000 is free. Set up [Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel) for **17865**. Follow the one-time account approval if prompted.
 
@@ -129,7 +138,7 @@ Guests can chat even when the eight-slot studio queue is full. The guest link ac
 | Enter or Esc in the message field | Send or return to playback shortcuts |
 | Ctrl+, | Open settings |
 
-The position bar seeks within the current track for everyone. **Next** is available on both players. The playlist lets you download recent songs without rewinding the broadcast. **Stop** ends all streams and cancels production. Closing the player saves its volume and size.
+The position bar seeks within the current track for everyone. **Next** is available on the PC and private web player. **Stop** ends all streams and cancels production. Closing the player saves its volume, size and panel layout.
 
 The listener count covers active web audio connections and one audible PC player. Private listeners and guests see the same total. Multiple devices count separately. Chat, playlists, downloads and inactive tabs without audio add no listeners.
 
@@ -137,7 +146,7 @@ If a stream drops, leave the player page open. The browser automatically tunes b
 
 - **Rendering** shows progress on the first song. The title and tempo can appear while ACE is still producing the audio. Desktop Play restores the last nonzero player volume if muted. Phone playback leaves the PC volume alone.
 
-- **1 ready** means the next track is waiting. **2 ready** means production is idle until a slot opens. When everyone pauses, work already in progress may finish. Production resumes as listeners return and slots open.
+- **1 ready** means the next track is waiting. **2 ready** means both advance slots are full and the host can spend spare time on chat. When everyone pauses, work already in progress may finish. Production resumes as listeners return and slots open.
 - The mixer lowers the music during announcements. Late speech gives way to a music-only crossfade. If a track is late, a section of the current song loops with a short crossfade.
 - If the text model is unavailable, the station uses local prompts and scripted intros. If speech fails, the music continues. New songs require ACE.
 

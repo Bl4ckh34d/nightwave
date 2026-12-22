@@ -186,27 +186,37 @@ internal sealed class Song
 internal static class Recordings
 {
     internal static string? Export(Settings options, Tune track, byte[]? music = null,
-        float[]? speech = null, string? host = null)
+        float[]? speech = null, string? host = null, Action<string>? saved = null)
     {
         bool voice = speech != null;
         if (voice ? !options.KeepNarrator : !options.KeepMusic || music == null) return null;
         try
         {
             string folder = voice ? Path.Combine(Paths.Songs,"Announcements") : Paths.Songs;
+            RecordingLibrary.VerifyFolder(folder);
             Directory.CreateDirectory(folder);
+            RecordingLibrary.VerifyFolder(folder);
             if (new DriveInfo(Path.GetPathRoot(folder)!).AvailableFreeSpace < 1073741824L + (music?.Length ?? speech!.Length * 2))
                 throw new IOException("Less than 1 GB would remain after the export.");
             var invalid = Path.GetInvalidFileNameChars();
             string title = string.Concat(track.Title.Select(c=>invalid.Contains(c) ? '_' : c).Take(64)).Trim(' ','.');
             string prefix = voice ? host == "Miles" ? "Miles - " : "Mara - " : "";
             string leaf = $"{DateTime.Now:yyyyMMdd-HHmmss-fff} - {prefix}{title} - {track.Seed}.wav";
-            using var output = new FileStream(Path.Combine(folder,leaf),FileMode.CreateNew,FileAccess.Write,FileShare.None,65536);
-            if (voice)
+            string path = Path.Combine(folder,leaf);
+            using (var output = new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536))
             {
-                using var writer = new WaveFileWriter(output,new WaveFormat(Song.Hz,16,1));
-                writer.WriteSamples(speech!,0,speech!.Length);
+                if (voice)
+                {
+                    using var writer = new WaveFileWriter(output,new WaveFormat(Song.Hz,16,1));
+                    writer.WriteSamples(speech!,0,speech!.Length);
+                }
+                else
+                {
+                    output.Write(music!);
+                    RecordingLibrary.WriteDetails(output,track);
+                }
             }
-            else output.Write(music!);
+            saved?.Invoke(path);
             return null;
         }
         catch (Exception e)

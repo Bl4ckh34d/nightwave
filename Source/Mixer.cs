@@ -170,7 +170,7 @@ internal sealed class Mixer(StudioChat? chat = null) : ISampleProvider
 
     public View State
     {
-        get { lock (gate) return new(now, next, frame, paused, retiring != null, waiting, skip, Speaker, pending != null, commentPost?.Note); }
+        get { lock (gate) return new(now, next, frame, paused, retiring != null, waiting, skip, Speaker, pending != null, commentPost?.Subject); }
     }
     public void Capture(float[] dst)
     {
@@ -364,12 +364,12 @@ internal sealed class Mixer(StudioChat? chat = null) : ISampleProvider
             if (CommentWindow(track, 0) != window || post.Direct || post.FromHost || line.From != track.Track.Seed ||
                 line.To != line.From || line.Data.Length is < 1 or > Announcement.MaxCommentSeconds * Hz ||
                 line.ExplicitBanter != explicitBanter) return false;
+            if (string.IsNullOrWhiteSpace(line.Script)) return false;
             comment = line;
-            commentPost = post;
+            commentPost = post.StartComment(track.Track.Title, line);
             commentFrame = 0;
             commented = true;
-            post.Broadcast(track.Track.Title, line);
-            if (!keepHistory) post.Heard();
+            if (!keepHistory) commentPost.Heard();
             return true;
         }
     }
@@ -406,9 +406,10 @@ internal sealed class Mixer(StudioChat? chat = null) : ISampleProvider
 
     void BroadcastPost(Announcement? announcement)
     {
-        songPost = now!.ChatPost is { InChat: true } request ? request : announcement?.Transition;
+        var request = now!.ChatPost is { InChat: true } original ? original : null;
+        songPost = announcement?.Transition ?? request;
         if (songPost is not { } post) return;
-        post.Broadcast(now.Track.Title, announcement);
+        post.Broadcast(now.Track.Title, announcement, request);
         if (!keepHistory) post.Heard();
     }
 
@@ -470,6 +471,13 @@ internal sealed class Mixer(StudioChat? chat = null) : ISampleProvider
                 phone?.Invoke(new byte[count * sizeof(float)]);
                 return count;
             }
+            // Next changes decks at sample zero of this block. Stamp its audio,
+            // song and transcript together, even when no later Read follows.
+            if (skip && retiring == null && next != null)
+            {
+                var introLine = narrator && (explicitBanter || pending?.ExplicitBanter != true) ? pending : null;
+                StartFade(false,AlignedSpan(now, introLine == null ? 6 * Hz : introLine.Data.Length + 2 * Hz));
+            }
             var block = phone == null && !keepHistory ? null : new byte[count * sizeof(float)];
             if (keepHistory)
             {
@@ -477,7 +485,11 @@ internal sealed class Mixer(StudioChat? chat = null) : ISampleProvider
                 heldBytes += block!.Length;
                 const int budget = Hz * PhoneLeadSeconds * 2 * sizeof(float);
                 while (history.Count > 1 && heldBytes - history.Peek().Audio.Length >= budget)
-                    heldBytes -= history.Dequeue().Audio.Length;
+                {
+                    var passed = history.Dequeue();
+                    passed.ChatPost?.Heard();
+                    heldBytes -= passed.Audio.Length;
+                }
                 history.Peek().ChatPost?.Heard();
                 TrimRecent();
             }

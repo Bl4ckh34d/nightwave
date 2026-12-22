@@ -50,7 +50,7 @@ static class Review
         try
         {
             Paths.Data = destination;
-            new Settings().Save();
+            new Settings { MusicFiles = Retention.All }.Save();
             var wizard = new SetupWindow(new Models { Ace = "", VoiceModel = "" });
             Open(wizard);
             wizard.LocationBox.Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nightwave", "Engines");
@@ -178,6 +178,7 @@ static class Review
                 player.Note.Text = "Anyone else listening on the night bus?";
                 player.SendNote.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 if (radio.Inbox.Count != 0 || radio.Inbox.Chat.Recent().Json == null) throw new Exception("Room conversation");
+                radio.Inbox.Chat.React(new(2,"🔥",true),"Mara");
                 player.ListenerName.Clear();
                 KeyPress(Key.N);
                 if (!radio.Bus.State.Skip) throw new Exception("Next");
@@ -198,8 +199,13 @@ static class Review
                 if (list.Rows.Items.Count != 3 || ((PlaylistLine)list.Rows.Items[2]).Track.Id != one.Download.Id)
                     throw new Exception("Playlist handoff");
                 VerifySize(285, 193);
-                if (player.Messages.Items.Count != 2 || ((ChatLine)player.Messages.Items[0]).Host != "Mara" ||
+                if (player.Messages.Items.Count != 3 || player.Messages.Items[2] is not ChatLine { Name: "Mara", Quote.Name: "Lena" } ||
                     !player.ChatPanel.IsVisible || !list.IsVisible) throw new Exception("Side panels");
+                if (player.Messages.Items[1] is not ChatLine { Reactions: [{ Hosts: "Mara", Count: 1 }] } item) throw new Exception("Host chip");
+                var buttons = player.ReactionChoices(item);
+                if (buttons.Children.Count != 12) throw new Exception("Emoji choices");
+                ((Button)buttons.Children[2]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (player.Messages.Items[1] is not ChatLine { Reactions: [{ Mine: true, Count: 2 }] }) throw new Exception("Tap host chip");
                 DockedSnapshot(player, 829, 193, Path.Combine(destination,"panels-compact.png"));
                 player.SwitchSize();
                 await Task.Delay(80);
@@ -217,13 +223,13 @@ static class Review
                 player.RefreshUI();
                 list.Refresh(radio);
                 await Task.Delay(80);
-                if (player.Messages.Items.Count != 3 || player.Messages.Items[2] is not ChatLine
+                if (player.Messages.Items.Count != 4 || player.Messages.Items[3] is not ChatLine
                     { Transition: true, Name: "Mara", Song: "After Hours", Reply: null })
                     throw new Exception("Unprompted transition in chat");
                 radio.Inbox.Chat.FinishTyping(radio.Inbox.Chat.Recent(forTyping:true),"Mara","Save me a window seat!");
                 player.RefreshUI();
                 await Task.Delay(50);
-                if (player.Messages.Items[3] is not ChatLine { ChatTo: "Alex", Name: "Mara", Reply: null })
+                if (player.Messages.Items[4] is not ChatLine { ChatTo: "Alex", Name: "Mara", Reply: null, Quote.Name: "Alex" })
                     throw new Exception("Text-only host reply");
                 Capture(player.ChatWindow.Frame, Path.Combine(destination, "chat-transitions.png"));
                 list.Scroll.ScrollToEnd();
@@ -338,6 +344,20 @@ static class Review
                     throw new Exception("Listener post");
                 Capture(player.Case, Path.Combine(destination, "post.png"));
                 double shortHeight = player.Height;
+                try
+                {
+                    radio.Inbox.TryAdd("Play a chunky acid beat","Eve");
+                    radio.Inbox.TryAdd("@Mara any new tips?","Kay");
+                    radio.Bus.Load(new Song(two.Track with { Listener = message with { Name = "Sam", Context = message.Context! with { Text = "A slow trip through space, please" } } }, one.Pcm, ""));
+                    player.RefreshUI();
+                    await Task.Delay(70);
+                    if (player.QueueRows.Items.Count != 3 || ((StudioMessage)player.QueueRows.Items[0]).Name != "Sam" ||
+                        player.OnAirName.Text != "Alex") throw new Exception("Waiting and ready messages");
+                    if (player.Height < 270 || player.QueueScroll.ActualHeight < 90)
+                        throw new Exception($"Queued messages clipped {player.Height} queue {player.QueueScroll.ActualHeight} rows {player.QueueRows.DesiredSize}");
+                    Capture(player.Case, Path.Combine(destination, "requests.png"),144);
+                }
+                finally { while (radio.Inbox.Peek() is { } queuedPost) radio.Inbox.Delivered(queuedPost); }
                 var longMessage = string.Concat(Enumerable.Repeat("WOW! Which wave was my favourite? MIDNIGHT WAVE, hands down! ", 5))[..236] + "END!";
                 var longNote = message with { Context = message.Context! with { Text = longMessage } };
                 radio.Bus.Clear();
@@ -424,21 +444,26 @@ static class Review
             Capture(dialog.ShellBoard, Path.Combine(destination, "phone-tab.png"));
             dialog.Close();
             var saveTest = new OptionsWindow(radio.Options) { ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = -15000, Top = -15000 };
+            bool missingChoiceRejected = false;
             saveTest.ContentRendered += (_, _) =>
             {
                 saveTest.Male.IsChecked = true;
                 saveTest.Instrumental.IsChecked = true;
                 ((RadioButton)saveTest.Presets.Children[47]).IsChecked = true;
                 saveTest.Shuffle.IsChecked = false;
-                saveTest.KeepMusic.IsChecked = true;
-                saveTest.KeepNarrator.IsChecked = false;
+                saveTest.KeepMusic.SelectedIndex = -1;
+                saveTest.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (!saveTest.IsVisible) return;
+                missingChoiceRejected = saveTest.Feedback.Text.Length != 0;
+                saveTest.KeepMusic.SelectedIndex = 1;
+                saveTest.KeepNarrator.SelectedIndex = 0;
                 saveTest.Banter.IsChecked = false;
                 saveTest.EnableHost.IsChecked = false;
                 saveTest.RandomLength.IsChecked = true;
                 saveTest.EnablePhone.IsChecked = true;
                 saveTest.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             };
-            if (saveTest.ShowDialog() != true || Settings.Load() is not { KeepMusic: true, KeepNarrator: false, Visual: 47, VisualSeconds: 0, Mixed: false, Male: true, Narrator: false, ExplicitBanter: false, Seconds: 0, Compact: true, PhoneEnabled: true })
+            if (saveTest.ShowDialog() != true || !missingChoiceRejected || Settings.Load() is not { MusicFiles: Retention.Last10, NarratorFiles: Retention.None, Visual: 47, VisualSeconds: 0, Mixed: false, Male: true, Narrator: false, ExplicitBanter: false, Seconds: 0, Compact: true, PhoneEnabled: true })
                 throw new Exception("Settings roundtrip");
             File.WriteAllText(Path.Combine(destination, "review.log"), "OK");
             Application.Current.Shutdown(0);

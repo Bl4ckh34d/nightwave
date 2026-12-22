@@ -134,7 +134,10 @@ dialog::backdrop { background: var(--ink); opacity: .85 }
 #inbox:empty { display: none }
 #post { margin: var(--gap) 0 0; padding: 8px 12px; border: 1px solid var(--off); background: var(--glass); overflow-wrap: anywhere; line-height: 1.4; font-size: 15px }
 #sender { display: block; color: var(--mint); margin-bottom: 4px }
-#originalNote { display: block; max-height: 7em; overflow-y: auto; overscroll-behavior: contain; scrollbar-color: var(--soft) var(--ink) }
+#studioQueue { list-style: none; margin: 0; padding: 0; max-height: 8em; overflow-y: auto; overscroll-behavior: contain; scrollbar-color: var(--soft) var(--ink) }
+#studioQueue li { border-top: 1px solid var(--off); padding: 4px 0; color: var(--soft) }
+#studioQueue b { margin-right: 8px; color: var(--amber) }
+#originalNote { display: block; color: var(--mint); max-height: 7em; overflow-y: auto; overscroll-behavior: contain; scrollbar-color: var(--soft) var(--ink) }
 #originalNote:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
 .bar, .actions { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--steel) }
 h2 { font-size: 21px; margin: 0 auto 0 0 }
@@ -153,6 +156,9 @@ input[type=checkbox],input[type=radio] { width: 18px; height: 18px; margin: 0; f
 }
 .voice label:has(:checked) { border-color: var(--mint); color: var(--mint) }
 .length { margin: 4px 0; justify-content: space-between }
+.twins:has(#keepMusic) label { flex-wrap: wrap; gap: 4px; justify-content: space-between }
+.twins:has(#keepMusic) select { min-width: 0; flex: 1 }
+.limits { margin: 4px 0 8px; font-size: 14px; line-height: 1.4; color: var(--soft) }
 details { border-top: 1px solid var(--ridge); margin-top: 8px }
 summary { cursor: pointer; color: var(--mint); line-height: 48px; font-weight: 650 }
 summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px }
@@ -246,7 +252,19 @@ input[type=search]::placeholder { color: var(--soft) }
 #chatLog li { padding: 12px 16px; border-bottom: 1px solid var(--panel); overflow-wrap: anywhere; line-height: 1.4 }
 #chatLog strong { color: var(--mint); font-weight: 650 }
 #chatLog time { float: right; margin-left: 8px; color: var(--soft); font: 14px var(--digits) }
-#chatLog p { margin: 4px 0 0 }
+#chatLog p { margin: 4px 0 0; clear: both }
+#chatLog blockquote { clear: both; margin: 8px 0 0; padding-left: 8px; border-left: 2px solid var(--sweep); color: var(--soft); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+#chatLog blockquote b { color: var(--phosphor); margin-right: 8px }
+#chatLog button { width: auto; min-height: 36px; padding: 0 8px; margin: 0; gap: 8px; box-shadow: none; background: var(--panel); color: var(--text); border: 1px solid var(--ridge); font: 600 14px var(--body-face) }
+#chatLog .react { float: right; margin: -8px -8px 0 4px; color: var(--soft); background: transparent; border: 0 }
+#chatLog .react svg { width: 19px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round }
+#chatLog .react:is(:hover,[aria-expanded=true]) { color: var(--mint) }
+#chatLog .reactions { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 8px }
+#chatLog .reactions span { color: var(--amber) }
+#chatLog .emoji-picker { display: grid; grid-template-columns: repeat(auto-fit,minmax(40px,1fr)); gap: 4px; margin-top: 8px }
+#chatLog .emoji-picker button { padding: 0; min-height: 44px; font-size: 20px }
+#chatLog button[aria-pressed=true] { background: var(--off); border-color: var(--mint); color: var(--mint) }
+#chatLog button:focus-visible { outline-offset: 0 }
 #chatLog .response { margin: 8px 0 0; padding-left: 12px; border-left: 2px solid var(--sweep) }
 #chatLog .direct { color: var(--amber); margin-left: 8px }
 #chatLog .response strong, #chatLog .transition strong, #chatLog .typed strong { color: var(--amber); margin-right: 8px }
@@ -326,6 +344,11 @@ body.popout { display: block; padding: 0; min-height: 0 }
     padding: 8px 8px 8px 16px; border-bottom: 1px solid var(--panel);
 }
 #songs .playing { background: var(--glass) }
+#songs .songTitle { display: flex; align-items: center; gap: 4px }
+#songs .prompt { flex: 0 0 44px; width: 44px; min-height: 44px; margin: -8px 0; padding: 0; background: transparent; border: 0; box-shadow: none; color: var(--phosphor) }
+#songs .prompt svg { width: 18px; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; fill: none }
+#songs .prompt:is(:hover,:focus-visible,[aria-expanded=true]) { color: var(--amber) }
+#songs [role=tooltip] { grid-column: 1/-1; order: 1; background: var(--ink); padding: 8px 12px; border-left: 2px solid var(--sweep); color: var(--phosphor); overflow-wrap: anywhere; font: 14px/1.5 var(--body-face) }
 #songs .playing strong { color: var(--mint) }
 #songs strong { display: block; overflow-wrap: anywhere; font-weight: 650; line-height: 1.35 }
 #songs small { display: block; overflow-wrap: anywhere; color: var(--soft); font-size: 14px; margin-top: 4px }
@@ -405,7 +428,10 @@ button[aria-busy="true"] { cursor: progress }
   </form>
   <p id="inbox" role="status"></p>
   </div></div>
-  <p id="post" hidden aria-live="polite"><strong id="sender"></strong><span id="originalNote" tabindex="0" aria-label="On-air message"></span></p>
+  <section id="post" hidden aria-label="Studio messages">
+    <div id="currentMessage" aria-live="polite"><strong id="sender"></strong><span id="originalNote" tabindex="0" aria-label="On-air message"></span></div>
+    <ol id="studioQueue" aria-label="Pending requests" tabindex="0" hidden></ol>
+  </section>
   <audio id="radio" preload="none"></audio>
 </main>
 <dialog class="side" id="chat" aria-labelledby="chatTitle">
@@ -468,9 +494,10 @@ button[aria-busy="true"] { cursor: progress }
           </select>
         </label>
         <div class="twins">
-          <label><input type="checkbox" id="keepNarrator">Keep narrator files</label>
-          <label><input type="checkbox" id="keepMusic">Keep music files</label>
+          <label>Music<select id="keepMusic" aria-label="Keep music files"><option value="0">None</option><option value="1">Last 10</option><option value="2">All</option></select></label>
+          <label>Narrator<select id="keepNarrator" aria-label="Keep narrator files"><option value="0">None</option><option value="1">Last 10</option><option value="2">All</option></select></label>
         </div>
+        <p class="limits">Saving deletes recordings beyond each limit. Everyone can download the music you keep.</p>
         <details id="visualOptions">
           <summary>Visuals</summary>
           <label class="length">Preset (48)<select id="preset"></select></label>
@@ -530,8 +557,19 @@ const options = byId('options'), editor = byId('editor'), filter = byId('filter'
 let original, all = [], defaults = [], saving = false;
 const chosen = byId('chosen'), pageSize = 96;
 let matches = [], checked = new Set(), page = 0;
-const send = (path, body) => fetch(path.slice(1), {
-    method:'POST', headers:{'Content-Type':'application/json','X-Nightwave':'settings'},
+const viewer = (() => {
+    const key = 'nightwave-voter';
+    try {
+        const saved = localStorage.getItem(key);
+        if (/^[a-f0-9]{32}$/.test(saved)) return saved;
+    } catch {}
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)),b => b.toString(16).padStart(2,'0')).join('');
+    try { localStorage.setItem(key,id); } catch {}
+    return id;
+})();
+const voterHeader = {'X-Nightwave-Viewer':viewer};
+const send = (path, body, headers = {}) => fetch(path.slice(1), {
+    method:'POST', headers:{'Content-Type':'application/json','X-Nightwave':'settings',...headers},
     body:JSON.stringify(body), signal:AbortSignal.timeout(12000)
 });
 function selected() { return all.filter(item => checked.has(item.name)).map(item => item.name); }
@@ -622,8 +660,8 @@ function fill(data) {
     byId('banter').checked = original.explicitBanter;
     byId(original.male ? 'miles' : 'mara').checked = true;
     byId('seconds').value = original.seconds;
-    byId('keepNarrator').checked = original.keepNarrator;
-    byId('keepMusic').checked = original.keepMusic;
+    byId('keepNarrator').value = original.narratorFiles ?? 0;
+    byId('keepMusic').value = original.musicFiles ?? 0;
     byId('mixed').value = original.mixed ? 'yes' : 'no';
     byId('preset').replaceChildren(...data.visuals.map((name,i) => new Option(name,i)));
     byId('preset').value = original.visual;
@@ -665,7 +703,7 @@ byId('program').onsubmit = async event => {
     event.preventDefault();
     if (byId('save').disabled || saving) return;
     const after = {genres:selected(),narrator:byId('narrator').checked,male:byId('miles').checked,
-        keepNarrator:byId('keepNarrator').checked,keepMusic:byId('keepMusic').checked,
+        narratorFiles:Number(byId('keepNarrator').value),musicFiles:Number(byId('keepMusic').value),
         mixed:byId('mixed').value === 'yes',visual:Number(byId('preset').value),visualSeconds:byId('shuffle').checked ? (byId('bySong').checked ? -1 : rates[rate]) : 0,
         explicitBanter:byId('banter').checked,seconds:Number(byId('seconds').value)};
     saving = editor.disabled = byId('save').disabled = true;
@@ -986,14 +1024,50 @@ async function connect() {
 byId('toggle').onclick = () => active ? stop() : play();
 let moving = false, state = {};
 const playlist = byId('playlist'), songs = byId('songs'), download = byId('download');
-let lastRows = '', downloading = false, downloadTimer;
+let lastRows = '', listed = '', downloading = false, downloadTimer;
 function downloadButtons() {
     const ready = state.trackId && state.download === 'Ready';
     download.disabled = !ready || downloading;
     download.title = ready ? 'Download ' + state.title + ' as MP3' :
         state.download === 'Encoding' ? 'Preparing MP3…' : state.download === 'Unavailable' ?
-        'MP3 unavailable' : 'Play a song to download it';
-    for (const button of songs.querySelectorAll('button')) button.disabled = downloading || !button.dataset.id;
+        'MP3 unavailable' : state.download === 'Off' ? 'Song downloads are off' : 'Play a song to download it';
+    for (const button of songs.querySelectorAll('button.key')) button.disabled = downloading || !button.dataset.id;
+}
+function attachPrompt(title,item,text,index) {
+    const btn = document.createElement('button');
+    const tip = document.createElement('div');
+    btn.type = 'button';
+    btn.className = 'prompt';
+    btn.setAttribute('aria-label','Music prompt for ' + title.textContent);
+    btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v.5"/></svg>';
+    tip.id = 'prompt-' + index;
+    tip.setAttribute('role','tooltip');
+    tip.textContent = text;
+    btn.setAttribute('aria-describedby',tip.id);
+    const reveal = open => {
+        tip.hidden = !open;
+        btn.setAttribute('aria-expanded',String(open));
+    };
+    let pinned = false;
+    reveal(false);
+    btn.onpointerenter = e => { if (e.pointerType === 'mouse') reveal(true); };
+    btn.onpointerleave = () => { if (!pinned && !btn.matches(':focus-visible')) reveal(false); };
+    btn.onfocus = () => { if (btn.matches(':focus-visible')) reveal(true); };
+    btn.onblur = () => { pinned = false; reveal(false); };
+    btn.onclick = () => {
+        pinned = !pinned;
+        reveal(pinned);
+        if (pinned) item.scrollIntoView({block:'nearest'});
+    };
+    btn.onkeydown = event => {
+        if (event.key !== 'Escape' || tip.hidden) return;
+        event.preventDefault();
+        event.stopPropagation();
+        pinned = false;
+        reveal(false);
+    };
+    title.append(btn);
+    item.append(tip);
 }
 function showRows(rows) {
     const signature = JSON.stringify(rows);
@@ -1010,6 +1084,7 @@ function showRows(rows) {
         return el;
     }
     if (!rows.length) add(body,'p',active ? state.status || 'Preparing audio…' : 'Press Play to start the playlist.');
+    let promptIndex = 0;
     for (const row of rows) {
         if (row.section !== section) {
             section = row.section;
@@ -1019,14 +1094,17 @@ function showRows(rows) {
         const item = add(list,'li');
         if (section === 'Now playing') item.className = 'playing';
         const label = add(item,'div');
-        add(label,'strong',row.title);
+        const title = add(label,'div');
+        title.className = 'songTitle';
+        add(title,'strong',row.title);
+        if (row.prompt) attachPrompt(title,item,row.prompt,++promptIndex);
         const ready = row.status === 'Ready' && row.id;
-        add(label,'small',[row.id ? '' : row.status, row.genre, row.bpm + ' BPM', ready || !row.id ? '' : row.status].filter(Boolean).join(' / '));
+        add(label,'small',[row.id ? '' : row.status, row.genre, row.bpm ? row.bpm + ' BPM' : '', ready || !row.id ? '' : row.status === 'Off' ? 'Downloads off' : row.status].filter(Boolean).join(' / '));
         add(item,'time',row.length ? time(row.length) : '');
         const btn = add(item,'button');
         btn.type = 'button';
         btn.className = 'key';
-        btn.title = 'Download ' + row.title + ' as MP3';
+        btn.title = ready ? 'Download ' + row.title + ' as MP3' : row.status === 'Off' ? 'Song downloads are off' : row.status;
         btn.setAttribute('aria-label',btn.title);
         btn.append(download.firstElementChild.cloneNode(true));
         if (ready) btn.dataset.id = row.id;
@@ -1100,7 +1178,10 @@ const magnets = (() => {
                     const x = side ? d : shift, y = side ? shift : d;
                     const overlap = side ? Math.min(a.bottom,b.bottom+y)-Math.max(a.top,b.top+y)
                         : Math.min(a.right,b.right+x)-Math.max(a.left,b.left+x);
-                    const score = Math.abs(d) + .15*Math.abs(shift);
+                    // Prefer a shared corner to a slightly closer edge partway down
+                    // a taller player when dragging one side panel under another.
+                    const aligned = Math.min(Math.abs(start),Math.abs(end)) <= reach;
+                    const score = Math.abs(d) + .15*Math.abs(shift) + (aligned ? 0 : reach);
                     if (overlap < 42 || (best && score >= best.score)) return;
                     for (const part of group) {
                         const r = boxes.get(part);
@@ -1316,8 +1397,64 @@ function popOut(panel) {
 window.addEventListener('pagehide', () => {
     for (const panel of popped.keys()) dock(panel,false);
 });
+let emojiNames = {};
+function closePicker() {
+    const open = chatLog.querySelector('.emoji-picker');
+    if (!open) return;
+    const trigger = open.parentElement.querySelector('.react');
+    trigger.setAttribute('aria-expanded','false');
+    open.remove();
+    return trigger;
+}
+async function react(row,emoji,active) {
+    closePicker();
+    try {
+        const result = await send('/reaction',{id:Number(row.dataset.id),emoji,active},voterHeader);
+        if (!result.ok) throw new Error();
+        await update();
+    } catch {
+        noteError = 'Could not update that reaction. Try again.';
+        inboxStatus();
+    }
+}
+function reactionButton(row,emoji,chip) {
+    const btn = document.createElement('button');
+    const mine = !!row.votes.find(v => v.emoji === emoji)?.mine;
+    const label = emojiNames[emoji] || emoji;
+    btn.type = 'button';
+    btn.title = mine ? 'Remove ' + label : label;
+    btn.setAttribute('aria-label',btn.title + (chip ? ' · ' + chip.count + (chip.hosts ? ' · ' + chip.hosts : '') : ''));
+    btn.setAttribute('aria-pressed',String(mine));
+    btn.textContent = chip ? emoji + ' ' + chip.count : emoji;
+    if (chip?.hosts) {
+        const host = document.createElement('span');
+        host.textContent = chip.hosts;
+        btn.append(host);
+    }
+    btn.onclick = () => react(row,emoji,!mine);
+    return btn;
+}
+function showPicker(row,trigger) {
+    if (closePicker() === trigger) return;
+    const picker = document.createElement('div');
+    picker.className = 'emoji-picker';
+    picker.setAttribute('role','group');
+    picker.setAttribute('aria-label','Reactions');
+    for (const emoji of Object.keys(emojiNames)) picker.append(reactionButton(row,emoji));
+    picker.onkeydown = event => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        event.stopPropagation();
+        closePicker()?.focus();
+    };
+    row.append(picker);
+    trigger.setAttribute('aria-expanded','true');
+    picker.firstChild?.focus({preventScroll:true});
+    picker.scrollIntoView({block:'nearest'});
+}
 function showChat(s) {
     if (!chat.open || !s.chat) return;
+    if (s.emojis) emojiNames = s.emojis;
     if (s.instance !== chatInstance) {
         chatLog.replaceChildren();
         chatInstance = s.instance;
@@ -1341,16 +1478,41 @@ function showChat(s) {
         if (row?.dataset.id !== String(post.id)) {
             row = document.createElement('li');
             row.dataset.id = post.id;
+            const trigger = add(row,'button');
+            trigger.className = 'react';
+            trigger.type = 'button';
+            trigger.title = 'React to message';
+            trigger.setAttribute('aria-label',trigger.title);
+            trigger.setAttribute('aria-expanded','false');
+            trigger.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3a9 9 0 1 0 8 9M8 11h.6M14 11h.6M8 15q3.5 4 7 0M20 1v6M17 4h6"/></svg>';
+            trigger.onclick = () => showPicker(row,trigger);
             add(row,'time',stamp.format(new Date(post.time))).dateTime = post.time;
             add(row,'strong',post.name);
             if (post.transition || post.chatTo != null) {
                 row.className = post.transition ? 'transition' : 'typed';
                 add(row,'small',post.transition ? post.song : post.chatTo ? 'To ' + post.chatTo : 'In chat');
             } else if (post.direct) add(row,'small','To studio').className = 'direct';
+            if (post.quote) {
+                const quote = add(row,'blockquote');
+                quote.title = post.quote.text;
+                add(quote,'b',post.quote.name);
+                add(quote,'span',post.quote.text);
+            }
             add(row,'p',post.text);
             chatLog.insertBefore(row,cursor);
         }
         cursor = row.nextElementSibling;
+        const votes = post.reactions || [];
+        if (JSON.stringify(votes) !== JSON.stringify(row.votes)) {
+            row.votes = votes;
+            row.querySelector('.reactions')?.remove();
+            if (votes.length) {
+                const chips = document.createElement('div');
+                chips.className = 'reactions';
+                for (const vote of votes) chips.append(reactionButton(row,vote.emoji,vote));
+                row.querySelector('p').after(chips);
+            }
+        }
         if (post.song && !post.transition && !row.querySelector('.response')) {
             const response = add(row,'div');
             response.className = 'response';
@@ -1379,7 +1541,7 @@ function panelLayout(panel) {
             byId('chatEmpty').textContent = 'Loading chat…';
         }
     } else if (!open) {
-        lastRows = '';
+        lastRows = listed = '';
         const loading = document.createElement('p');
         loading.textContent = 'Loading playlist…';
         songs.replaceChildren(loading);
@@ -1540,9 +1702,12 @@ async function update() {
     pending = true;
     try {
         const params = new URLSearchParams();
-        if (playlist.open) params.set('playlist','1');
+        if (playlist.open) {
+            params.set('playlist','1');
+            if (listed) params.set('listed',listed);
+        }
         if (chat.open) params.set('chat',String(chatVersion));
-        const response = await fetch(params.toString() ? 'state?' + params : 'state', {cache: 'no-store', signal: AbortSignal.timeout(6000)});
+        const response = await fetch(params.toString() ? 'state?' + params : 'state', {cache: 'no-store', headers:chat.open ? voterHeader : {}, signal: AbortSignal.timeout(6000)});
         if (!response.ok) throw new Error();
         const s = await response.json();
         state = s;
@@ -1550,7 +1715,10 @@ async function update() {
         if (active && (restarted || (stalledAt && Date.now() - stalledAt > 16000))) reconnect();
         if (active && retryAt && !s.stopped && !s.stationPaused && (restarted || Date.now() >= retryAt)) connect();
         if (Number.isInteger(s.listeners)) byId('listeners').textContent = s.listeners + (s.listeners === 1 ? ' listener' : ' listeners');
-        if (s.playlist) showRows(s.playlist);
+        if (s.playlist && playlist.open) {
+            showRows(s.playlist);
+            listed = s.listVersion || '';
+        }
         showChat(s);
         const message = active && s.studioPost;
         if (message && (byId('originalNote').textContent !== message.text || byId('sender').textContent !== message.name)) {
@@ -1558,7 +1726,22 @@ async function update() {
             byId('originalNote').textContent = message.text;
             byId('originalNote').scrollTop = 0;
         }
-        byId('post').hidden = !message;
+        byId('currentMessage').hidden = !message;
+        const requests = s.studioQueue || [];
+        const queue = byId('studioQueue');
+        const signature = JSON.stringify(requests);
+        if (signature !== queue.lastSeen) {
+            queue.lastSeen = signature;
+            queue.replaceChildren(...requests.map(note => {
+                const li = document.createElement('li');
+                const author = document.createElement('b');
+                author.textContent = note.name;
+                li.append(author,document.createTextNode(note.text));
+                return li;
+            }));
+            queue.hidden = !requests.length;
+        }
+        byId('post').hidden = !message && !requests.length;
         if (Number.isInteger(s.visual)) scene?.configure(s.visual,s.visualSeconds);
         queued = s.messages || 0;
         inboxStatus();

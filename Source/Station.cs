@@ -153,13 +153,17 @@ internal static class VisualOptions
 
 internal sealed record PanelPosition(bool Floating, double Left, double Top, double Width, double Height, DockLink? Link = null);
 
+internal enum Retention { None, Last10, All }
+
 internal record Settings
 {
     public int Visual { get; init; }
     public int VisualSeconds { get; init; } = 30;
     public bool Mixed { get; init; } = true;
-    public bool KeepNarrator { get; init; }
-    public bool KeepMusic { get; init; }
+    public Retention NarratorFiles { get; init; }
+    public Retention MusicFiles { get; init; }
+    internal bool KeepNarrator => NarratorFiles != Retention.None;
+    internal bool KeepMusic => MusicFiles != Retention.None;
     public string[] Genres { get; init; } = Genre.Defaults;
     public bool Narrator { get; init; } = true;
     public bool ExplicitBanter { get; init; } = true;
@@ -180,10 +184,17 @@ internal record Settings
         {
             if (File.Exists(Paths.SettingsFile))
             {
-                var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(Paths.SettingsFile))!;
+                using var document = JsonDocument.Parse(File.ReadAllText(Paths.SettingsFile));
+                var json = document.RootElement;
+                var s = json.Deserialize<Settings>() ?? throw new InvalidDataException("Empty settings.");
+                Retention ReadMode(string key, Retention mode, string legacy) =>
+                    json.TryGetProperty(key, out _) && Enum.IsDefined(mode) ? mode :
+                    json.TryGetProperty(legacy,out var old) && old.ValueKind == JsonValueKind.True ? Retention.All : Retention.None;
                 var valid = Genre.Valid(s.Genres);
                 return s with
                 {
+                    MusicFiles = ReadMode(nameof(MusicFiles),s.MusicFiles,"KeepMusic"),
+                    NarratorFiles = ReadMode(nameof(NarratorFiles),s.NarratorFiles,"KeepNarrator"),
                     Genres = valid.Length > 0 ? valid : Genre.Defaults,
                     GuestKey = PhoneServer.ValidInvite(s.GuestKey) ? s.GuestKey : "",
                     Visual = s.Visual >= 0 && s.Visual < VisualOptions.Names.Length ? s.Visual : 0,
@@ -195,8 +206,23 @@ internal record Settings
             }
         }
         catch (Exception e) { Paths.Log(e.Message); }
-        return new();
+        return !File.Exists(Paths.SettingsFile) && !Directory.Exists(Paths.Songs)
+            ? new() { MusicFiles = Retention.Last10, NarratorFiles = Retention.Last10 } : new();
     }
+
+    // An older player still running can rewrite settings on exit. Only apply
+    // a staged change after taking the station mutex, for this exact folder.
+    internal static void ApplyPendingRetention()
+    {
+        string flag = Path.Combine(Paths.Data,"last-ten.once");
+        if (!File.Exists(flag) || !File.Exists(Paths.SettingsFile) ||
+            !string.Equals(File.ReadAllText(flag).Trim(),Path.GetFullPath(Paths.Songs),StringComparison.OrdinalIgnoreCase)) return;
+        using var doc = JsonDocument.Parse(File.ReadAllText(Paths.SettingsFile));
+        if (doc.RootElement.Deserialize<Settings>() == null) return;
+        (Load() with { MusicFiles = Retention.Last10, NarratorFiles = Retention.Last10 }).Save();
+        File.Delete(flag);
+    }
+
     public void Save()
     {
         string path = Paths.SettingsFile;

@@ -4,8 +4,8 @@ namespace Nightwave;
 
 internal record StudioMessage(string Text, string Name = "")
 {
-    // Direct address and clear requests are the exception. A conversation about
-    // music between friends must not spend a production slot.
+    // Only an explicit @ tag, request command or clear music request is direct.
+    // Listeners can talk about the hosts without reserving a production slot.
     internal bool ToStudio
     {
         get
@@ -14,8 +14,6 @@ internal record StudioMessage(string Text, string Name = "")
             if (Regex.IsMatch(Text, @"(?:^|\s)@(?:mara|miles|dj|studio)\b|^(?:/(?:request|dj)\b|(?:song request|request|musikwunsch|wunsch)\s*:)", match))
                 return true;
             if (Text.StartsWith('@')) return false;
-            if (Regex.IsMatch(Text, @"^(?:(?:hey|hi|hallo|yo|hello)[\s,!]+)?(?:mara|miles|dj)\b(?!['’]s|\s+(?:ist|war|hat|is|was|has)\b)", match))
-                return true;
             if (Regex.IsMatch(Text, @"^(?:(?:please|bitte)[,\s]+)?(?:(?:can|could|would|will) you (?:please )?|(?:kannst|könntest|würdest) du (?:bitte )?)?(?:play|spin|put on|drop|spiel|spiele|spielst du|leg mal|generiere|generate|ich wünsche mir|make me a (?:song|track)|can (?:we|i) (?:get|hear) (?:some|a song|a track)|how about some)\s+", match))
                 return true;
             return Regex.IsMatch(Text, @"\b(?:please|next|bitte|spielen|auflegen|hören)[.!?]*$", match)
@@ -39,8 +37,10 @@ internal record StudioMessage(string Text, string Name = "")
 
 // Chat history is separate from the production inbox, which can contain
 // private requests that were never displayed.
+internal sealed record ChatQuote(long Id, string Name, string Text);
 internal sealed record ChatLine(long Id, DateTimeOffset Time, string Name, string Text,
-    bool Direct, string? Song, string? Host, string? Reply, bool Transition, string? ChatTo = null)
+    bool Direct, string? Song, string? Host, string? Reply, bool Transition, string? ChatTo = null, ChatQuote? Quote = null,
+    ReactionCount[]? Reactions = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public bool FromHost => Transition || ChatTo != null;
@@ -50,7 +50,7 @@ internal sealed record ChatLine(long Id, DateTimeOffset Time, string Name, strin
     public string Clock => Time.LocalDateTime.ToString("HH:mm");
 }
 
-internal sealed class StudioChat
+internal sealed partial class StudioChat
 {
     internal const int Capacity = 50;
     // The mixer can publish a prepared post without waiting for the UI or a
@@ -66,11 +66,19 @@ internal sealed class StudioChat
     {
         DateTimeOffset time;
         internal StudioMessage Note => note;
+        internal Dictionary<string,HashSet<string>>? Votes;
         internal bool Direct => direct;
         internal bool FromHost => transition || chatTo != null;
+        internal long ReadyAt { get; private set; }
         internal long Id { get; private set; }
         internal bool InChat => Volatile.Read(ref chat.posts[Id % Capacity]) == this;
         string? host, script;
+        ChatQuote? savedQuote;
+        internal Post? Source { get; private set; }
+        internal StudioMessage? Subject => Source is { Direct: false } ? Source.Note : null;
+        internal void WriteReply(string hostName, string answer) =>
+            new Post(chat, new(answer, hostName), direct: false, chatTo: note.Name) { Source = this }.Publish();
+        internal volatile string? SpokenReply;
         volatile string? song;
         volatile bool heard;
 
@@ -80,6 +88,7 @@ internal sealed class StudioChat
             time = line.Time;
             host = line.Host;
             script = line.Reply;
+            savedQuote = line.Quote;
             song = line.Song;
             heard = song != null;
             chat.posts[Id % Capacity] = this;
@@ -88,6 +97,7 @@ internal sealed class StudioChat
         internal void Publish()
         {
             time = DateTimeOffset.UtcNow;
+            if (!FromHost) ReadyAt = Environment.TickCount64 + Random.Shared.Next(3000,12001);
             Id = Interlocked.Increment(ref chat.sequence);
             Volatile.Write(ref chat.posts[Id % Capacity], this);
             chat.Changed();
@@ -95,10 +105,17 @@ internal sealed class StudioChat
 
         // Called at the actual handoff. No chat lock, file access or object
         // allocation on the playback thread, even when someone is posting.
-        internal void Broadcast(string title, Announcement? voice)
+        internal void Broadcast(string title, Announcement? voice, Post? replyingTo = null)
         {
             if (transition)
             {
+                // An answer can be dozens of rows behind the live conversation.
+                // Give the transcript its own on-air ID and keep the prompt in place.
+                if (replyingTo is { InChat: true, FromHost: false })
+                {
+                    Source = replyingTo;
+                    Source.SpokenReply = note.Text;
+                }
                 song = title;
                 Publish();
                 return;
@@ -108,6 +125,13 @@ internal sealed class StudioChat
             song = title;
             chat.Changed();
         }
+        internal Post StartComment(string title, Announcement voice)
+        {
+            var transcript = new Post(chat, new(voice.Script!, voice.Host), direct: false, transition: true);
+            transcript.Broadcast(title, voice, this);
+            return transcript;
+        }
+
         internal void Heard()
         {
             if (heard || song == null) return;
@@ -118,8 +142,10 @@ internal sealed class StudioChat
         {
             string? title = phone && !heard ? null : song;
             if (transition && title == null) return null;
+            var quote = Source == null ? savedQuote : new ChatQuote(Source.Id,
+                Source.Note.Name.Length == 0 ? "Listener" : Source.Note.Name, Source.Note.Text);
             return new(Id, time, note.Name.Length == 0 ? "Listener" : note.Name, note.Text, direct,
-                title, title == null ? null : host, title == null ? null : script, transition, chatTo);
+                title, title == null ? null : host, title == null ? null : script, transition, chatTo, quote);
         }
     }
     IEnumerable<Post> Timeline()
@@ -133,17 +159,25 @@ internal sealed class StudioChat
     }
     // Only collect fresh conversation at voice-writing time. A cancelled render
     // leaves its discussion available. Later posts wait for the following break.
-    internal readonly record struct Discussion(long Through, string? Json, Post? Last);
-    long covered, typed;
+    internal readonly record struct Discussion(long Through, string? Json, Post? Last, long ReadyAt = 0)
+    {
+        internal bool Ready => Environment.TickCount64 >= ReadyAt;
+    }
+    long covered, typed, reacted;
+    internal void FinishReactions(Discussion room)
+    {
+        lock (gate) reacted = Math.Max(reacted,room.Through);
+    }
     static readonly JsonSerializerOptions compact = new()
     {
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
-    internal Discussion Recent(bool forTyping = false)
+    internal Discussion Recent(bool forTyping = false, bool forReactions = false)
     {
         Post[] fresh;
-        lock (gate) fresh = Timeline().Where(p => !p.FromHost && (forTyping || !p.Direct) &&
-            p.Id > (forTyping ? typed : covered)).TakeLast(10).ToArray();
+        bool numbered = forTyping || forReactions;
+        lock (gate) fresh = Timeline().Where(p => !p.FromHost && (numbered || !p.Direct) &&
+            p.Id > (forReactions ? reacted : forTyping ? typed : covered)).TakeLast(10).ToArray();
         if (fresh.Length == 0) return default;
         // The local host has a 2048-token context. Budget UTF-8 bytes as well
         // as message count for long multilingual posts and emoji.
@@ -153,7 +187,8 @@ internal sealed class StudioChat
         {
             var note = post.Note;
             var text = note.Text;
-            string Item() => JsonSerializer.Serialize(new { name = note.Name, text }, compact);
+            string Item() => numbered ? JsonSerializer.Serialize(new { id = post.Id, name = note.Name, text }, compact)
+                : JsonSerializer.Serialize(new { name = note.Name, text }, compact);
             var item = Item();
             if (selected.Count == 0 && Encoding.UTF8.GetByteCount(item) > room)
             {
@@ -164,7 +199,7 @@ internal sealed class StudioChat
             if (room < 0) break;
             selected.Push(item);
         }
-        return new(fresh[^1].Id, "[" + string.Join(',', selected) + "]", fresh[^1]);
+        return new(fresh[^1].Id, "[" + string.Join(',', selected) + "]", fresh[^1], fresh[0].ReadyAt);
     }
     // Typing and speaking have independent cursors. A text response cannot
     // claim an on-air slot, cover a discussion or spend a request.
@@ -174,8 +209,9 @@ internal sealed class StudioChat
         {
             if (room.Through <= typed || room.Last is not { InChat: true, FromHost: false } last) return;
             typed = room.Through;
+            reacted = Math.Max(reacted,typed);
             if (!string.IsNullOrWhiteSpace(answer))
-                new Post(this, new(answer, host), direct: false, chatTo: last.Note.Name).Publish();
+                last.WriteReply(host,answer);
         }
     }
     internal void Covered(long through)
@@ -191,9 +227,13 @@ internal sealed class StudioChat
         // Two listeners can send identical requests. Match the actual queue entry.
         lock (gate) return Timeline().FirstOrDefault(p => p.Direct && ReferenceEquals(p.Note, message));
     }
-    internal ChatLine[] Read(bool phone)
+    internal ChatLine[] Read(bool phone, string? viewer = Desktop)
     {
-        lock (gate) return Timeline().Select(p => p.Read(phone)).OfType<ChatLine>().ToArray();
+        lock (gate) return Timeline().Select(p =>
+        {
+            var row = p.Read(phone);
+            return row == null || viewer == null || p.Votes == null ? row : row with { Reactions = Counts(p,viewer) };
+        }).OfType<ChatLine>().ToArray();
     }
     internal void Restore(ChatArchive history, List<StudioMessage> pending)
     {
@@ -208,13 +248,14 @@ internal sealed class StudioChat
                 pending[slot].Text == line.Text && (pending[slot].Name == "" ? "Listener" : pending[slot].Name) == line.Name)
                 note = pending[slot];
             new Post(this, note, line.Direct, line.Transition, line.ChatTo).Restore(line);
-            typed = covered = sequence = line.Id;
+            reacted = typed = covered = sequence = line.Id;
         }
+        RestoreReactions(history.Votes);
         Changed();
     }
     internal void EndSession()
     {
-        lock (gate) typed = covered = Interlocked.Read(ref sequence);
+        lock (gate) reacted = typed = covered = Interlocked.Read(ref sequence);
     }
     internal void Clear()
     {
@@ -257,10 +298,11 @@ internal sealed class ListenerInbox
     }
     internal ChatArchive Snapshot()
     {
-        lock (gate) return new(Chat.Read(false), pending.Select(note => Chat.Find(note)?.Id ?? 0).ToArray());
+        lock (gate) return new(Chat.Read(false,null), pending.Select(note => Chat.Find(note)?.Id ?? 0).ToArray(), Chat.SaveReactions());
     }
     internal void Restore(ChatArchive history) => Chat.Restore(history, pending);
     public int Count { get { lock (gate) return pending.Count; } }
+    internal StudioMessage[] Pending() { lock (gate) return pending.ToArray(); }
     public StudioMessage? Peek(bool canSpeak = true)
     {
         lock (gate) return pending.FirstOrDefault(s => canSpeak || !needsHost.Contains(s));

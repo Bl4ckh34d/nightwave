@@ -9,7 +9,8 @@ internal sealed record PlaylistLine(PlaylistRow Track, string Heading)
     public bool Ready => Track.Status == "Ready";
     public string Duration => Track.Length > 0 ? $"{Track.Length / 60}:{Track.Length % 60:00}" : "";
     public string Detail => Track.Id == null ? $"{Track.Status}   /   {Track.Genre}   /   {Track.Bpm} BPM" :
-        $"{Track.Genre}   /   {Track.Bpm} BPM" + (Ready ? "" : "   /   " + Track.Status);
+        Track.Genre + (Track.Bpm > 0 ? $"   /   {Track.Bpm} BPM" : "") +
+        (Ready ? "" : "   /   " + (Track.Status == "Off" ? "Downloads off" : Track.Status));
     public string Tip => Ready ? "Download " + Track.Title + " as MP3" : Track.Status;
 }
 
@@ -18,14 +19,14 @@ public partial class PlaylistPanel : UserControl
     PlaylistRow[]? shown;
     public PlaylistPanel() => InitializeComponent();
 
-    Mixer? source;
+    Radio? source;
 
     internal void Refresh(Radio station)
     {
-        source = station.Bus;
+        source = station;
         Empty.Text = station.Running ? station.QueueStatus : "Press Play to start the playlist.";
         var rows = station.Playlist();
-        if (shown != null && rows.SequenceEqual(shown)) return;
+        if (ReferenceEquals(shown,rows)) return;
         shown = rows;
         Empty.Visibility = rows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         Rows.ItemsSource = rows.Select((item, i) => new PlaylistLine(item,
@@ -37,9 +38,9 @@ public partial class PlaylistPanel : UserControl
         if (sender is Button { Tag: Guid id } && source != null) await Save(Window.GetWindow(this), source, id);
     }
 
-    internal static async Task Save(Window owner, Mixer bus, Guid id)
+    internal static async Task Save(Window owner, Radio station, Guid id)
     {
-        var file = bus.FindTrack(id);
+        var file = await station.Download(id,CancellationToken.None);
         if (file?.Audio is not { } data)
         {
             MessageBox.Show(owner, "This track is no longer available.", "Nightwave");

@@ -23,8 +23,9 @@ public partial class OptionsWindow : Window
         InitializeComponent();
         Height = Math.Min(Height, SystemParameters.WorkArea.Height - 16);
         EnableHost.IsChecked = current.Narrator;
-        KeepNarrator.IsChecked = current.KeepNarrator;
-        KeepMusic.IsChecked = current.KeepMusic;
+        KeepMusic.ItemsSource = KeepNarrator.ItemsSource = new[] { "None", "Last 10", "All" };
+        KeepNarrator.SelectedIndex = (int)current.NarratorFiles;
+        KeepMusic.SelectedIndex = (int)current.MusicFiles;
         EnablePhone.IsChecked = current.PhoneEnabled;
         invite = current.GuestKey;
         EnableGuests.IsChecked = PhoneServer.ValidInvite(invite);
@@ -240,6 +241,13 @@ public partial class OptionsWindow : Window
     void SaveClick(object sender, RoutedEventArgs e)
     {
         if (Pool.Length == 0) return;
+        if (KeepMusic.SelectedIndex < 0 || KeepNarrator.SelectedIndex < 0)
+        {
+            Feedback.Text = "Choose a limit for both music and narrator files.";
+            Feedback.Foreground = (Brush)FindResource("Alert");
+            (KeepMusic.SelectedIndex < 0 ? KeepMusic : KeepNarrator).Focus();
+            return;
+        }
         var paths = fields.Select(x => x.Text.Trim().Trim('"')).ToArray();
         var updated = Paths.Models with { Ace = paths[0], Llama = paths[1], Gemma = paths[2], Vox = paths[3], VoiceModel = paths[4],
             AceRoot = Paths.Ace == paths[0] ? Paths.Models.AceRoot : "" };
@@ -266,7 +274,7 @@ public partial class OptionsWindow : Window
             Visual = Presets.Children.OfType<RadioButton>().TakeWhile(r => r.IsChecked != true).Count(),
             VisualSeconds = Shuffle.IsChecked != true ? 0 : BySong.IsChecked == true ? VisualOptions.PerSong : VisualOptions.Intervals[rate],
             Narrator = EnableHost.IsChecked == true,
-            KeepNarrator = KeepNarrator.IsChecked == true, KeepMusic = KeepMusic.IsChecked == true,
+            NarratorFiles = (Retention)KeepNarrator.SelectedIndex, MusicFiles = (Retention)KeepMusic.SelectedIndex,
             PhoneEnabled = EnablePhone.IsChecked == true,
             GuestKey = EnableGuests.IsChecked == true && EnablePhone.IsChecked == true ? invite : "",
             ExplicitBanter = Banter.IsChecked == true,
