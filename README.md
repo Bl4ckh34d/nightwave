@@ -1,8 +1,8 @@
 # Nightwave
 
-Nightwave is a private Windows radio station. While a track plays, the local music engine writes the next one. An English-speaking host talks over the crossfade. The player keeps the music as stereo WAVs. Listen on the PC or open the optional phone player over Tailscale.
+Nightwave is a private Windows radio station. While you listen, the local music engine prepares up to two tracks ahead. An English-speaking host talks over the crossfade. The player keeps the music as stereo WAVs. Listen on the PC or open the optional phone player over Tailscale.
 
-![Nightwave playing a locally generated track](docs/player.png)
+![Compact Nightwave player with name and message fields](docs/player.png)
 
 [Download Nightwave for Windows x64](https://github.com/Bl4ckh34d/nightwave/releases/latest/download/Nightwave.exe)
 
@@ -34,13 +34,15 @@ Uncheck **Enable phone player** to close the local listener. To remove only the 
 
 ### Send a request or talk to the host
 
-Use the text field below the player on the PC or phone. Press **Enter** or **Send**. You can use English or German. Try “Play drum and bass about a frozen space station” or “Hi Miles, greetings from Berlin! Which instrument would you take to a desert island?”
+Enter an optional **Name** below the player on the PC or phone. Mara or Miles will address you by that name on air. It stays in that window for your next message. Clear it to send without a name. The name can have up to 32 characters.
+
+Type your message in English or German. Press **Enter** or **Send**. Try “Play drum and bass about a frozen space station” or “Hi Miles, greetings from Berlin! Which instrument would you take to a desert island?”
 
 Nightwave keeps up to eight messages of 240 characters each in the station inbox. Sending a message does not start playback. The next new generation uses one message. Songs already queued or rendering stay in place.
 
 - A music request can override the rotation once. The local text model chooses the closest preset, translates the theme into an English instrumental prompt and writes a brief personal response.
 - A greeting or question goes to the host. The random music selection is unchanged. Pure studio messages wait when narration is off. With narration enabled, a message can include both a request and a greeting.
-- Pending messages are local to the PC in `%LOCALAPPDATA%\Nightwave\inbox.json`. The phone displays the pending count. Replies are audible to everyone listening and remain in the announcement archive. The original message is excluded from WAV metadata.
+- Pending names and messages stay on the PC in `%LOCALAPPDATA%\Nightwave\inbox.json`. Other listeners see only the pending count. Replies, including spoken names, are audible to everyone listening and remain in the announcement archive. Nightwave excludes the name field and original message from song metadata.
 
 ### Local engines
 
@@ -63,7 +65,8 @@ Check that `acemusic ps --json` can reach the installed service. The player can 
 - Pick a length or choose **Random 2:00–10:00**. At the selected tempo, Nightwave picks a whole number of bars in that range. Fixed lengths round to the nearest allowed bar. The default target is 2:45. Automatic fades and WAV endings use the planned tempo and meter. The model can drift from that grid.
 - The text model suggests a title, scene, mood, instrumentation, style and arrangement. It receives up to five recent ideas to encourage variety. The host draws on both tracks’ production notes. It does not analyze the finished audio.
 - A two-deck mixer lowers both tracks during the announcement. If the voice is late, the music crossfades on its own. If a track is late, a passage from the current song repeats with a short crossfade.
-- Pause the phone and pause or mute the desktop to hold your place. Nightwave can finish filling one upcoming song and one voice break. The generator then waits until the next track starts fading in. Changes to the rotation or host may replace the queued material.
+- While someone is listening, Nightwave fills two upcoming slots, one at a time. Each intro belongs to the transition between its two tracks. **1 ready** means the next song is waiting. **2nd 45%** shows progress on the second track. **2 ready** means production is idle until the next transition. On an empty station the buffer takes time to fill.
+- Pause the phone and pause or mute the desktop to hold your place. Nightwave can finish the current production, then sleeps until someone listens again. Changes to the rotation or host may replace upcoming material.
 - If the text model is unavailable, randomized local prompts and short scripted introductions keep the station working. An unavailable speech engine leaves music playing. ACE is required to generate new tracks.
 
 ## Controls
@@ -76,11 +79,12 @@ Check that `acemusic ps --json` can reach the installed service. The player can 
 | N | Crossfade to the next song as soon as it is ready |
 | M | Mute or restore the player volume |
 | Ctrl+D | Switch between compact and full size, also available by double-clicking the title bar |
-| Enter / Esc in the studio field | Send the message / return to playback shortcuts |
+| Enter in Name | Move to the message field |
+| Enter / Esc in the message field | Send the message / return to playback shortcuts |
 | Ctrl+, | Open settings |
 | Ctrl+O | Open the Songs folder |
 
-The position bar seeks within the current track for everyone. **Previous** and **Next** work on both players. The phone hears changes after its buffered audio. Previous loads the earlier song, then plays forward through the saved transitions until the live queue resumes. The producer keeps one upcoming pair ready. **Stop** ends all streams and cancels work in progress. Closing the player saves its volume and size.
+The position bar seeks within the current track for everyone. **Previous** and **Next** work on both players. The phone hears changes after its buffered audio. Previous loads the earlier song, then plays forward through the saved transitions until the live queue resumes. Both upcoming slots stay in place during replay. **Stop** ends all streams and cancels work in progress. Closing the player saves its volume and size.
 
 ## Files and troubleshooting
 
@@ -103,7 +107,7 @@ dotnet publish Source/Nightwave.csproj -c Release -o .
 
 The optional Python audio test uses NumPy. It checks voice level, peak margin and noise attenuation without loading a model.
 
-To check request interpretation, song direction and the host reply with the local LLM, run `dotnet run --project Tests/Checks.csproj -- --listener Mara "Hi Mara, play liquid DnB about a comet"`. This test stops before audio generation and leaves the on-air queue alone.
+To check request interpretation, song direction and the host reply with the local LLM, run `dotnet run --project Tests/Checks.csproj -- --listener Mara "Hi Mara, play liquid DnB about a comet" "Alex"`. The final name is optional. This test stops before audio generation and leaves the on-air queue alone.
 
 To exercise a live station with configured models and a muted audio device, run `dotnet run --project Tests/Checks.csproj -- --broadcast ./Songs Miles`. Replace `Miles` with `Mara` or `off`. This generates and keeps real music. The test starts with a matching saved track if available, advances near the end and checks that playback continues after the transition.
 

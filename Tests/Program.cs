@@ -60,18 +60,21 @@ if (args is ["--broadcast", var destination, var voice])
     try
     {
         var last = "";
-        while (timer.Elapsed.TotalMinutes < 7)
+        while (timer.Elapsed.TotalMinutes < 10)
         {
             var v = station.Bus.State;
-            string message = $"{v.Now?.Track.Title} / {station.Status} / {station.VoiceState} / {v.Next?.Track.Title}";
+            var ahead = station.Bus.Production;
+            string message = $"{v.Now?.Track.Title} / {station.QueueStatus} / {station.VoiceState} / {v.Next?.Track.Title} / {ahead.Second?.Track.Title}";
             if (message != last) { Console.WriteLine($"{timer.Elapsed.TotalSeconds,5:F1}s {message}"); last = message; }
             if (station.Fault != null || station.VoiceState == "Unavailable") throw new Exception("Check the station log");
-            if (v.Next != null && (v.HasBreak || !settings.Narrator)) break;
+            if (ahead.Count == 2 && (!settings.Narrator || (ahead.HasBreak && ahead.HasSecondBreak))) break;
             await Task.Delay(250);
         }
         var snapshot = station.Bus.State;
         Check(snapshot.Now != null && snapshot.Next != null && snapshot.Frame > Song.Hz, "live buffering while WaveOut is playing");
-        Check(!station.DesignFallback && (!settings.Narrator || station.VoiceState == "Ready"), "local composition and script");
+        var queued = station.Bus.Production;
+        Check(!station.DesignFallback && queued.Count == 2 && (!settings.Narrator || (queued.HasBreak && queued.HasSecondBreak)),
+            "local composition and two queued tracks with their requested intros");
         Check(settings.Genres.Contains(snapshot.Next!.Track.Genre), "selected genre");
         var incoming = snapshot.Next;
         Check(incoming.Track.Bars > 0 && incoming.Frames == incoming.Track.FramesForBars(incoming.Track.Bars), "sample-accurate bar endpoint");
@@ -79,7 +82,7 @@ if (args is ["--broadcast", var destination, var voice])
         station.Bus.Pause(true);
         var held = station.Bus.State;
         await Task.Delay(2400);
-        Check(station.Bus.State == held && station.Status == "Ready", "paused with the same upcoming pair");
+        Check(station.Bus.State == held && station.Bus.Production == queued && station.Status == "Ready", "paused with both upcoming tracks");
         station.Bus.Volume(0);
         station.Bus.Pause(false);
         await Task.Delay(1200);
@@ -98,7 +101,8 @@ if (args is ["--broadcast", var destination, var voice])
             await Task.Delay(100);
         }
         var done = station.Bus.State;
-        Check(done.Now == snapshot.Next && !done.Mixing && done.Speaking == null && heard == settings.Narrator, "automatic handoff and voice release");
+        Check(done.Now == snapshot.Next && done.Next == queued.Second && !done.Mixing && done.Speaking == null &&
+            heard == settings.Narrator, "automatic handoff promotes the second song and releases the first voice");
         Check(productionStarted, "next generation starts during the handoff");
         Check(device.PlaybackState == PlaybackState.Playing, "continuous audio device");
     }
