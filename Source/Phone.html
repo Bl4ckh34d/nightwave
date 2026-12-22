@@ -100,7 +100,17 @@ dialog {
     border: 1px solid var(--ridge);
 }
 dialog::backdrop { background: var(--ink); opacity: .85 }
-form { height: 100%; display: flex; flex-direction: column }
+#program { height: 100%; display: flex; flex-direction: column }
+#studio { margin-top: var(--gap); display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px }
+#note {
+    min-width: 0; background: var(--ink); color: var(--text); border: 1px solid var(--ridge);
+    min-height: 44px; padding: 0 8px; border-radius: 3px; font: 16px var(--face);
+}
+#note::placeholder { color: var(--soft); font-size: 14px }
+#submitNote { padding: 0 12px; background: var(--amber); color: var(--ink) }
+#submitNote:disabled { background: var(--steel); color: var(--soft); cursor: default }
+#inbox { margin: 8px 0 0; font-size: 14px; color: var(--phosphor) }
+#inbox:empty { display: none }
 .bar, .actions { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--steel) }
 h2 { font-size: 21px; margin: 0 auto 0 0 }
 #close { width: 44px }
@@ -176,6 +186,12 @@ input[type=search]::placeholder { color: var(--soft) }
     <div><dt>Up next</dt><dd><span id="next">Waiting for playback</span><span id="detail"></span></dd></div>
     <div><dt>Host</dt><dd id="host">Loading…</dd></div>
   </dl>
+  <form id="studio">
+    <input type="text" id="note" aria-label="Song request or studio message" placeholder="Theme, genre or message"
+           enterkeyhint="send" autocomplete="off" maxlength="240" required>
+    <button id="submitNote" type="submit" disabled>Send</button>
+  </form>
+  <p id="inbox" role="status"></p>
   <audio id="radio" preload="none"></audio>
 </main>
 <dialog id="options" aria-labelledby="dialogTitle">
@@ -336,6 +352,30 @@ byId('program').onsubmit = async event => {
     }
 };
 const player = byId('radio'), session = navigator.mediaSession;
+const note = byId('note'), submitNote = byId('submitNote'), inbox = byId('inbox');
+let sending = false, queued = 0, noteError = '';
+function inboxStatus() {
+    submitNote.disabled = sending || !note.value.trim() || queued >= 8;
+    inbox.textContent = noteError || (sending ? 'Sending…' : queued >= 8 ? 'Studio inbox full. Please try later.' :
+        queued ? queued + ' queued for the studio' : '');
+}
+note.oninput = () => { noteError = ''; inboxStatus(); };
+byId('studio').onsubmit = async event => {
+    event.preventDefault();
+    if (submitNote.disabled) return;
+    sending = note.readOnly = true;
+    inboxStatus();
+    try {
+        const result = await send('/studio',{text:note.value.trim()});
+        if (!result.ok) throw new Error();
+        note.value = '';
+        note.blur();
+        queued++;
+        noteError = '';
+        await update();
+    } catch { noteError = 'Could not send. Check the station and try again.'; }
+    finally { sending = note.readOnly = false; inboxStatus(); }
+};
 const display = byId('clock'), pen = display.getContext('2d');
 const palette = getComputedStyle(document.documentElement);
 const colors = ['--off','--mint'].map(name => palette.getPropertyValue(name));
@@ -429,6 +469,8 @@ async function update() {
         if (!response.ok) throw new Error();
         const s = await response.json();
         state = s;
+        queued = s.messages || 0;
+        inboxStatus();
         controls();
         const title = s.title || (active ? 'Writing the first track' : 'Nightwave Radio');
         byId('title').textContent = title;

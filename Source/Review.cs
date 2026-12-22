@@ -44,7 +44,7 @@ static class Review
                 if (Math.Abs(player.ActualWidth - width) > 1 || Math.Abs(player.ActualHeight - height) > 1)
                     throw new Exception($"Unexpected player size {player.ActualWidth} x {player.ActualHeight}");
             }
-            VerifySize(285, 169);
+            VerifySize(285, 193);
             var radio = player.Station;
             var library = Song.Library().Take(2).ToArray();
             if (library.Length >= 2)
@@ -68,11 +68,11 @@ static class Review
                 var frame = radio.Bus.State.Frame;
                 player.SwitchSize();
                 await Task.Delay(80);
-                VerifySize(570, 338);
+                VerifySize(570, 386);
                 Capture(player.Case, Path.Combine(destination, "full.png"));
                 player.SwitchSize();
                 await Task.Delay(80);
-                VerifySize(285, 169);
+                VerifySize(285, 193);
                 if (radio.Bus.State.Frame != frame || radio.Bus.State.Now != one || radio.Bus.State.Next != two)
                     throw new Exception("Resizing changed the music");
                 void KeyPress(Key key)
@@ -88,6 +88,11 @@ static class Review
                 if (player.Volume.Value != 0) throw new Exception("Mute");
                 KeyPress(Key.M);
                 if (player.Volume.Value <= 0) throw new Exception("Unmute");
+                player.Note.Text = "Greetings to the studio!";
+                player.SendNote.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (radio.Inbox.Peek() != "Greetings to the studio!" || player.Note.Text != "")
+                    throw new Exception("Studio inbox");
+                radio.Inbox.Delivered("Greetings to the studio!");
                 KeyPress(Key.N);
                 if (!radio.Bus.State.Skip) throw new Exception("Next");
                 KeyPress(Key.Space);

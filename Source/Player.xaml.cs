@@ -66,7 +66,8 @@ public partial class Player : Window
         // Keep the original chassis, but size the type independently of the controls.
         bool compact = Station.Options.Compact;
         Width = compact ? 285 : 570;
-        Height = compact ? 169 : 338;
+        Height = compact ? 193 : 386;
+        SendNote.FontSize = Note.FontSize = NoteHint.FontSize = compact ? 21 : 15;
         TextOptions.SetTextFormattingMode(Case, compact ? TextFormattingMode.Ideal : TextFormattingMode.Display);
         Wordmark.FontSize = compact ? 25 : 20;
         TitleLine.FontSize = compact ? 27 : 23;
@@ -210,6 +211,28 @@ public partial class Player : Window
         Stop.IsEnabled = running;
         Play.IsEnabled = !Station.Stopping;
         OptionsButton.IsEnabled = !closing;
+        RefreshInbox();
+    }
+    void RefreshInbox()
+    {
+        if (NoteHint == null) return;
+        int n = Station.Inbox.Count;
+        SendNote.IsEnabled = !closing && n < ListenerInbox.Capacity && !string.IsNullOrWhiteSpace(Note.Text);
+        NoteHint.Visibility = Note.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        NoteHint.Text = n == 0 ? "Theme, genre or studio message" :
+            n == ListenerInbox.Capacity ? "Studio inbox full (8 queued)" : $"{n} queued   /   Send another message";
+    }
+    void NoteChanged(object sender, RoutedEventArgs e) => RefreshInbox();
+    void SendClick(object sender, RoutedEventArgs e)
+    {
+        if (!SendNote.IsEnabled) return;
+        if (Station.Inbox.TryAdd(Note.Text))
+        {
+            Note.Clear();
+            Keyboard.ClearFocus();
+        }
+        else MessageBox.Show(this, "Could not queue your message. Please try again.", "Nightwave");
+        RefreshInbox();
     }
     void PlayClick(object sender, RoutedEventArgs e) => Begin();
     void PauseClick(object sender, RoutedEventArgs e) { Station.Bus.Pause(true); RefreshUI(); }
@@ -265,6 +288,12 @@ public partial class Player : Window
     }
     void Shortcut(object sender, KeyEventArgs e)
     {
+        if (Note.IsKeyboardFocusWithin)
+        {
+            if (e.Key == Key.Enter) { e.Handled = true; SendClick(sender, e); }
+            else if (e.Key == Key.Escape) { e.Handled = true; Keyboard.ClearFocus(); }
+            return;
+        }
         if (e.Key == Key.Space)
         {
             if (Station.Running && !Station.Bus.State.Paused) PauseClick(sender, e); else Begin();

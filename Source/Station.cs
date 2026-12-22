@@ -227,6 +227,8 @@ internal record Models
 
 internal record Tune(string Title, string Genre, int Bpm, string Color, string Prompt, int Seed)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ListenerIdea? Listener { get; init; }
     // Older WAVs have no grid. Their stored audio stays untouched.
     public int Bars { get; init; }
     public int BeatsPerBar { get; init; } = 4;

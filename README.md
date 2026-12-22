@@ -32,6 +32,16 @@ Opening the page shows the station without starting playback. **Play** joins the
 
 Uncheck **Enable phone player** to close the local listener. To remove only the route created above, run `tailscale serve --https=8443 off`.
 
+### Send a request or talk to the host
+
+Use the text field below the player on the PC or phone. Press **Enter** or **Send**. You can use English or German. Try “Play drum and bass about a frozen space station” or “Hi Miles, greetings from Berlin! Which instrument would you take to a desert island?”
+
+Nightwave keeps up to eight messages of 240 characters each in the station inbox. Sending a message does not start playback. The next new generation uses one message. Songs already queued or rendering stay in place.
+
+- A music request can override the rotation once. The local text model chooses the closest preset, translates the theme into an English instrumental prompt and writes a brief personal response.
+- A greeting or question goes to the host. The random music selection is unchanged. Pure studio messages wait when narration is off. With narration enabled, a message can include both a request and a greeting.
+- Pending messages are local to the PC in `%LOCALAPPDATA%\Nightwave\inbox.json`. The phone displays the pending count. Replies are audible to everyone listening and remain in the announcement archive. The original message is excluded from WAV metadata.
+
 ### Local engines
 
 | Setting | Tested configuration |
@@ -66,6 +76,7 @@ Check that `acemusic ps --json` can reach the installed service. The player can 
 | N | Crossfade to the next song as soon as it is ready |
 | M | Mute or restore the player volume |
 | Ctrl+D | Switch between compact and full size, also available by double-clicking the title bar |
+| Enter / Esc in the studio field | Send the message / return to playback shortcuts |
 | Ctrl+, | Open settings |
 | Ctrl+O | Open the Songs folder |
 
@@ -91,6 +102,8 @@ dotnet publish Source/Nightwave.csproj -c Release -o .
 ```
 
 The optional Python audio test uses NumPy. It checks voice level, peak margin and noise attenuation without loading a model.
+
+To check request interpretation, song direction and the host reply with the local LLM, run `dotnet run --project Tests/Checks.csproj -- --listener Mara "Hi Mara, play liquid DnB about a comet"`. This test stops before audio generation and leaves the on-air queue alone.
 
 To exercise a live station with configured models and a muted audio device, run `dotnet run --project Tests/Checks.csproj -- --broadcast ./Songs Miles`. Replace `Miles` with `Mara` or `off`. This generates and keeps real music. The test starts with a matching saved track if available, advances near the end and checks that playback continues after the transition.
 

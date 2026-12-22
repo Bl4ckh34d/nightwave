@@ -7,7 +7,7 @@ internal record View(Song? Now, Song? Next, int Frame, bool Paused, bool Mixing,
 internal record PhoneBlock(byte[] Audio, Tune Track, int Frame, int Duration, string? Speaker);
 
 // One 48 kHz clock drives both decks and the mono voice. No model, file or UI work in Read.
-internal sealed class Mixer : ISampleProvider
+internal sealed class Mixer(bool recordHistory = false) : ISampleProvider
 {
     const int Hz = Song.Hz;
     readonly object gate = new();
@@ -111,7 +111,7 @@ internal sealed class Mixer : ISampleProvider
         if (anchor == null)
         {
             playlist.Add((incoming.FileName, incoming.Track));
-            if (incoming.FileName.Length > 0)
+            if (recordHistory && incoming.FileName.Length > 0)
             {
                 int from = outgoing.Track.Seed, to = incoming.Track.Seed;
                 string? name = voice?.Host;
@@ -210,7 +210,7 @@ internal sealed class Mixer : ISampleProvider
             WakeProducer();
             ref var coming = ref (anchor == null ? ref next : ref reserved);
             ref var clip = ref (anchor == null ? ref pending : ref reservedVoice);
-            if (coming != null && !s.Genres.Contains(coming.Track.Genre))
+            if (coming != null && coming.Track.Listener?.Music != true && !s.Genres.Contains(coming.Track.Genre))
             {
                 coming = null;
                 Release(ref clip);

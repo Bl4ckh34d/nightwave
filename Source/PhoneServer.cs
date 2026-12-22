@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging;
 namespace Nightwave;
 
 internal record TrackCommand(string Direction);
+internal record StudioMessage(string Text);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal record PhoneOptions([property: JsonRequired] string[] Genres, [property: JsonRequired] bool Narrator,
@@ -119,6 +120,8 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn, Func<Tun
             }));
             app.MapPost("/settings", async (PhoneChange change) => Results.StatusCode(await edit(change)));
             app.MapPost("/track", Move);
+            app.MapPost("/studio", (StudioMessage note) =>
+                radio.Inbox.TryAdd(note.Text) ? Results.Ok() : Results.BadRequest());
             app.MapGet("/live.mp3", StreamAudio);
             try { await app.StartAsync(); web = app; }
             catch { await app.DisposeAsync(); throw; }
@@ -162,6 +165,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn, Func<Tun
             host = speaker ?? (radio.Options.Narrator ? radio.Options.Host : null),
             speaking = speaker != null, status = delayed ? "Ready" : replay ? "Replay" : radio.Fault ?? radio.Status,
             canGoBack = radio.Running && !radio.Stopping && radio.Bus.CanGoBack,
+            messages = radio.Inbox.Count,
             canSkip = radio.Running && !radio.Stopping && bus.Now != null && !bus.Mixing && !bus.Skip,
             live = radio.Bus.PhoneListening || (radio.Running && !bus.Paused && !radio.Bus.Muted)
         });
@@ -202,7 +206,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn, Func<Tun
             }
             using var process = Local.Start(encoder!, "-hide_banner", "-nostdin", "-loglevel", "error",
                 "-probesize", "32", "-analyzeduration", "0", "-f", "f32le", "-ar", "48000", "-ac", "2",
-                "-i", "pipe:0", "-c:a", "libmp3lame", "-b:a", "192k", "-write_xing", "0",
+                "-i", "pipe:0", "-af", "volume=-2.5dB", "-c:a", "libmp3lame", "-b:a", "192k", "-write_xing", "0",
                 "-flush_packets", "1", "-f", "mp3", "pipe:1");
             var errors = process.StandardError.ReadToEndAsync();
             // WaveOut provides a block every 40 ms. Allow the six-second

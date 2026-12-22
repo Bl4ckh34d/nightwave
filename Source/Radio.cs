@@ -2,7 +2,8 @@ namespace Nightwave;
 
 internal sealed class Radio
 {
-    public readonly Mixer Bus = new();
+    public readonly Mixer Bus = new(recordHistory: true);
+    public readonly ListenerInbox Inbox = new();
     public volatile Settings Options;
     public volatile string Status = "Ready";
     public volatile string VoiceState = "";
@@ -90,7 +91,28 @@ internal sealed class Radio
             // one slot for the following song while the previous one fades out.
             var current = Bus.Production.Now;
             var selected = Options;
-            var draft = Tune.Pick(selected, current?.Track.Genre, used).Arrange(selected.Seconds, Random.Shared);
+            bool canSpeak = current != null && selected.Narrator;
+            string? note = Inbox.Peek(canSpeak);
+            ListenerIdea? idea = null;
+            if (note != null)
+            {
+                Status = "Reading request";
+                try
+                {
+                    idea = await Host.Interpret(note, selected.Host, selected.ExplicitBanter, ct);
+                    if (!idea.Music && !canSpeak)
+                    {
+                        Inbox.HoldForHost(note);
+                        idea = null;
+                    }
+                }
+                catch (Exception e) when (!ct.IsCancellationRequested)
+                {
+                    // Leave the message in the inbox for the next slot.
+                    Paths.Log("Studio message deferred: " + e.GetType().Name);
+                }
+            }
+            var draft = ListenerIdea.Prepare(idea, selected, current?.Track.Genre, used);
             using var job = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var models = Paths.Models;
             Upcoming = draft;
@@ -108,7 +130,7 @@ internal sealed class Radio
                 {
                     ct.ThrowIfCancellationRequested();
                     var s = Options;
-                    if (!s.Genres.Contains(draft.Genre) || (models != Paths.Models && !loaded)) break;
+                    if ((idea?.Music != true && !s.Genres.Contains(draft.Genre)) || (models != Paths.Models && !loaded)) break;
                     if (!loaded && rendering.IsCompleted)
                     {
                         var song = await rendering;
@@ -116,6 +138,7 @@ internal sealed class Radio
                         used.Add(song.Track.Genre);
                         Volatile.Write(ref plan, song.Track);
                         Bus.Load(song);
+                        if (note != null && idea?.Music == true) Inbox.Delivered(note);
                         loaded = true;
                         Status = "Ready";
                         if (current == null) break;
@@ -149,6 +172,11 @@ internal sealed class Radio
                                 try { VoiceArchive.Save(audio); }
                                 catch (Exception e) { Paths.Log("Saving voice " + e.Message); }
                                 Bus.Narrate(audio);
+                                if (note != null && idea is { Music: false })
+                                {
+                                    Inbox.Delivered(note);
+                                    note = null;
+                                }
                             }
                             else Array.Clear(audio.Data);
                         }

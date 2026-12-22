@@ -8,6 +8,20 @@ static void Check(bool condition, string label)
     Console.WriteLine("PASS " + label);
 }
 
+if (args is ["--listener", var hostName, var listenerText])
+{
+    Paths.Models = Models.Load();
+    var start = new Tune("Open Sky", "Space Ambient", 68, "spacious", "Soft gliding pads and sparkling bells", 802);
+    var idea = await Host.Interpret(listenerText, hostName, true, CancellationToken.None);
+    var draft = ListenerIdea.Prepare(idea, new Settings { Genres = ["Funk"], Seconds = 120 }, null, []);
+    var song = await Host.Design(draft, [start], CancellationToken.None);
+    Console.WriteLine(JsonSerializer.Serialize(idea));
+    Console.WriteLine($"{song.Title} / {song.Genre} / {song.Bpm} BPM / {song.Bars} bars");
+    Console.WriteLine(song.Prompt);
+    Console.WriteLine(await Host.Write(start, song, hostName, true, CancellationToken.None));
+    return;
+}
+
 if (args is ["--audition", var host] && host is "Mara" or "Miles")
 {
     Paths.Models = Models.Load();
@@ -356,13 +370,38 @@ var temp = Directory.CreateTempSubdirectory("Nightwave-Checks-");
 try
 {
     Paths.Data = temp.FullName;
+    var inbox = new ListenerInbox();
+    Check(!inbox.TryAdd("  ") && !inbox.TryAdd(new string('x', 241)), "reject empty and overlong studio messages");
+    Check(inbox.TryAdd("  Deep   House ") && inbox.TryAdd("Hallo Mara!") && inbox.Count == 2, "station accepts two messages");
+    Check(inbox.Peek() == "Deep House" && new ListenerInbox().Peek() == "Deep House", "pending request survives a restart");
+    inbox.Delivered("something else");
+    Check(inbox.Count == 2, "unrelated completion cannot consume a wish");
+    inbox.Delivered("Deep House");
+    Check(new ListenerInbox().Peek() == "Hallo Mara!", "listener messages in order, consumed once");
+    inbox.Delivered("Hallo Mara!");
+    Check(new ListenerInbox().Count == 0, "fulfilled messages removed");
+    var requestIdea = new ListenerIdea("Drum & Bass", "a comet breaking up over Tokyo", "Tokyo, hold on tight!", "Tokyo");
+    var requested = ListenerIdea.Prepare(requestIdea, solo, null, []);
+    Check(requested.Genre == "Drum & Bass" && requested.Bpm is >= 168 and <= 176 && requested.Bars > 0 &&
+        !solo.Genres.Contains(requested.Genre), "one-off request picks appropriate genre and tempo outside rotation");
+    var greeting = new ListenerIdea("", "", "Hey Robin, sending love back!", "Robin");
+    var question = Host.ParseNote("""{"kind":"studio","genre":"Funk","theme":"a desert island","name":"Sam","reply":"A cello, Sam!"}""");
+    Check(!question.Music && question.Reply.Contains("Sam"), "question about instruments is not a music prompt");
+    inbox.TryAdd("Hi Miles!");
+    inbox.HoldForHost("Hi Miles!");
+    Check(inbox.Peek(false) == null && inbox.Peek(true) == "Hi Miles!", "greetings wait for the host");
+    inbox.Delivered("Hi Miles!");
+    var normal = ListenerIdea.Prepare(greeting, solo, null, []);
+    Check(normal.Genre == "Space Ambient" && !normal.Prompt.Contains("Robin") &&
+        !JsonSerializer.Serialize(normal).Contains("Robin"), "greetings stay out of music prompts and song metadata");
+    Check(Host.ShortIntro(template, normal, "Mara", true).Contains("Robin"), "listener response survives script fallback");
     solo = solo with { Seconds=0, Compact=false, ExplicitBanter=false, PhoneEnabled=true };
     solo.Save();
     var read = Settings.Load();
     Check(read.Male && !read.Narrator && read.Genres.SequenceEqual(solo.Genres), "settings persisted");
     Check(read.Seconds==0 && !read.Compact && !read.ExplicitBanter && read.PhoneEnabled, "random length, size, phone and banter persisted");
     Paths.Songs = temp.FullName;
-    var replay = new Mixer();
+    var replay = new Mixer(recordHistory: true);
     replay.Apply(initial);
     var a = new Song(one.Track, one.Pcm, "a.wav");
     var b = new Song(two.Track, two.Pcm, "b.wav");
@@ -424,5 +463,7 @@ finally
         Directory.Delete(clips, false);
     }
     if (File.Exists(Paths.SettingsFile)) File.Delete(Paths.SettingsFile);
+    var inboxPath = Path.Combine(temp.FullName, "inbox.json");
+    if (File.Exists(inboxPath)) File.Delete(inboxPath);
     temp.Delete(false);
 }
