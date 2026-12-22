@@ -348,12 +348,15 @@ if (args is ["--setup-check"])
         "setup verified and reused the existing local engines");
     return;
 }
-if (args is ["--vocal-check"])
+if (args is ["--vocal-check"] or ["--short-check"])
 {
     Paths.Models = Models.Load();
+    bool shortTrack = args[0] == "--short-check";
     var wish = new ListenerIdea("Bossa Nova", "A train ride through a rainy city", "Enjoy the ride!", "")
         { Singing = true, Language = "French", Voice = "smoky female alto, intimate delivery" };
-    var draft = ListenerIdea.Prepare(wish, new Settings { Genres = ["Techno"], Seconds = 120 }, null, []);
+    var draft = ListenerIdea.Prepare(wish, new Settings {
+        Genres = ["Techno"], Seconds = shortTrack ? 0 : 120, RandomRange = new(60,75)
+    }, null, []);
     var plan = await Host.Design(draft, [], CancellationToken.None);
     Check(plan.Genre == "Bossa Nova" && plan.Vocals && plan.Lyrics?.Contains("[Chorus]") == true &&
         Ace.Caption(plan).Length + Ace.Lyrics(plan).Length <= 4096, "local vocal brief and sectioned lyrics");
@@ -363,7 +366,8 @@ if (args is ["--vocal-check"])
         string label = msg.Split(' ')[0];
         if (stage != label) Console.WriteLine(stage = label);
     }, _ => {}, CancellationToken.None);
-    Check(track.Length >= 120 && track.Track.Lyrics == null && track.Track.Vocals && track.FileName == "",
+    Check((shortTrack ? track.Length is >= 60 and <= 75 : track.Length >= 120) &&
+        track.Frames == track.Track.FramesForBars(track.Track.Bars) && track.Track.Lyrics == null && track.Track.Vocals && track.FileName == "",
         "live vocal request returned aligned audio in memory");
     Console.WriteLine($"{track.Track.Genre} / {track.Track.VocalLanguage} / {track.Length:F2}s / {track.Track.Bpm} BPM");
     return;
@@ -493,6 +497,35 @@ Check(template.Arrange(120, rng).Bars == 64 && template.Arrange(120, rng).Render
 var lengths = new HashSet<int>();
 for (int i = 0; i < 5000; i++) lengths.Add(template.Arrange(0, rng).Bars);
 Check(lengths.Min() == 64 && lengths.Max() == 320 && lengths.Count == 257, "all legal random lengths including both limits");
+Check(initial.RandomRange == new SongRange(120,600) &&
+    JsonSerializer.Deserialize<Settings>("""{"Seconds":0}""")!.RandomRange == SongRange.Default,
+    "saved stations without range endpoints keep the original random two to ten minutes");
+var smallRange = new SongRange(60,75);
+var customRange = new SongRange(180,300);
+var wideRange = new SongRange(60,600);
+var preset = template.Arrange(120,rng,customRange);
+Check(preset.Bars == 64 && preset.Bounds == SongRange.Default,
+    "a saved random range leaves fixed presets alone");
+var shortChoices = Enumerable.Range(0,500).Select(_ => template.Arrange(0,rng,smallRange).Bars).ToHashSet();
+Check(shortChoices.SetEquals(Enumerable.Range(32,9)), "random length includes both limits on the beat from 1:00 to 1:15");
+foreach (var range in new[] { smallRange, customRange, wideRange, new SongRange(585,600) })
+    foreach (var genre in new[] { "Techno", "Waltz", "Math Rock" })
+        for (int bpm=45; bpm<=240; bpm++)
+        {
+            var draft = (template with { Genre=genre, Bpm=bpm }).Arrange(0,rng,range);
+            foreach (var arranged in new[] { draft, draft.WithTempo(47), draft.WithTempo(217) })
+            {
+                double exact = 60d * arranged.BeatsPerBar * arranged.Bars / arranged.Bpm;
+                if (exact < range.Min || exact > range.Max || arranged.RenderSeconds() > range.Max ||
+                    arranged.RenderSeconds() < exact || arranged.FramesForBars(arranged.Bars) < range.Min * Song.Hz)
+                    throw new Exception("Track outside random range " + range);
+            }
+        }
+Check(true, "random ranges stay on whole bars across three meters, tempo changes and the 10:00 ceiling");
+var shortSamba = (sambaTune with { Bpm=128 }).Arrange(0,rng,smallRange);
+Check(Host.AdjustTempo(shortSamba, "109") is { Bpm:109 } retimed && retimed.RenderSeconds() is >=60 and <=75 &&
+      ListenerIdea.Prepare(new ListenerIdea("Techno","","",""), initial with { Seconds=0, RandomRange=customRange },null,[])
+          .RenderSeconds() is >=180 and <=300, "Gemma tempo edits and direct music requests respect random length");
 foreach (var genre in Genre.All)
     for (int bpm = genre.Low; bpm <= genre.High; bpm++)
         foreach (int requested in new[] { 0, 120, 165, 210, 270 })
@@ -526,6 +559,14 @@ Buffer.BlockCopy(wav, wav.Length-pcmBytes-8, wav, 36, pcmBytes+8);
 Array.Resize(ref wav,44+pcmBytes);
 BitConverter.GetBytes(16).CopyTo(wav,16);
 BitConverter.GetBytes(wav.Length-8).CopyTo(wav,4);
+var shortPlan = template.Arrange(0,rng,smallRange) with { Bars=40 };
+var briefWav = wav[..(44 + shortPlan.FramesForBars(31) * 6)];
+BitConverter.GetBytes(briefWav.Length-8).CopyTo(briefWav,4);
+BitConverter.GetBytes(briefWav.Length-44).CopyTo(briefWav,40);
+Song.FinishBar(ref briefWav,ref shortPlan);
+Check(shortPlan.Bars == 32 && briefWav.Length == 44 + Song.Hz*60*6 &&
+      briefWav.AsSpan(briefWav.Length-6).IndexOfAnyExcept((byte)0)==-1,
+      "early ACE finish uses a one-minute minimum and ends at zero on a full bar");
 Song.FinishBar(ref wav, ref early);
 using (var w = new WaveFileReader(new MemoryStream(wav)))
 {
@@ -948,6 +989,13 @@ Check(ApplyRemote(original with { Visual = 47, VisualSeconds = 0 }, onPc, out va
     ApplyRemote(original with { Visual = VisualOptions.Names.Length }, onPc, out _) == 400 &&
     ApplyRemote(original with { VisualSeconds = 1 }, onPc, out _) == 400 &&
     ApplyRemote(original, onPc with { Visual = 1 }, out _) == 409, "fixed scene, timing and remote validation");
+Check(ApplyRemote(edit with { RandomRange=customRange },onPc,out var rangedSettings) == 200 &&
+    rangedSettings.RandomRange == customRange &&
+    ApplyRemote(edit, onPc with { RandomRange=smallRange },out _) == 409 &&
+    new[] { new SongRange(45,300), new SongRange(60,615), new SongRange(75,60), new SongRange(180,180),
+            new SongRange(67,180), new SongRange(180,301) }
+        .All(range => ApplyRemote(edit with { RandomRange=range },onPc,out _)==400),
+    "phone range update, stale edits and invalid bounds are checked by the station");
 Check(ApplyRemote(edit with { Genres = [] }, onPc, out _) == 400 &&
       ApplyRemote(edit with { Genres = ["Unknown"] }, onPc, out _) == 400 &&
       ApplyRemote(edit with { Genres = ["Techno", "Techno"] }, onPc, out _) == 400 &&
@@ -1555,6 +1603,8 @@ try
     Check(initial.Mixed && sung.Vocals && sung.VocalLanguage == "French" && sung.VocalStyle == "raspy alto" &&
         !noSinging.Vocals && !ListenerIdea.Prepare(vocalRequest with { Singing = false }, solo, null, []).Vocals &&
         Ace.Lyrics(noSinging) == "[Instrumental]", "mixed respects listener vocals and the instrumental switch");
+    Check(!Host.LyricForm(60).Contains("Verse 2") && Host.LyricForm(120).Contains("Verse 2"),
+        "short vocal tracks get a compact arrangement below two minutes");
     var words = Host.CleanLyrics("Title\n[Verse]\nUne lumiere\nUn regard\nUn feu\n[Chorus]\nEncore\n" + new string('x',4100), 4096 - Ace.Caption(sung).Length);
     Check(words.StartsWith("[Verse]") && words.EndsWith("Encore") && Ace.Lyrics(sung with { Lyrics = words }) == words &&
         !JsonSerializer.Serialize(sung with { Lyrics = words }).Contains("Encore"), "structured lyrics stay in the ACE budget and out of WAV metadata");
@@ -1653,7 +1703,7 @@ try
         Check(wide.Left == moved.Right && joined[2]!.Place(lower,wide).Top == wide.Bottom,
             "moving or resizing an anchor keeps the entire chain flush");
     }
-    solo = solo with { Seconds=0, Compact=false, ExplicitBanter=false, PhoneEnabled=true,
+    solo = solo with { Seconds=0, RandomRange=customRange, Compact=false, ExplicitBanter=false, PhoneEnabled=true,
         ChatWindow = new(true,-960,120,418,490), PlaylistWindow = new(false,0,0,315,600,new(DockEdge.Bottom,true,12)), Volume=0, RestoreVolume=21 };
     solo.Save();
     var read = Settings.Load();
@@ -1661,6 +1711,11 @@ try
     Check(read.ChatWindow == solo.ChatWindow && read.PlaylistWindow == solo.PlaylistWindow &&
           read.Volume == 0 && read.RestoreVolume == 21, "independent panel sizes, docking, negative coordinates and restore volume persisted");
     Check(read.Seconds==0 && !read.Compact && !read.ExplicitBanter && read.PhoneEnabled, "random length, size, phone and banter persisted");
+    Check(read.RandomRange == customRange, "custom random length survives a restart");
+    (solo with { RandomRange = new(360,120) }).Save();
+    Check(Settings.Load() is { Seconds:0, RandomRange:{ Min:120, Max:600 } } recoveredRange &&
+        recoveredRange.Genres.SequenceEqual(solo.Genres), "invalid stored range falls back without losing other preferences");
+    solo.Save();
     Paths.Songs = temp.FullName;
     var a = new Song(one.Track, one.Pcm, "a.wav");
     var d = new Song(one.Track with { Seed = 4 }, one.Pcm, "d.wav");

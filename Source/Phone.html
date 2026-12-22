@@ -191,9 +191,15 @@ input[type=checkbox],input[type=radio] { width: 18px; height: 18px; margin: 0; f
 }
 .voice label:has(:checked) { border-color: var(--mint); color: var(--mint) }
 .length { margin: 4px 0; justify-content: space-between }
-.twins:has(#keepMusic) label { flex-wrap: wrap; gap: 4px; justify-content: space-between }
-.twins:has(#keepMusic) select { min-width: 100px; flex: 1 }
-@media (max-width: 403px) { .twins:has(#keepMusic) label { display: grid; grid-template-columns: minmax(0,1fr); margin-top: 4px } }
+#lengthRange[hidden] { display: none }
+#lengthRange { margin-bottom: 4px }
+#lengthRange select { color: var(--mint); font-variant-numeric: tabular-nums }
+.twins:has(select) label { gap: 4px; justify-content: space-between }
+.twins:has(select) select { min-width: 0; flex: 1 }
+@media (max-width: 415px) {
+    .twins:has(select) label { display: grid; grid-template-columns: minmax(0,1fr); margin-top: 4px }
+    .twins:has(select) select { width: 100% }
+}
 .limits { margin: 4px 0 8px; font-size: 14px; line-height: 1.4; color: var(--soft) }
 details { border-top: 1px solid var(--ridge); margin-top: 8px }
 summary { cursor: pointer; color: var(--mint); line-height: 48px; font-weight: 650 }
@@ -557,9 +563,13 @@ button[aria-busy="true"] { cursor: progress }
           <select id="seconds">
             <option value="120">2:00</option><option value="165">2:45</option>
             <option value="210">3:30</option><option value="270">4:30</option>
-            <option value="0">Random 2:00 to 10:00</option>
+            <option value="0">Random</option>
           </select>
         </label>
+        <div id="lengthRange" class="twins" hidden>
+          <label>Minimum<select id="minTrack" aria-label="Minimum track length"></select></label>
+          <label>Maximum<select id="maxTrack" aria-label="Maximum track length"></select></label>
+        </div>
         <div class="twins">
           <label>Music<select id="keepMusic" aria-label="Keep music files"><option value="0">None</option><option value="1">Last 100</option><option value="2">All</option></select></label>
           <label>Narrator<select id="keepNarrator" aria-label="Keep narrator files"><option value="0">None</option><option value="1">Last 10</option><option value="2">All</option></select></label>
@@ -732,6 +742,23 @@ function showRate() {
 byId('shuffle').onchange = byId('bySong').onchange = showRate;
 byId('faster').onclick = () => { rate--; showRate(); };
 byId('slower').onclick = () => { rate++; showRate(); };
+const minTrack = byId('minTrack'), maxTrack = byId('maxTrack');
+const rangeStep = 15;
+for (let seconds = 60; seconds <= 600; seconds += rangeStep) {
+    const stamp = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2,'0');
+    if (seconds < 600) minTrack.add(new Option(stamp,seconds));
+    if (seconds > 60) maxTrack.add(new Option(stamp,seconds));
+}
+function showLengthRange() {
+    byId('lengthRange').hidden = byId('seconds').value !== '0';
+}
+byId('seconds').onchange = showLengthRange;
+minTrack.onchange = maxTrack.onchange = event => {
+    if (+minTrack.value >= +maxTrack.value) {
+        if (event.target === minTrack) maxTrack.value = +minTrack.value + rangeStep;
+        else minTrack.value = +maxTrack.value - rangeStep;
+    }
+};
 function fill(data) {
     original = data.current;
     all = data.genres;
@@ -740,6 +767,9 @@ function fill(data) {
     byId('banter').checked = original.explicitBanter;
     byId(original.male ? 'miles' : 'mara').checked = true;
     byId('seconds').value = original.seconds;
+    minTrack.value = original.randomRange.min;
+    maxTrack.value = original.randomRange.max;
+    showLengthRange();
     byId('keepNarrator').value = original.narratorFiles ?? 0;
     byId('keepMusic').value = original.musicFiles ?? 0;
     byId('mixed').value = original.mixed ? 'yes' : 'no';
@@ -785,6 +815,7 @@ byId('program').onsubmit = async event => {
     const after = {genres:selected(),narrator:byId('narrator').checked,male:byId('miles').checked,
         narratorFiles:Number(byId('keepNarrator').value),musicFiles:Number(byId('keepMusic').value),
         mixed:byId('mixed').value === 'yes',visual:Number(byId('preset').value),visualSeconds:byId('shuffle').checked ? (byId('bySong').checked ? -1 : rates[rate]) : 0,
+        randomRange:{min:Number(minTrack.value),max:Number(maxTrack.value)},
         explicitBanter:byId('banter').checked,seconds:Number(byId('seconds').value)};
     saving = editor.disabled = byId('save').disabled = true;
     byId('message').textContent = 'Saving…';

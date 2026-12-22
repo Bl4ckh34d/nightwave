@@ -32,6 +32,7 @@ public partial class OptionsWindow : Window
         EnableGuests.IsChecked = PhoneServer.ValidInvite(invite);
         Banter.IsChecked = current.ExplicitBanter;
         (current.Male ? Male : Female).IsChecked = true;
+        BuildLengthRange(current.RandomRange);
         (current.Seconds switch { 0 => RandomLength, 120 => Short, 210 => Long, 270 => Extended, _ => Normal }).IsChecked = true;
         (current.Mixed ? Mixed : Instrumental).IsChecked = true;
         BuildPresets(current.Visual);
@@ -67,6 +68,31 @@ public partial class OptionsWindow : Window
             AutomationProperties.SetName(option,VisualOptions.Names[i]);
             Presets.Children.Add(option);
         }
+    }
+    void BuildLengthRange(SongRange range)
+    {
+        foreach (var slider in new[] { MinTrack, MaxTrack })
+        {
+            slider.Minimum = slider == MinTrack ? SongRange.First : SongRange.First + SongRange.Step;
+            slider.Maximum = slider == MaxTrack ? SongRange.Last : SongRange.Last - SongRange.Step;
+            slider.SmallChange = slider.TickFrequency = SongRange.Step;
+            slider.LargeChange = 60;
+            slider.IsSnapToTickEnabled = true;
+            slider.Value = slider == MinTrack ? range.Min : range.Max;
+            slider.ValueChanged += (sender, _) => ShowLengthRange(sender == MinTrack);
+        }
+        ShowLengthRange(false);
+    }
+    void ShowLengthRange(bool minimumChanged)
+    {
+        if (MinTrack.Value >= MaxTrack.Value)
+        {
+            if (minimumChanged) MaxTrack.Value = MinTrack.Value + SongRange.Step;
+            else MinTrack.Value = MaxTrack.Value - SongRange.Step;
+        }
+        static string Clock(int seconds) => $"{seconds / 60}:{seconds % 60:00}";
+        MinTime.Text = Clock((int)MinTrack.Value);
+        MaxTime.Text = Clock((int)MaxTrack.Value);
     }
     int rate;
     void ShuffleChanged(object sender, RoutedEventArgs e) => ShowInterval();
@@ -280,6 +306,7 @@ public partial class OptionsWindow : Window
             GuestKey = EnableGuests.IsChecked == true && EnablePhone.IsChecked == true ? invite : "",
             ExplicitBanter = Banter.IsChecked == true,
             Male = Male.IsChecked == true,
+            RandomRange = new((int)MinTrack.Value, (int)MaxTrack.Value),
             Seconds = RandomLength.IsChecked == true ? 0 : Short.IsChecked == true ? 120 : Long.IsChecked == true ? 210 : Extended.IsChecked == true ? 270 : 165
         };
         try

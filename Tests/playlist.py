@@ -221,6 +221,32 @@ def check(browser, url, guest):
         for music, narrator in (("0","2"), ("1","1"), ("2","0")):
             page.locator("#settings").tap()
             page.locator("#keepMusic:enabled").wait_for(timeout=3500)
+            duration, low, high = (page.locator("#"+key) for key in ("seconds","minTrack","maxTrack"))
+            if music == "0":
+                assert not low.is_visible() and not high.is_visible()
+                duration.select_option("0")
+                assert low.is_visible() and high.is_visible()
+                assert (low.input_value(),high.input_value()) == ("120","600")
+                assert low.locator("option").first.inner_text() == "1:00" and high.locator("option").last.inner_text() == "10:00"
+                high.select_option("75")
+                assert low.input_value() == "60"
+                low.select_option("585")
+                assert high.input_value() == "600"
+                low.select_option("180")
+                high.select_option("300")
+            elif music == "1":
+                assert duration.input_value() == "0" and (low.input_value(),high.input_value()) == ("180","300")
+                assert page.evaluate("document.querySelector('#scroll').scrollWidth <= document.querySelector('#scroll').clientWidth")
+                if os.environ.get("NIGHTWAVE_REVIEW"):
+                    page.screenshot(path=os.path.join(os.environ["NIGHTWAVE_REVIEW"],"phone-range.png"))
+                duration.select_option("165")
+                assert not low.is_visible()
+            else:
+                assert duration.input_value() == "165"
+                duration.select_option("0")
+                assert (low.input_value(),high.input_value()) == ("180","300")
+                low.select_option("60")
+                high.select_option("600")
             assert page.locator("#keepMusic option").all_text_contents() == ["None","Last 100","All"]
             assert page.locator("#keepNarrator option").all_text_contents() == ["None","Last 10","All"]
             page.locator("#keepMusic").select_option(music)

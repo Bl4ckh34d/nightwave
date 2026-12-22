@@ -47,13 +47,12 @@ internal sealed class Song
 
         int available = (wave.Length - header) / stride;
         int covered = (int)Math.Ceiling((available - .5) * tune.Bpm / (Hz * 60 * tune.BeatsPerBar));
-        int minimum = (int)Math.Ceiling(120d * tune.Bpm / (60 * tune.BeatsPerBar));
         // Respect a much earlier natural ending instead of looping for minutes.
-        if (tune.Bars - covered > 4) tune = tune with { Bars = Math.Max(minimum, covered) };
+        if (tune.Bars - covered > 4) tune = tune with { Bars = Math.Max(tune.MinimumBars, covered) };
         int frames = tune.FramesForBars(tune.Bars);
         int extra = tune.Bars - covered;
         if (extra > 0 && extra > Math.Min(8, covered / 3))
-            throw new InvalidDataException("ACE ended too early to finish a two-minute track");
+            throw new InvalidDataException("ACE ended too early to reach the minimum track length");
         Array.Resize(ref wave, header + frames * stride);
         if (extra > 0)
         {

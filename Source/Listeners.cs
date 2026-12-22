@@ -523,7 +523,7 @@ internal record ListenerIdea(string Genre, string Theme, string Reply, string Na
     {
         bool forced = !string.IsNullOrEmpty(idea?.Genre);
         var pool = forced ? settings with { Genres = [idea!.Genre] } : settings;
-        var t = Tune.Pick(pool, previous, forced ? [] : used).Arrange(settings.Seconds, Random.Shared);
+        var t = Tune.Pick(pool, previous, forced ? [] : used).Arrange(settings.Seconds, Random.Shared, settings.RandomRange);
         if (!string.IsNullOrEmpty(idea?.Theme))
             t = t with { Prompt = $"Instrumental {t.Genre}, {t.Bpm} BPM. Central theme: {idea.Theme}. " +
                 Nightwave.Genre.All.First(g => g.Name == t.Genre).Sound + ". Develop this idea, resolve with a clean outro. No vocals." };

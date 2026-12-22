@@ -402,6 +402,24 @@ static class Review
             Open(dialog);
             await Task.Delay(100);
             Capture(dialog.ShellBoard, Path.Combine(destination, "settings.png"));
+            if (dialog.LengthRange.IsVisible) throw new Exception("Fixed length shows random limits");
+            dialog.RandomLength.IsChecked = true;
+            dialog.UpdateLayout();
+            if (!dialog.LengthRange.IsVisible || dialog.MinTime.Text != "2:00" || dialog.MaxTime.Text != "10:00")
+                throw new Exception("Random length defaults");
+            dialog.MaxTrack.Value = 75;
+            if (dialog.MinTrack.Value != 60) throw new Exception("Lower track limit follows the maximum");
+            dialog.MinTrack.Value = 585;
+            if (dialog.MaxTrack.Value != 600) throw new Exception("Upper track limit follows the minimum");
+            dialog.MinTrack.Value = 180;
+            dialog.MaxTrack.Value = 300;
+            dialog.Short.IsChecked = true;
+            if (dialog.LengthRange.IsVisible) throw new Exception("Fixed length hides limits");
+            dialog.RandomLength.IsChecked = true;
+            await Task.Delay(70);
+            if (dialog.MinTime.Text != "3:00" || dialog.MaxTime.Text != "5:00")
+                throw new Exception("Random length lost after switching preset");
+            Capture(dialog.ShellBoard, Path.Combine(destination, "settings-range.png"));
             if (dialog.ActualWidth < 670) throw new Exception("Settings scaled with player");
             dialog.Scroll.ScrollToEnd();
             await Task.Delay(60);
@@ -476,10 +494,12 @@ static class Review
                 saveTest.Banter.IsChecked = false;
                 saveTest.EnableHost.IsChecked = false;
                 saveTest.RandomLength.IsChecked = true;
+                saveTest.MinTrack.Value = 180;
+                saveTest.MaxTrack.Value = 300;
                 saveTest.EnablePhone.IsChecked = true;
                 saveTest.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             };
-            if (saveTest.ShowDialog() != true || !missingChoiceRejected || Settings.Load() is not { MusicFiles: Retention.Limited, NarratorFiles: Retention.None, Visual: 47, VisualSeconds: 0, Mixed: false, Male: true, Narrator: false, ExplicitBanter: false, Seconds: 0, Compact: true, PhoneEnabled: true })
+            if (saveTest.ShowDialog() != true || !missingChoiceRejected || Settings.Load() is not { MusicFiles: Retention.Limited, NarratorFiles: Retention.None, Visual: 47, VisualSeconds: 0, Mixed: false, Male: true, Narrator: false, ExplicitBanter: false, Seconds: 0, RandomRange: { Min:180, Max:300 }, Compact: true, PhoneEnabled: true })
                 throw new Exception("Settings roundtrip");
             File.WriteAllText(Path.Combine(destination, "review.log"), "OK");
             Application.Current.Shutdown(0);

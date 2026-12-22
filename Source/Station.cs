@@ -156,6 +156,15 @@ internal sealed record PanelPosition(bool Floating, double Left, double Top, dou
 // Value 1 is the rolling limit in 1.11 settings and on the wire.
 internal enum Retention { None = 0, Limited = 1, All = 2 }
 
+// Endpoints use seconds in settings and in the private player API.
+internal readonly record struct SongRange(int Min, int Max)
+{
+    internal const int First = 60, Last = 600, Step = 15;
+    internal static SongRange Default => new(120, Last);
+    internal bool Valid => Min >= First && Max <= Last && Min < Max &&
+        Min % Step == 0 && Max % Step == 0;
+}
+
 internal record Settings
 {
     public int Visual { get; init; }
@@ -177,6 +186,7 @@ internal record Settings
     public int Volume { get; init; } = 45;
     public int RestoreVolume { get; init; } = 15;
     public int Seconds { get; init; } = 165;
+    public SongRange RandomRange { get; init; } = SongRange.Default;
     [System.Text.Json.Serialization.JsonIgnore]
     public string Host => Male ? "Miles" : "Mara";
     public static Settings Load()
@@ -202,6 +212,7 @@ internal record Settings
                     VisualSeconds = VisualOptions.Intervals.Contains(s.VisualSeconds) ? s.VisualSeconds : 30,
                     Volume = Math.Clamp(s.Volume, 0, 100),
                     RestoreVolume = Math.Clamp(s.RestoreVolume, 1, 100),
+                    RandomRange = s.RandomRange.Valid ? s.RandomRange : SongRange.Default,
                     Seconds = s.Seconds is 0 or 120 or 165 or 210 or 270 ? s.Seconds : 165
                 };
             }
@@ -310,15 +321,34 @@ internal record Tune(string Title, string Genre, int Bpm, string Color, string P
     public int BeatsPerBar { get; init; } = 4;
     public int FramesForBars(int bars) => (int)Math.Round(bars * (double)BeatsPerBar * 60 * Song.Hz / Bpm);
 
-    public Tune Arrange(int requestedSeconds, Random rng)
+    // Freeze the bounds with the draft. A later settings change must not
+    // change the ending of an ACE session that is already rendering.
+    internal SongRange Bounds { get; init; } = SongRange.Default;
+    int BarSecondsNumerator => BeatsPerBar * 60;
+    internal int MinimumBars => (Bounds.Min * Bpm + BarSecondsNumerator - 1) / BarSecondsNumerator;
+    int MaximumBars => Bounds.Max * Bpm / BarSecondsNumerator;
+
+    public Tune Arrange(int requestedSeconds, Random rng, SongRange? randomRange = null)
     {
         int beats = Genre == "Math Rock" ? 7 : Genre is "Waltz" or "Slow Waltz" or "Viennese Waltz" or "Mazurka" ? 3 : 4;
-        int numerator = beats * 60;
-        int min = (120 * Bpm + numerator - 1) / numerator;
-        int max = 600 * Bpm / numerator;
-        int bars = requestedSeconds == 0 ? rng.Next(min, max + 1) :
-            Math.Clamp((int)Math.Round(requestedSeconds * (double)Bpm / numerator), min, max);
-        return this with { BeatsPerBar = beats, Bars = bars };
+        var tune = this with
+        {
+            BeatsPerBar = beats,
+            Bounds = requestedSeconds == 0 && randomRange is { Valid:true } range ? range : SongRange.Default
+        };
+        int bars = requestedSeconds == 0 ? rng.Next(tune.MinimumBars, tune.MaximumBars + 1) :
+            Math.Clamp((int)Math.Round(requestedSeconds * (double)Bpm / tune.BarSecondsNumerator), tune.MinimumBars, tune.MaximumBars);
+        return tune with { Bars = bars };
+    }
+
+    // Preserve the chosen duration, rounding only once to the new bar grid.
+    internal Tune WithTempo(int bpm)
+    {
+        if (bpm == Bpm || bpm is <= 0 or > 300 || Bars == 0) return this;
+        var tune = this with { Bpm = bpm };
+        if (tune.MinimumBars > tune.MaximumBars) return this;
+        int nearest = (int)Math.Round(Bars * (double)bpm / Bpm);
+        return tune with { Bars = Math.Clamp(nearest, tune.MinimumBars, tune.MaximumBars) };
     }
 
     // ACE Music V1 Flash floors the token budget at 25 tokens/s. Round the budget

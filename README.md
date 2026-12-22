@@ -22,7 +22,7 @@ Automatic setup targets Windows x64 with a [supported NVIDIA GPU and working dri
 
 - **Random genre pool** has 2,240 choices including the [MusicBrainz genre list](https://musicbrainz.org/genres). Search for `dnb`, `jazz` or a different style. **Selected only** shows your rotation. **Original eight** restores Techno, Electro, Post-rock, Space Ambient, Trance, Goa Trance, Drum & Bass and Dubstep.
 - **Mixed** is the default. Each unprompted track has an even chance of singing. The local language model can write original verses and choruses and suggest a language, voice and delivery. [ACE Music](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/v0.1.2/docs/PROMPTING.md) renders the performance. **Instrumental only** takes priority over requests for singing.
-- **Random 2:00–10:00** chooses a whole number of bars in that range. Fixed lengths round to a bar boundary at the planned tempo and meter. The generated performance can drift from the plan.
+- Choose **Random** under **Track length** to set a minimum and maximum from **1:00 to 10:00** in 15-second steps. The range starts at **2:00–10:00**. Nightwave picks a whole number of bars within your range for each new track. Switching to a fixed length keeps your range for later. Songs already rendering or queued keep their original length. The generated performance can drift from the planned beat.
 - **Enable narrator** and **Explicit banter** control the hosts separately from song vocals. Mara and Miles answer in English and can talk about the genre, instruments and change of pace. They use production notes. The music director sees up to five recent ideas to help vary the songs.
 
 ### Side panels
@@ -198,7 +198,7 @@ python -B Tests/phone_spectrum.py
 python -B Tests/playlist.py
 ```
 
-The optional audio test needs NumPy. The browser tests use FFmpeg, Python Playwright and Chromium. The playlist test also uses FFprobe. It runs two temporary loopback players with synthetic audio, checks chat, pop-outs, resizing, reconnects and MP3 downloads. The following optional checks use installed engines. The text check compares CPU and CUDA with the same short prompt and requires a CUDA build. The last two checks generate real music.
+The optional audio test needs NumPy. The browser tests use FFmpeg, Python Playwright and Chromium. The playlist test also uses FFprobe. It runs two temporary loopback players with synthetic audio, checks chat, pop-outs, resizing, reconnects and MP3 downloads. The following optional checks use installed engines. The text check compares CPU and CUDA with the same short prompt and requires a CUDA build. The last three checks generate real music.
 
 ```powershell
 dotnet run --project Tests/Checks.csproj -- --setup-check
@@ -211,6 +211,7 @@ dotnet run --project Tests/Checks.csproj -- --comment-check
 dotnet run --project Tests/Checks.csproj -- --direct-comment-check
 dotnet run --project Tests/Checks.csproj -- --listener Mara "Play liquid DnB about a comet" Alex
 dotnet run --project Tests/Checks.csproj -- --compare-hosts "C:\Models\candidate.gguf"
+dotnet run --project Tests/Checks.csproj -- --short-check
 dotnet run --project Tests/Checks.csproj -- --vocal-check
 dotnet run --project Tests/Checks.csproj -- --broadcast Miles
 ```

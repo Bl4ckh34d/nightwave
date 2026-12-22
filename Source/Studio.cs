@@ -444,8 +444,7 @@ internal static class Host
     {
         if (Genre.Resolve(draft.Genre)?.Extended != true || !int.TryParse(suggestion, out int bpm) ||
             bpm is < 45 or > 240 || bpm == draft.Bpm || draft.Bars == 0) return draft;
-        int seconds = (int)Math.Round(draft.RenderSeconds());
-        return (draft with { Bpm = bpm }).Arrange(seconds, Random.Shared);
+        return draft.WithTempo(bpm);
     }
 
     public static async Task<Tune> Design(Tune draft, Tune[] recent, CancellationToken ct)
@@ -467,6 +466,7 @@ internal static class Host
             Stay inside {draft.Genre}. {timing} Treat this sketch as a starting point, not the final title.
             {sketch}
             {vocals}
+            Plan for about {draft.RenderSeconds():F0} seconds, leaving time for the final musical phrase.
             {(draft.Listener?.Music == true ? "Honor the listener's musical request above. Build the title and arrangement around it." : $"Random creative cue: {draft.Title}. Go somewhere unexpected. Do not use the cue verbatim.")}
             Avoid repeating these recent titles, themes and instruments:
             {avoid}
@@ -508,6 +508,13 @@ internal static class Host
         return vocal with { Lyrics = words };
     }
 
+    internal static string LyricForm(int seconds) => seconds < 120
+        ? "Use [Verse 1], [Chorus], [Outro] once each. Write two or three short lines per section. " +
+          "Start immediately, bring the hook in early and finish with a brief outro."
+        : "Use [Verse 1], [Chorus], [Verse 2], [Chorus], [Outro]. Write out each chorus in full. " +
+          $"Use a different second verse. Write {(seconds >= 220 ? "four to six" : "three to four")} short lines per section. " +
+          "Let the music breathe with [Instrumental Break] where appropriate. End with [Outro].";
+
     static async Task<string> WriteLyrics(Tune track, CancellationToken ct)
     {
         int seconds = (int)track.RenderSeconds();
@@ -516,10 +523,8 @@ internal static class Host
             Title idea: {track.Title}. Genre: {track.Genre}. Vocal style: {track.VocalStyle}.
             Subject and colour: {track.Color}
             Output ONLY the lyrics with English section tags on their own lines. No title, no commentary, no markdown.
-            Use [Verse 1], [Chorus], [Verse 2], [Chorus], [Outro]. Write out each chorus in full.
-            Use a vivid concrete image, a singable repeated hook, and a different second verse.
-            Keep lines short. Write {(seconds >= 220 ? "four to six" : "three to four")} lines per section.
-            Let the music breathe with [Instrumental Break] where appropriate. End with [Outro].
+            Fit the vocals into {seconds} seconds. Use a vivid concrete image and a singable hook.
+            {LyricForm(seconds)}
             """;
         string raw = await Complete(prompt, false, ct, 850);
         return CleanLyrics(raw, 4096 - Ace.Caption(track).Length);
@@ -930,8 +935,7 @@ internal static class Ace
                     if (entry?["event"]?.ToString() == "metadata" && entry["metadata"] is JsonNode plan)
                     {
                         var bpm = double.TryParse(plan["bpm"]?.ToString(), CultureInfo.InvariantCulture, out var n) ? (int)Math.Round(n) : track.Bpm;
-                        if (bpm is > 0 and <= 300 && bpm != track.Bpm)
-                            track = (track with { Bpm = bpm }).Arrange((int)Math.Round(duration), Random.Shared);
+                        track = track.WithTempo(bpm);
                         track = track with { Prompt = plan["caption"]?.ToString() ?? track.Prompt };
                         planned(track);
                     }

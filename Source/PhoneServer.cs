@@ -18,10 +18,11 @@ internal record Shortlist(Guid RequestId);
 internal record PhoneOptions([property: JsonRequired] string[] Genres, [property: JsonRequired] bool Narrator,
     [property: JsonRequired] bool Male, [property: JsonRequired] bool ExplicitBanter, [property: JsonRequired] int Seconds,
     [property: JsonRequired] bool Mixed, [property: JsonRequired] int Visual, [property: JsonRequired] int VisualSeconds,
-    [property: JsonRequired] Retention NarratorFiles, [property: JsonRequired] Retention MusicFiles)
+    [property: JsonRequired] Retention NarratorFiles, [property: JsonRequired] Retention MusicFiles,
+    [property: JsonRequired] SongRange RandomRange)
 {
     public static PhoneOptions From(Settings s) => new(s.Genres, s.Narrator, s.Male, s.ExplicitBanter, s.Seconds,
-        s.Mixed, s.Visual, s.VisualSeconds, s.NarratorFiles, s.MusicFiles);
+        s.Mixed, s.Visual, s.VisualSeconds, s.NarratorFiles, s.MusicFiles, s.RandomRange);
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -34,7 +35,7 @@ internal record PhoneChange(PhoneOptions Before, PhoneOptions After)
             After.Genres.Length == 0 || After.Genres.Length > Genre.All.Length ||
             !Enum.IsDefined(After.NarratorFiles) || !Enum.IsDefined(After.MusicFiles) ||
             !VisualOptions.Valid(After.Visual, After.VisualSeconds) ||
-            After.Seconds is not (0 or 120 or 165 or 210 or 270)) return 400;
+            !After.RandomRange.Valid || After.Seconds is not (0 or 120 or 165 or 210 or 270)) return 400;
         var valid = Genre.Valid(After.Genres);
         if (valid.Length != After.Genres.Length) return 400;
         if (!Before.Genres.SequenceEqual(current.Genres) ||
@@ -42,7 +43,7 @@ internal record PhoneChange(PhoneOptions Before, PhoneOptions After)
         updated = current with
         {
             Genres = valid, Narrator = After.Narrator, Male = After.Male,
-            ExplicitBanter = After.ExplicitBanter, Seconds = After.Seconds,
+            ExplicitBanter = After.ExplicitBanter, Seconds = After.Seconds, RandomRange = After.RandomRange,
             NarratorFiles = After.NarratorFiles, MusicFiles = After.MusicFiles,
             Mixed = After.Mixed, Visual = After.Visual, VisualSeconds = After.VisualSeconds
         };
