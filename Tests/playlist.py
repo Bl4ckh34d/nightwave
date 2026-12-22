@@ -58,11 +58,65 @@ def check(browser, url, guest):
     page.locator("#closePlaylist").tap()
     assert page.locator("#label").inner_text() == "Pause"
     assert page.evaluate("!document.querySelector('audio').paused")
+    # Conversation stays in chat. The @ button sends one direct studio request.
+    page.set_viewport_size({"width": 375, "height": 760})
+    page.locator("#listenerName").fill("Sky" if guest else "Mina")
+    page.locator("#note").fill("Any downtempo next?" if guest else "This mix is <perfect>.")
+    page.locator("#openChat").tap()
+    page.locator("#chatLog .response").first.wait_for(timeout=5000)
+    assert "Mara" in page.locator("#chatLog .response").first.inner_text()
+    assert page.locator("#chat").evaluate("el => el.matches(':modal')")
+    assert page.locator("#chat #note").input_value()
+    page.locator("#submitNote").tap()
+    page.locator("#chatLog li").filter(has_text="Sky" if guest else "Mina").wait_for(timeout=5000)
+    assert page.locator("#chatLog li").count() == (3 if guest else 2)
+    assert page.locator("#chatLog perfect").count() == 0
+    assert "This mix is <perfect>." in page.locator("#chatLog").inner_text()
+    assert page.locator("#chatCount").inner_text() == ""
+    if guest:
+        page.locator("#note").fill("Chocolate or vanilla?")
+        page.locator("#addressHost").tap()
+        assert page.locator("#note").input_value() == "@Mara Chocolate or vanilla?"
+        page.locator("#submitNote").tap()
+        page.locator("#chatLog li").filter(has_text="Chocolate").wait_for(timeout=5000)
+        assert page.locator("#chatCount").inner_text() == "1 queued"
+        assert page.locator("#chatLog li").last.locator(".direct").inner_text() == "To studio"
+    assert len([q for q in queries if q == "studio"]) == (2 if guest else 1)
+    evidence = os.environ.get("NIGHTWAVE_REVIEW")
+    if evidence and guest:
+        page.screenshot(path=os.path.join(evidence,"phone-chat.png"))
+    page.locator("#note").fill("Keep my draft")
+    page.locator("#closeChat").tap()
+    page.locator("#composerHome #note").wait_for()
+    assert page.locator("#note").input_value() == "Keep my draft"
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.locator("#openChat").tap()
+    page.locator("#openPlaylist").tap()
+    page.locator("#songs li").first.wait_for(timeout=5000)
+    page.locator("#chatLog li").first.wait_for(timeout=5000)
+    assert page.evaluate("""() => {
+        const [a,b,c] = ['#chat','main','#playlist'].map(s=>document.querySelector(s).getBoundingClientRect());
+        return a.right <= b.left && b.right <= c.left && a.width >= 300 && c.width >= 300 &&
+            a.height === b.height && b.height === c.height && !document.querySelector('dialog:modal');
+    }""")
+    assert page.locator("#note").input_value() == "Keep my draft"
+    if evidence and guest:
+        page.screenshot(path=os.path.join(evidence,"web-panels.png"))
+    page.locator("#openPlaylist").tap()
+    assert page.locator("#chat").is_visible() and not page.locator("#playlist").is_visible()
+    page.set_viewport_size({"width": 320, "height": 568})
+    page.wait_for_selector("#chat:modal", timeout=5000)
+    assert page.locator("#chat #note").input_value() == "Keep my draft"
+    assert page.locator("#chat").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+    page.keyboard.press("Escape")
+    page.wait_for_selector("#chat", state="hidden")
+    assert page.locator("#composerHome #note").input_value() == "Keep my draft"
+    assert page.evaluate("!document.querySelector('audio').paused")
     assert len([q for q in queries if q.startswith("live.mp3")]) == 1
     assert not errors, errors
     page.locator("#toggle").tap()
     page.close()
-    print("PASS playlist and four 320 kbps downloads during playback,", "guest" if guest else "owner")
+    print("PASS chat, responsive panels and four 320 kbps downloads during playback,", "guest" if guest else "owner")
 
 
 if __name__ == "__main__":

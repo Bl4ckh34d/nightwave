@@ -76,6 +76,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
     string? servingKey;
     readonly object guestPost = new();
     long nextMessage;
+    readonly Queue<long> chatTimes = [];
     readonly byte[] guestPage = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(Local.Resource("Phone.html"))
         .Replace("<body>","<body data-guest>"));
     public static string NewInvite() => Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(18)).ToLowerInvariant();
@@ -163,7 +164,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         });
         app.MapGet(prefix + "/", () => Results.Bytes(visitor ? guestPage : page, "text/html; charset=utf-8"));
         app.MapGet(prefix + "/Visuals.js", () => Results.Bytes(visuals, "text/javascript; charset=utf-8"));
-        app.MapGet(prefix + "/state", (HttpRequest req) => Snapshot(visitor, req.Query["playlist"] == "1"));
+        app.MapGet(prefix + "/state", (HttpRequest req) => Snapshot(visitor, req.Query));
         app.MapGet(prefix + "/download/{id:guid}", Download);
         app.MapGet(prefix + "/live.mp3", StreamAudio);
         app.MapPost(prefix + "/studio", (StudioMessage note) => Submit(note,visitor));
@@ -191,13 +192,18 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
 
     IResult Submit(StudioMessage note, bool visitor)
     {
+        var message = StudioMessage.Create(note.Text, note.Name);
+        if (message == null) return Results.BadRequest();
+        bool direct = message.ToStudio;
         lock (guestPost)
         {
             long now = Environment.TickCount64;
-            if (visitor && now < nextMessage) return Results.StatusCode(429);
-            if (!radio.Inbox.TryAdd(note.Text, note.Name)) return Results.BadRequest();
-            if (visitor) nextMessage = now + 5000;
-            return Results.Ok();
+            while (chatTimes.TryPeek(out long sent) && now - sent >= 5000) chatTimes.Dequeue();
+            if (visitor && (direct ? now < nextMessage : chatTimes.Count >= 8)) return Results.StatusCode(429);
+            if (!radio.Inbox.Post(message, direct)) return Results.Conflict();
+            if (visitor && direct) nextMessage = now + 5000;
+            if (visitor && !direct) chatTimes.Enqueue(now);
+            return Results.Json(new { direct });
         }
     }
 
@@ -232,8 +238,12 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         finally { downloads.Release(); }
     }
 
-    IResult Snapshot(bool visitor, bool playlist)
+    IResult Snapshot(bool visitor, IQueryCollection query)
     {
+        bool playlist = query["playlist"] == "1";
+        var chat = radio.Inbox.Chat;
+        long chatVersion = chat.Revision;
+        bool readChat = long.TryParse(query["chat"], out long previous) && previous != chatVersion;
         var bus = radio.Bus.State;
         var settings = radio.Options;
         var head = radio.Bus.PhoneHead;
@@ -256,7 +266,8 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
             speaking = speaker != null, status = delayed ? "Ready" : radio.Fault == null ? radio.QueueStatus : visitor ? "Retrying" : radio.Fault,
             stationPaused = radio.Bus.StationPaused, shared = !visitor && ValidInvite(radio.Options.GuestKey),
             studioPost = t?.Listener?.OnAir,
-            messages = radio.Inbox.Count,
+            messages = radio.Inbox.Count, chatVersion,
+            chat = readChat ? chat.Read(phone: true) : null,
             canSkip = !visitor && radio.Running && !radio.Stopping && bus.Now != null && !bus.Mixing && !bus.Skip,
             live = radio.Bus.PhoneListening || (radio.Running && !bus.Paused && !radio.Bus.Muted)
         });

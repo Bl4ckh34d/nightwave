@@ -48,6 +48,7 @@ internal sealed class Radio
         life.Dispose();
         life = null;
         Bus.Clear();
+        Inbox.Chat.Clear();
         Upcoming = null;
         VoiceState = "";
         Status = "Ready";
@@ -93,7 +94,7 @@ internal sealed class Radio
                 if (line == null) missed.Add(key);
                 else if (Options.Narrator && Options.Host == line.Host && Options.ExplicitBanter == line.ExplicitBanter)
                 {
-                    Bus.Narrate(line);
+                    if (Bus.Narrate(line)) Inbox.Chat.Covered(line.ChatThrough);
                 }
                 return true;
             }
@@ -173,11 +174,14 @@ internal sealed class Radio
                         speech = null;
                         if (audio == null && attempted != null && current != null)
                             missed.Add((current.Track.Seed, rendered.Track.Seed, s.Host, s.ExplicitBanter));
+                        bool delivered = note != null && idea != null && (idea.Music || audio != null);
+                        if (delivered) rendered.ChatPost = Inbox.Chat.Find(note!);
                         if (Bus.Enqueue(current, rendered, audio))
                         {
+                            if (audio != null) Inbox.Chat.Covered(audio.ChatThrough);
                             Remember(rendered.Track);
                             used.Add(rendered.Track.Genre);
-                            if (note != null && idea != null && (idea.Music || audio != null)) Inbox.Delivered(note);
+                            if (delivered) Inbox.Delivered(note!);
                             Status = "Ready";
                         }
                         break;
@@ -261,7 +265,8 @@ internal sealed class Radio
         {
             VoiceState = "Writing";
             string line;
-            try { line = await Host.Write(now, then, host, banter, ct); }
+            var room = Inbox.Chat.Recent();
+            try { line = await Host.Write(now, then, host, banter, ct, room.Json); }
             catch (Exception e) when (!ct.IsCancellationRequested && then.Listener == null)
             {
                 Paths.Log("Local script fallback " + e.Message);
@@ -275,7 +280,8 @@ internal sealed class Radio
             VoiceSaveError = Recordings.Export(Options,then,speech:data,host:host);
             VoiceState = fallback ? "Short intro" : "Ready";
             Paths.Log($"{host} {data.Length / 48000d:F1}s in {timer.Elapsed.TotalSeconds:F1}s");
-            return new(now.Seed, then.Seed, host, data, banter);
+            return new(now.Seed, then.Seed, host, data, banter, then.Listener == null ? null : line,
+                fallback ? 0 : room.Through);
         }
         catch (Exception) when (ct.IsCancellationRequested) { return null; }
         catch (Exception e)

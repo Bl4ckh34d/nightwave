@@ -104,11 +104,14 @@ static class Review
                 }
                 if (!player.DownloadButton.IsEnabled || player.DownloadButton.Tag is not Guid id || id != one.Download.Id)
                     throw new Exception("Missing current track download");
-                var playlist = new PlaylistWindow(radio);
-                Open(playlist);
+                KeyPress(Key.L);
+                var playlist = player.Playlist;
                 await Task.Delay(80);
                 if (playlist.Rows.Items.Count != 2 || playlist.Empty.IsVisible) throw new Exception("Playlist rows");
-                playlist.Close();
+                VerifySize(557, 193);
+                KeyPress(Key.L);
+                await Task.Delay(65);
+                VerifySize(285, 193);
                 var visual = new VisualWindow();
                 Open(visual);
                 for (int step = 0; step < 100 && !visual.Ready; step++) await Task.Delay(100);
@@ -134,11 +137,18 @@ static class Review
                 player.ListenerName.Text = "Lena";
                 if (player.SendNote.IsEnabled) throw new Exception("A name alone cannot be sent");
                 player.Note.Text = "Greetings to the studio!";
+                player.AddressHost.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 player.SendNote.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                var sent = new StudioMessage("Greetings to the studio!", "Lena");
+                var sent = new StudioMessage("@Mara Greetings to the studio!", "Lena");
                 if (radio.Inbox.Peek() != sent || player.Note.Text != "" || player.ListenerName.Text != sent.Name)
                     throw new Exception("Studio inbox");
+                two.ChatPost = radio.Inbox.Chat.Find(radio.Inbox.Peek()!);
+                radio.Bus.Narrate(new(one.Track.Seed,two.Track.Seed,"Mara",new float[Song.Hz],Script:"Hey Lena! This next bit of trance is for you."));
                 radio.Inbox.Delivered(sent);
+                player.ListenerName.Text = "Alex";
+                player.Note.Text = "Anyone else listening on the night bus?";
+                player.SendNote.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (radio.Inbox.Count != 0 || radio.Inbox.Chat.Recent().Json == null) throw new Exception("Room conversation");
                 player.ListenerName.Clear();
                 KeyPress(Key.N);
                 if (!radio.Bus.State.Skip) throw new Exception("Next");
@@ -151,11 +161,21 @@ static class Review
                 radio.Bus.Pause(false);
                 radio.Bus.Read(pcm, 0, pcm.Length);
                 radio.Bus.Load(three);
-                var list = new PlaylistWindow(radio);
-                Open(list);
+                player.RefreshUI();
+                KeyPress(Key.C);
+                KeyPress(Key.L);
+                var list = player.Playlist;
                 await Task.Delay(80);
                 if (list.Rows.Items.Count != 3 || ((PlaylistLine)list.Rows.Items[2]).Track.Id != one.Download.Id)
                     throw new Exception("Playlist handoff");
+                VerifySize(829, 193);
+                if (player.Messages.Items.Count != 2 || ((ChatLine)player.Messages.Items[0]).Host != "Mara" ||
+                    !player.ChatPanel.IsVisible || !list.IsVisible) throw new Exception("Side panels");
+                Capture(player.Receiver, Path.Combine(destination,"panels-compact.png"));
+                player.SwitchSize();
+                await Task.Delay(80);
+                VerifySize(1242, 386);
+                Capture(player.Receiver, Path.Combine(destination,"panels.png"));
                 Capture(list.Board, Path.Combine(destination,"playlist.png"));
                 for (int step = 0; step < 11; step++)
                 {
@@ -163,13 +183,15 @@ static class Review
                     radio.Bus.Load(new Song(two.Track with { Title = "New take " + step },tone,""));
                     radio.Bus.Skip();
                 }
-                list.Refresh();
+                list.Refresh(radio);
                 await Task.Delay(80);
                 list.Scroll.ScrollToEnd();
                 await Task.Delay(80);
                 if (list.Scroll.VerticalOffset < 1 || list.Rows.Items.Count < 11) throw new Exception("Long playlist");
                 Capture(list.Board, Path.Combine(destination,"playlist-long.png"));
-                list.Close();
+                KeyPress(Key.L);
+                KeyPress(Key.C);
+                player.SwitchSize();
                 radio.Running = false;
                 radio.Bus.Clear();
                 var message = new ListenerIdea("", "", "Chocolate, Alex!", "Alex")

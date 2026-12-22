@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="theme-color" content="#0d1520">
 <meta name="description" content="Listen to your private Nightwave station and see the current track, host and next song.">
 <title>Nightwave</title>
@@ -18,6 +18,7 @@
     --key-hi: #fff0b0; --key-mid: #ffb746; --key-edge: #da862f;
     --gap: clamp(12px, 3vw, 16px); --face: "Bahnschrift", "Segoe UI", system-ui, sans-serif;
     --digits: "Consolas", monospace;
+    --body-face: "Segoe UI", system-ui, sans-serif;
     font-family: var(--face);
     background: var(--ink);
     color: var(--text);
@@ -116,13 +117,14 @@ dialog {
 }
 dialog::backdrop { background: var(--ink); opacity: .85 }
 #program { height: 100%; display: flex; flex-direction: column }
-#studio { margin-top: var(--gap); display: grid; grid-template-columns: clamp(66px, 23%, 94px) minmax(0,1fr) auto; gap: 8px }
+#studio { margin-top: var(--gap); display: grid; grid-template-columns: clamp(64px, 22%, 94px) minmax(0,1fr) 44px auto; gap: 8px }
 #studio input {
     min-width: 0; background: var(--ink); color: var(--text); border: 1px solid var(--ridge);
     min-height: 44px; padding: 0 8px; border-radius: 3px; font: 16px var(--face);
 }
 #studio input::placeholder { color: var(--soft); font-size: 14px }
 #studio input[aria-invalid="true"] { border-color: var(--amber) }
+#addressHost { padding: 0; color: var(--mint); font-size: 20px }
 #submitNote { padding: 0 12px; background: var(--amber); color: var(--ink) }
 #submitNote:disabled { background: var(--steel); color: var(--soft); cursor: default }
 #inbox { margin: 8px 0 0; font-size: 14px; color: var(--phosphor) }
@@ -209,13 +211,65 @@ input[type=search]::placeholder { color: var(--soft) }
     #submitNote { padding: 0 8px }
 }
 @media (max-width: 360px) { .choices { grid-template-columns: 1fr } label, .pool-buttons button { font-size: 14px } }
-#playlist[open] { display: flex; flex-direction: column; height: fit-content; width: min(calc(100% - 16px),460px); background: var(--ink) }
-#playlist .bar { flex: none; background: linear-gradient(var(--steel),var(--panel)) }
-#playlistTitle { display: flex; align-items: center; gap: 8px; font-size: 19px }
-#playlistTitle svg { width: 20px; fill: var(--mint) }
-#playlistStatus { color: var(--soft); font-size: 13px; text-align: right; margin: 0 }
-#closePlaylist { width: 44px; flex: none; background: transparent; box-shadow: none; border-color: transparent }
-#songs { overflow-y: auto; overscroll-behavior: contain; scrollbar-color: var(--ridge) var(--ink) }
+#receiver {
+    display: flex; align-items: stretch; justify-content: center; gap: 8px;
+    width: min(100%, 1192px); min-width: 0;
+}
+#receiver > main { flex: 0 1 480px }
+#composerHome:empty { display: none }
+#openChat { order: 1; padding: 0 12px; min-width: 44px; gap: 8px }
+#openChat svg { fill: none; stroke: currentColor; stroke-width: 2 }
+#openChat[aria-expanded=true], #openPlaylist[aria-expanded=true] {
+    background: var(--off); border-color: var(--sweep); color: var(--mint);
+}
+.side[open] {
+    display: flex; flex-direction: column; min-width: 0; height: auto; max-height: none;
+    position: relative; inset: auto; width: auto; flex: 1 0 304px; max-width: 348px; margin: 0;
+    background: var(--ink); contain: size;
+}
+#chat { order: -1 }
+.side .bar { flex: none; background: linear-gradient(var(--steel),var(--panel)); min-height: 48px; padding: 4px 8px 4px 16px }
+.side h2 { display: flex; align-items: center; gap: 8px; font-size: 19px }
+.side h2 svg { width: 20px; fill: var(--mint) }
+#chatTitle svg { fill: none; stroke: var(--mint); stroke-width: 2 }
+#playlistStatus, #chatCount { color: var(--soft); font-size: 13px; text-align: right; margin: 0 }
+.side .bar .key { width: 44px; flex: none; background: transparent; box-shadow: none; border-color: transparent }
+#chatScroll, #songs { overflow-y: auto; overscroll-behavior: contain; scrollbar-color: var(--ridge) var(--ink); flex: 1 }
+#chatScroll:focus-visible, #songs:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px }
+#chatLog { margin: 0; padding: 0; list-style: none; font: 15px var(--body-face) }
+#chatEmpty { color: var(--soft); margin: 20px 16px; font-size: 15px; line-height: 1.5 }
+#chatLog li { padding: 12px 16px; border-bottom: 1px solid var(--panel); overflow-wrap: anywhere; line-height: 1.4 }
+#chatLog strong { color: var(--mint); font-weight: 650 }
+#chatLog time { float: right; margin-left: 8px; color: var(--soft); font: 14px var(--digits) }
+#chatLog p { margin: 4px 0 0 }
+#chatLog .response { margin: 8px 0 0; padding-left: 12px; border-left: 2px solid var(--sweep) }
+#chatLog .direct { color: var(--amber); margin-left: 8px }
+#chatLog .response strong { color: var(--amber); margin-right: 8px }
+#chatLog small { color: var(--phosphor); font-size: 14px }
+#chatFoot { background: var(--panel); border-top: 1px solid var(--ridge); padding: 8px 12px 12px }
+#chatFoot > p { color: var(--soft); font-size: 13px; margin: 0; line-height: 1.4 }
+#chatFoot #studio { margin-top: 8px; grid-template-columns: minmax(0,1fr) 44px auto }
+#chatFoot #listenerName { grid-column: 1/-1 }
+#chatFoot #note { grid-column: 1 }
+@media (max-width: 767px), (max-height: 540px) {
+    #receiver > main { flex-basis: auto }
+    .side[open] {
+        position: fixed; inset: 0; width: min(calc(100% - 24px), 392px); max-width: 100%;
+        height: 100dvh; margin: 0 0 0 auto; padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
+        padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+    }
+    #chat[open] { margin: 0 auto 0 0 }
+    body:has(.side[open]) { overflow-y: clip }
+}
+@media (max-width: 380px) {
+    #openChat span { display: none }
+    #openChat { padding-inline: 8px }
+    header { gap: 8px }
+}
+@media (max-height: 540px) {
+    #chatFoot #studio { grid-template-columns: 22% minmax(0,1fr) 44px auto }
+    #chatFoot #listenerName, #chatFoot #note { grid-column: auto }
+}
 #songs p { margin: 20px 16px; color: var(--soft); line-height: 1.5 }
 #songs h3 { font-size: 14px; color: var(--amber); margin: 12px 16px 4px; font-weight: 600 }
 #songs ol { list-style: none; padding: 0; margin: 0 }
@@ -230,7 +284,7 @@ input[type=search]::placeholder { color: var(--soft) }
 #songs time { font: 14px var(--digits); color: var(--phosphor) }
 #songs .key { color: var(--mint); background: transparent; box-shadow: none; border-color: transparent }
 #songs .key:disabled { color: var(--soft); background: var(--panel); cursor: default }
-#songs .key:enabled:hover, #closePlaylist:hover { background: var(--panel); border-color: var(--ridge) }
+#songs .key:enabled:hover, .side .bar .key:hover { background: var(--panel); border-color: var(--ridge) }
 #songs .key:focus-visible { outline-offset: -3px }
 button[aria-busy="true"] { cursor: progress }
 @media (max-width: 360px) {
@@ -242,10 +296,14 @@ button[aria-busy="true"] { cursor: progress }
 </style>
 </head>
 <body>
+<div id="receiver">
 <main>
   <header>
     <svg viewBox="0 0 28 28" aria-hidden="true"><path d="M2 11V17 M7 6V22 M12 1V27 M17 9V19 M22 4V24 M27 10V18" stroke="currentColor" stroke-width="3"/></svg>
     NIGHTWAVE
+    <button type="button" class="key" id="openChat" aria-controls="chat" aria-expanded="false" aria-label="Studio chat" title="Studio chat">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 3H22V17H10L5 21V17H2Z M6 8H18M6 12H15"/></svg><span>Chat</span>
+    </button>
     <button type="button" class="key" id="settings" aria-label="Settings" aria-haspopup="dialog" title="Settings">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 3A7 7 0 0 0 10 12L2 20A2.1 2.1 0 1 0 5 23L13 15A7 7 0 0 0 22 6L18 10L15 9L14 7Z"/></svg>
     </button>
@@ -275,7 +333,7 @@ button[aria-busy="true"] { cursor: progress }
   <button class="key" type="button" id="nextSong" aria-label="Next song" title="Next song" disabled>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 3H22V21H19Z M3 3V21L17 12Z"/></svg>
   </button>
-  <button class="key" type="button" id="openPlaylist" aria-label="Playlist" aria-haspopup="dialog" title="Playlist">
+  <button class="key" type="button" id="openPlaylist" aria-label="Playlist" aria-controls="playlist" aria-expanded="false" title="Playlist">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 3H5V6H2Z M8 3H22V6H8Z M2 10H5V13H2Z M8 10H22V13H8Z M2 17H5V20H2Z M8 17H22V20H8Z"/></svg>
   </button>
   <button class="key" type="button" id="download" aria-label="Download current song" title="Download current song" disabled>
@@ -288,18 +346,35 @@ button[aria-busy="true"] { cursor: progress }
     <div><dt>Up next</dt><dd><span id="next">Waiting for playback</span><span id="detail"></span></dd></div>
     <div><dt>Host</dt><dd id="host">Loading…</dd></div>
   </dl>
+  <div id="composerHome"><div id="composer">
   <form id="studio">
     <input type="text" id="listenerName" aria-label="On-air name (optional)" placeholder="Name" title="Optional name for the host to say on air"
            enterkeyhint="next" autocomplete="off" spellcheck="false" maxlength="32" aria-describedby="inbox">
-    <input type="text" id="note" aria-label="Song request or studio message" placeholder="Studio message"
+    <input type="text" id="note" aria-label="Song request or studio message" placeholder="Chat or request" title="Everyone in chat can read your message. It may be read on air."
            enterkeyhint="send" autocomplete="off" maxlength="240" required>
+    <button type="button" id="addressHost" title="Address the host directly" aria-label="Address the host">@</button>
     <button id="submitNote" type="submit" disabled>Send</button>
   </form>
   <p id="inbox" role="status"></p>
+  </div></div>
   <p id="post" hidden aria-live="polite"><strong id="sender"></strong><span id="originalNote"></span></p>
   <audio id="radio" preload="none"></audio>
 </main>
-<dialog id="playlist" aria-labelledby="playlistTitle">
+<dialog class="side" id="chat" aria-labelledby="chatTitle">
+  <div class="bar">
+    <h2 id="chatTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 3H22V17H10L5 21V17H2Z M6 8H18M6 12H15"/></svg>Studio chat</h2>
+    <span id="chatCount"></span>
+    <button class="key" type="button" id="closeChat" aria-label="Close chat" autofocus>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5L19 19M19 5L5 19" stroke="currentColor" stroke-width="2"/></svg>
+    </button>
+  </div>
+  <div id="chatScroll" role="log" aria-label="Studio chat messages" tabindex="0">
+    <p id="chatEmpty">Loading chat…</p>
+    <ol id="chatLog"></ol>
+  </div>
+  <div id="chatFoot"><p>Everyone can read chat. Use @ for a direct question or song request.</p></div>
+</dialog>
+<dialog class="side" id="playlist" aria-labelledby="playlistTitle">
   <div class="bar">
     <h2 id="playlistTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 3H5V6H2Z M8 3H22V6H8Z M2 10H5V13H2Z M8 10H22V13H8Z M2 17H5V20H2Z M8 17H22V20H8Z"/></svg>Playlist</h2>
     <p id="playlistStatus" role="status">MP3 / 320 kbps</p>
@@ -307,8 +382,9 @@ button[aria-busy="true"] { cursor: progress }
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5L19 19M19 5L5 19" stroke="currentColor" stroke-width="2"/></svg>
     </button>
   </div>
-  <div id="songs"><p>Loading playlist…</p></div>
+  <div id="songs" tabindex="0" aria-label="Playlist songs"><p>Loading playlist…</p></div>
 </dialog>
+</div>
 <dialog id="options" aria-labelledby="dialogTitle">
   <form id="program">
     <div class="bar">
@@ -392,7 +468,7 @@ if (guest) {
         byId(id).title='Station controls are private';
     }
     byId('toggle').title='Play or pause on this device only';
-    byId('note').title='Name and message can appear on air';
+    byId('note').title='Name and message are visible in chat and may appear on air';
 }
 const options = byId('options'), editor = byId('editor'), filter = byId('filter');
 let original, all = [], defaults = [], saving = false;
@@ -562,9 +638,11 @@ const player = byId('radio'), session = navigator.mediaSession;
 const listenerName = byId('listenerName'), note = byId('note'), submitNote = byId('submitNote'), inbox = byId('inbox');
 let sending = false, queued = 0, noteError = '';
 function inboxStatus() {
-    submitNote.disabled = sending || !note.value.trim() || queued >= 8;
-    inbox.textContent = noteError || (sending ? 'Sending…' : queued >= 8 ? 'Studio inbox full. Please try later.' :
-        queued ? queued + ' queued for the studio' : '');
+    byId('chatCount').textContent = queued ? queued + ' queued' : '';
+    submitNote.disabled = sending || !note.value.trim();
+    byId('addressHost').disabled = sending;
+    inbox.textContent = noteError || (sending ? 'Sending…' : queued >= 8 ? 'Requests full. Chat is still open.' :
+        queued && !chat.open ? queued + ' queued for the studio' : '');
 }
 listenerName.onkeydown = event => {
     if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); note.focus(); }
@@ -573,6 +651,21 @@ listenerName.oninput = note.oninput = () => {
     listenerName.removeAttribute('aria-invalid');
     noteError = '';
     inboxStatus();
+};
+byId('addressHost').onclick = () => {
+    if (!/^[@/]/.test(note.value)) {
+        const text = '@' + (state.host || 'DJ') + ' ' + note.value;
+        if (text.length > note.maxLength) {
+            noteError = "Shorten your message to make room for the host's name.";
+            inboxStatus();
+            return;
+        }
+        note.value = text;
+        noteError = '';
+        inboxStatus();
+    }
+    note.focus();
+    note.setSelectionRange(note.value.length,note.value.length);
 };
 byId('studio').onsubmit = async event => {
     event.preventDefault();
@@ -589,11 +682,14 @@ byId('studio').onsubmit = async event => {
     inboxStatus();
     try {
         const result = await send('/studio',{text:note.value.trim(),name});
-        if (result.status === 429) { noteError = 'Please wait five seconds between studio messages.'; return; }
+        if (result.status === 429) { noteError = 'Please wait a few seconds and try again.'; return; }
+        if (result.status === 409) { noteError = 'Requests full. Chat is still open.'; return; }
         if (!result.ok) throw new Error();
         note.value = '';
-        note.blur();
-        queued++;
+        if (chat.open) { followChat = true; note.focus({preventScroll:true}); }
+        else note.blur();
+        const accepted = result.headers.get('Content-Type')?.includes('application/json') ? await result.json() : {};
+        if (accepted.direct) queued++;
         noteError = '';
         await update();
     } catch { noteError = 'Could not send. Check the station and try again.'; }
@@ -729,7 +825,7 @@ function haltMeter() {
     scene?.stop();
 }
 function startMeter() {
-    if (!audible || !active || player.paused || motion.matches || document.hidden || options.open || playlist.open) return haltMeter();
+    if (!audible || !active || player.paused || motion.matches || document.hidden || options.open || (drawer.matches && (playlist.open || chat.open))) return haltMeter();
     if (frame || audio?.state !== 'running') return;
     try {
         // Capture a read-only copy where supported. Keep the native stream
@@ -864,19 +960,110 @@ function showRows(rows) {
     if (focus) Array.from(songs.querySelectorAll('button')).find(b=>b.dataset.id === focus)?.focus({preventScroll:true});
     songs.scrollTop = scroll;
 }
-byId('openPlaylist').onclick = () => {
-    playlist.showModal();
-    haltMeter();
+const chat = byId('chat'), chatLog = byId('chatLog'), chatScroll = byId('chatScroll');
+const drawer = matchMedia('(max-width: 767px), (max-height: 540px)');
+const both = matchMedia('(min-width: 1080px) and (min-height: 541px)');
+let chatVersion = 0, lastPanel, followChat = false;
+const panelButton = panel => byId(panel === chat ? 'openChat' : 'openPlaylist');
+function showChat(s) {
+    if (!chat.open || !s.chat) return;
+    chatVersion = s.chatVersion;
+    const atBottom = chatScroll.scrollHeight - chatScroll.scrollTop - chatScroll.clientHeight < 24;
+    const firstLoad = !chatLog.children.length;
+    const stamp = new Intl.DateTimeFormat([], {hour:'2-digit',minute:'2-digit',hour12:false});
+    function add(parent, tag, text) {
+        const el = document.createElement(tag);
+        if (text) el.textContent = text;
+        parent.append(el);
+        return el;
+    }
+    const ids = new Set(s.chat.map(post => String(post.id)));
+    for (const li of Array.from(chatLog.children)) if (!ids.has(li.dataset.id)) li.remove();
+    for (const post of s.chat) {
+        let row = chatLog.querySelector('li[data-id="' + post.id + '"]');
+        if (!row) {
+            row = add(chatLog,'li');
+            row.dataset.id = post.id;
+            add(row,'time',stamp.format(new Date(post.time))).dateTime = post.time;
+            add(row,'strong',post.name);
+            if (post.direct) add(row,'small','To studio').className = 'direct';
+            add(row,'p',post.text);
+        }
+        if (post.song && !row.querySelector('.response')) {
+            const response = add(row,'div');
+            response.className = 'response';
+            if (post.host) add(response,'strong',post.host);
+            add(response,'small',post.song);
+            if (post.reply) add(response,'p',post.reply);
+        }
+    }
+    byId('chatEmpty').hidden = !!s.chat.length;
+    byId('chatEmpty').textContent = 'No messages yet. Ask the host a question or request a track.';
+    if (firstLoad || atBottom || followChat) chatScroll.scrollTop = chatScroll.scrollHeight;
+    followChat = false;
+}
+function panelLayout(panel) {
+    const open = panel.open;
+    panelButton(panel).setAttribute('aria-expanded',String(open));
+    if (panel === chat) {
+        const home = byId(open ? 'chatFoot' : 'composerHome');
+        if (byId('composer').parentNode !== home) home.append(byId('composer'));
+        inboxStatus();
+        if (!open) {
+            chatVersion = 0;
+            chatLog.replaceChildren();
+            byId('chatEmpty').hidden = false;
+            byId('chatEmpty').textContent = 'Loading chat…';
+        }
+    } else if (!open) {
+        lastRows = '';
+        const loading = document.createElement('p');
+        loading.textContent = 'Loading playlist…';
+        songs.replaceChildren(loading);
+    }
+    if (drawer.matches && (playlist.open || chat.open)) haltMeter();
+    else startMeter();
+}
+function togglePanel(panel) {
+    if (panel.open) { panel.close(); return; }
+    const other = panel === chat ? playlist : chat;
+    if (!both.matches && other.open) other.close();
+    lastPanel = panel;
+    if (drawer.matches) panel.showModal();
+    else panel.show();
+    panelLayout(panel);
     update();
-};
+}
+for (const panel of [chat,playlist]) {
+    panelButton(panel).onclick = () => togglePanel(panel);
+    panel.addEventListener('close', () => {
+        if (!panel.open) panelLayout(panel);
+    });
+    panel.addEventListener('click', e => {
+        if (e.target !== panel || !drawer.matches) return;
+        const bounds = panel.getBoundingClientRect();
+        if (e.clientX < bounds.left || e.clientX > bounds.right) panel.close();
+    });
+}
+byId('closeChat').onclick = () => chat.close();
 byId('closePlaylist').onclick = () => playlist.close();
-playlist.addEventListener('close', () => {
-    lastRows = '';
-    songs.replaceChildren();
-    const loading = document.createElement('p');
-    loading.textContent = 'Loading playlist…';
-    songs.append(loading);
-    startMeter();
+function fitPanels() {
+    if (!both.matches && chat.open && playlist.open) (lastPanel === chat ? playlist : chat).close();
+    for (const panel of [chat,playlist]) {
+        if (!panel.open || panel.matches(':modal') === drawer.matches) continue;
+        panel.close();
+        if (drawer.matches) panel.showModal();
+        else panel.show();
+        panelLayout(panel);
+    }
+}
+drawer.addEventListener('change',fitPanels);
+both.addEventListener('change',fitPanels);
+document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || drawer.matches || options.open || stage.classList.contains('expanded')) return;
+    const focused = event.target.closest('.side');
+    const panel = focused || (lastPanel?.open ? lastPanel : chat.open ? chat : playlist);
+    if (panel.open) { event.preventDefault(); panel.close(); panelButton(panel).focus(); }
 });
 download.onclick = () => saveSong(state.trackId,download);
 async function saveSong(id,button) {
@@ -969,11 +1156,15 @@ async function update() {
     if (pending) return;
     pending = true;
     try {
-        const response = await fetch(playlist.open ? 'state?playlist=1' : 'state', {cache: 'no-store', signal: AbortSignal.timeout(6000)});
+        const params = new URLSearchParams();
+        if (playlist.open) params.set('playlist','1');
+        if (chat.open) params.set('chat',String(chatVersion));
+        const response = await fetch(params.toString() ? 'state?' + params : 'state', {cache: 'no-store', signal: AbortSignal.timeout(6000)});
         if (!response.ok) throw new Error();
         const s = await response.json();
         state = s;
         if (s.playlist) showRows(s.playlist);
+        showChat(s);
         const message = active && s.studioPost;
         if (message && (byId('originalNote').textContent !== message.text || byId('sender').textContent !== message.name)) {
             byId('sender').textContent = message.name;
@@ -1002,6 +1193,7 @@ async function update() {
         }
     } catch {
         if (!active) paint('Offline');
+        if (chat.open && !chatVersion) byId('chatEmpty').textContent = 'Chat unavailable. Reconnecting…';
         if (playlist.open && !lastRows) songs.querySelector('p').textContent = 'Playlist unavailable. Reconnecting…';
     } finally { pending = false; }
 }

@@ -13,39 +13,14 @@ internal sealed record PlaylistLine(PlaylistRow Track, string Heading)
     public string Tip => Ready ? "Download " + Track.Title + " as MP3" : Track.Status;
 }
 
-public partial class PlaylistWindow : Window
+public partial class PlaylistPanel : UserControl
 {
-    readonly Radio station;
     PlaylistRow[]? shown;
-    internal PlaylistWindow(Radio station)
-    {
-        this.station = station;
-        InitializeComponent();
-        Refresh();
-    }
+    public PlaylistPanel() => InitializeComponent();
 
-    protected override void OnContentRendered(EventArgs e)
-    {
-        base.OnContentRendered(e);
-        if (Owner == null) return;
-        var area = SystemParameters.WorkArea;
-        if (!area.Contains(Owner.Left, Owner.Top)) return;
-        // Leave the transport reachable when the playlist grows during a session.
-        double below = Owner.Top + Owner.ActualHeight + 4;
-        if (below + MaxHeight <= area.Bottom)
-        {
-            Top = below;
-            Left = Math.Max(area.Left, Math.Min(Owner.Left, area.Right - Width));
-        }
-        else if (Owner.Left + Owner.ActualWidth + Width + 4 <= area.Right || Owner.Left >= area.Left + Width + 4)
-        {
-            Left = Owner.Left + Owner.ActualWidth + Width + 4 <= area.Right
-                ? Owner.Left + Owner.ActualWidth + 4 : Owner.Left - Width - 4;
-            Top = Math.Max(area.Top, Math.Min(Owner.Top, area.Bottom - MaxHeight));
-        }
-    }
+    Player Player => (Player)Window.GetWindow(this);
 
-    internal void Refresh()
+    internal void Refresh(Radio station)
     {
         var rows = station.Bus.Playlist(station.Upcoming);
         if (shown != null && rows.SequenceEqual(shown)) return;
@@ -57,7 +32,7 @@ public partial class PlaylistWindow : Window
 
     async void Download(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: Guid id }) await Save(this, station.Bus, id);
+        if (sender is Button { Tag: Guid id }) await Save(Player, Player.Station.Bus, id);
     }
 
     internal static async Task Save(Window owner, Mixer bus, Guid id)
@@ -86,14 +61,8 @@ public partial class PlaylistWindow : Window
 
     void Drag(object sender, MouseButtonEventArgs e)
     {
-        if (e.OriginalSource is DependencyObject target && !App.OnButton(target)) DragMove();
+        if (e.OriginalSource is DependencyObject target && !App.OnButton(target)) Player.DragMove();
     }
 
-    void Dismiss(object sender, RoutedEventArgs e) => Close();
-    void Shortcut(object sender, KeyEventArgs e)
-    {
-        if (e.Key is not (Key.Escape or Key.L)) return;
-        e.Handled = true;
-        Close();
-    }
+    void Dismiss(object sender, RoutedEventArgs e) => Player.TogglePlaylist(sender, e);
 }

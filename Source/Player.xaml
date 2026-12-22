@@ -3,7 +3,63 @@
   Title="Nightwave" Style="{StaticResource Surface}" Width="285" Height="193" WindowStartupLocation="CenterScreen"
   ResizeMode="CanMinimize" WindowStyle="None" PreviewKeyDown="Shortcut" Closing="ClosingPlayer">
   <WindowChrome.WindowChrome><WindowChrome CaptionHeight="0" ResizeBorderThickness="0" GlassFrameThickness="0" CornerRadius="0"/></WindowChrome.WindowChrome>
-  <Viewbox x:Name="Case" Stretch="Fill">
+  <Grid x:Name="Receiver" Background="{StaticResource Ink}">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <Border x:Name="ChatPanel" Grid.Column="0" Width="320" Visibility="Collapsed" BorderThickness="1"
+            BorderBrush="{StaticResource Ridge}" Background="{StaticResource Ink}">
+      <Border.Resources>
+        <Style TargetType="ScrollBar" BasedOn="{StaticResource ListScrollBar}"/>
+      </Border.Resources>
+      <Grid>
+        <Grid.RowDefinitions><RowDefinition Height="36"/><RowDefinition/></Grid.RowDefinitions>
+        <DockPanel Background="{StaticResource Steel}" MouseLeftButtonDown="Drag">
+          <Path Data="{StaticResource ChatGlyph}" Fill="{StaticResource Mint}" Margin="12,0,8,0" VerticalAlignment="Center"/>
+          <TextBlock Text="Studio chat" FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center"/>
+          <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Click="ToggleChat" ToolTip="Close chat  (Esc)" AutomationProperties.Name="Close chat">
+            <Path Data="M0,0 L12,12 M12,0 L0,12" Stroke="{StaticResource Text}" StrokeThickness="2"/>
+          </Button>
+          <TextBlock x:Name="ChatCount" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{StaticResource Soft}" FontSize="12"/>
+        </DockPanel>
+        <TextBlock Grid.Row="1" Margin="12,16" x:Name="ChatEmpty" TextWrapping="Wrap" Foreground="{StaticResource Soft}"
+                   Text="Chat with listeners. The hosts follow the conversation. Use @ for a direct question or song request."/>
+        <ScrollViewer Grid.Row="1" x:Name="Conversation" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <ItemsControl x:Name="Messages" AutomationProperties.Name="Studio chat messages">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Border BorderBrush="{StaticResource Panel}" BorderThickness="0,0,0,1" Padding="12,7,10,8">
+                  <StackPanel>
+                    <DockPanel>
+                      <TextBlock Text="{Binding Clock}" DockPanel.Dock="Right" FontSize="12" Foreground="{StaticResource Muted}" Margin="6,0,0,0"/>
+                      <TextBlock x:Name="Directed" DockPanel.Dock="Right" FontSize="12" Text="To studio" Foreground="{StaticResource Amber}" Margin="6,0,0,0"/>
+                      <TextBlock Text="{Binding Name}" Foreground="{StaticResource Mint}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                    </DockPanel>
+                    <TextBlock Text="{Binding Text}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                    <Border x:Name="Response" Margin="0,7,0,0" BorderThickness="2,0,0,0" BorderBrush="{StaticResource Sweep}" Padding="9,0,0,0">
+                      <StackPanel>
+                        <DockPanel>
+                          <TextBlock Text="{Binding Host}" x:Name="Speaker" FontWeight="SemiBold" Foreground="{StaticResource Amber}" Margin="0,0,8,0"/>
+                          <TextBlock Text="{Binding Song}" Foreground="{StaticResource Phosphor}" VerticalAlignment="Center" FontSize="12" TextTrimming="CharacterEllipsis" ToolTip="{Binding Song}"/>
+                        </DockPanel>
+                        <TextBlock x:Name="Answer" Text="{Binding Reply}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                      </StackPanel>
+                    </Border>
+                  </StackPanel>
+                </Border>
+                <DataTemplate.Triggers>
+                  <DataTrigger Binding="{Binding Direct}" Value="False"><Setter TargetName="Directed" Property="Visibility" Value="Collapsed"/></DataTrigger>
+                  <DataTrigger Binding="{Binding Song}" Value="{x:Null}"><Setter TargetName="Response" Property="Visibility" Value="Collapsed"/></DataTrigger>
+                  <DataTrigger Binding="{Binding Reply}" Value="{x:Null}">
+                    <Setter TargetName="Answer" Property="Visibility" Value="Collapsed"/>
+                    <Setter TargetName="Speaker" Property="Visibility" Value="Collapsed"/>
+                  </DataTrigger>
+                </DataTemplate.Triggers>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </Grid>
+    </Border>
+    <Viewbox x:Name="Case" Grid.Column="1" Stretch="Fill">
   <Border x:Name="Chassis" Width="570" Height="386" UseLayoutRounding="False" Background="{StaticResource Steel}" BorderBrush="{StaticResource Ink}" BorderThickness="2" Padding="1">
     <Border BorderThickness="1,1,1,1" BorderBrush="{StaticResource Ridge}" Padding="11,0,11,9">
       <StackPanel>
@@ -108,19 +164,25 @@
           </Grid>
         </Border>
         <Grid Margin="0,6,0,0" Height="42">
-          <Grid.ColumnDefinitions><ColumnDefinition Width="122"/><ColumnDefinition/><ColumnDefinition Width="96"/></Grid.ColumnDefinitions>
-          <Grid ToolTip="Optional name or nickname for the host to say on air.">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="48"/><ColumnDefinition Width="98"/><ColumnDefinition/><ColumnDefinition Width="48"/><ColumnDefinition Width="80"/></Grid.ColumnDefinitions>
+          <Button x:Name="ChatButton" Style="{StaticResource Control}" Width="44" Height="42" HorizontalAlignment="Left" Click="ToggleChat"
+                  ToolTip="Studio chat  (C)" AutomationProperties.Name="Studio chat">
+            <Path Data="{StaticResource ChatGlyph}" Fill="{StaticResource Ink}"/>
+          </Button>
+          <Grid Grid.Column="1" ToolTip="Optional name or nickname for the host to say on air.">
             <TextBox x:Name="ListenerName" MaxLength="32" Height="38" TextChanged="NoteChanged" AutomationProperties.Name="On-air name (optional)"/>
             <TextBlock x:Name="NameHint" Margin="10,0" Foreground="{StaticResource Soft}" VerticalAlignment="Center"
                        IsHitTestVisible="False" Text="Name"/>
           </Grid>
-          <Grid Grid.Column="1" Margin="6,0" ToolTip="Send a music request, greeting or question for the next new track. Enter sends, Esc leaves the field.">
+          <Grid Grid.Column="2" Margin="6,0" ToolTip="Everyone can read chat. Use @ for a direct request. Enter sends, Esc leaves the field.">
             <TextBox x:Name="Note" MaxLength="240" Height="38" TextChanged="NoteChanged" AutomationProperties.Name="Song request or studio message"/>
             <TextBlock x:Name="NoteHint" Margin="10,0" Foreground="{StaticResource Soft}" VerticalAlignment="Center"
                        IsHitTestVisible="False" TextTrimming="CharacterEllipsis" Text="Request or message"/>
           </Grid>
-          <Button Grid.Column="2" Style="{StaticResource Gold}" x:Name="SendNote" Width="96" Height="42"
-                  Content="Send" AutomationProperties.Name="Send to studio" Click="SendClick"/>
+          <Button Grid.Column="3" x:Name="AddressHost" Content="@" FontSize="19" Height="42" Width="44" Padding="0" Foreground="{StaticResource Mint}"
+                  Click="Mention" ToolTip="Address the host directly. Everyone can read your message." AutomationProperties.Name="Address the host"/>
+          <Button Grid.Column="4" Style="{StaticResource Gold}" x:Name="SendNote" Width="80" Padding="3,0" Height="42"
+                  Content="Send" AutomationProperties.Name="Send message" Click="SendClick"/>
         </Grid>
         <Border x:Name="OnAirPost" Visibility="Collapsed" Margin="0,6,0,0" Background="{StaticResource LCD}" BorderBrush="{StaticResource Mint}" BorderThickness="3,0,0,0" Padding="10,6">
           <StackPanel>
@@ -131,5 +193,7 @@
       </StackPanel>
     </Border>
   </Border>
-  </Viewbox>
+    </Viewbox>
+    <local:PlaylistPanel x:Name="Playlist" Grid.Column="2" Width="320" Visibility="Collapsed"/>
+  </Grid>
 </Window>

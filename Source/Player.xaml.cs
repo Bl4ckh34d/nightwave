@@ -14,7 +14,8 @@ public partial class Player : Window
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(41) };
     WaveOutEvent? device;
     VisualWindow? visualWindow;
-    internal PlaylistWindow? Playlist { get; private set; }
+    double leftPanelWidth;
+    long chatVersion;
     StudioMessage? post;
     bool adjusting, closing, canClose, editing;
     int beforeMute = 45, lastUpdate;
@@ -67,7 +68,7 @@ public partial class Player : Window
     {
         // Keep the original chassis, but size the type independently of the controls.
         bool compact = Station.Options.Compact;
-        Width = compact ? 285 : 570;
+        UpdatePanels();
         SizePost();
         ListenerName.FontSize = NameHint.FontSize = SendNote.FontSize = Note.FontSize = NoteHint.FontSize = compact ? 21 : 15;
         TextOptions.SetTextFormattingMode(Case, compact ? TextFormattingMode.Ideal : TextFormattingMode.Display);
@@ -222,7 +223,8 @@ public partial class Player : Window
             "Unavailable" => "MP3 unavailable. Check FFmpeg in Local models.",
             _ => "Play a song to download it"
         };
-        Playlist?.Refresh();
+        if (Playlist.IsVisible) Playlist.Refresh(Station);
+        if (ChatPanel.IsVisible) RefreshChat();
         Play.IsEnabled = !Station.Stopping;
         OptionsButton.IsEnabled = !closing;
         RefreshInbox();
@@ -231,11 +233,27 @@ public partial class Player : Window
     {
         if (NoteHint == null || SendNote == null) return;
         int n = Station.Inbox.Count;
-        SendNote.IsEnabled = !closing && n < ListenerInbox.Capacity && !string.IsNullOrWhiteSpace(Note.Text);
+        SendNote.IsEnabled = !closing && !string.IsNullOrWhiteSpace(Note.Text);
         NameHint.Visibility = ListenerName.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         NoteHint.Visibility = Note.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        NoteHint.Text = n == 0 ? "Request or message" :
-            n == ListenerInbox.Capacity ? "Studio inbox full (8 queued)" : $"{n} queued   /   New message";
+        NoteHint.Text = n == 0 ? "Chat or request" :
+            n == ListenerInbox.Capacity ? "Chat / requests full" : $"Chat  /  {n} queued";
+    }
+    void Mention(object sender, RoutedEventArgs e)
+    {
+        string name = Station.Options.Narrator ? Station.Options.Host : "DJ";
+        if (!Note.Text.StartsWith('@') && !Note.Text.StartsWith('/'))
+        {
+            string addressed = "@" + name + " " + Note.Text;
+            if (addressed.Length > Note.MaxLength)
+            {
+                MessageBox.Show(this, "Shorten your message to make room for the host's name.", "Nightwave");
+                return;
+            }
+            Note.Text = addressed;
+        }
+        Note.Focus();
+        Note.CaretIndex = Note.Text.Length;
     }
     void NoteChanged(object sender, RoutedEventArgs e) => RefreshInbox();
     void SendClick(object sender, RoutedEventArgs e)
@@ -247,12 +265,20 @@ public partial class Player : Window
             ListenerName.Focus();
             return;
         }
-        if (Station.Inbox.TryAdd(Note.Text, ListenerName.Text))
+        var message = StudioMessage.Create(Note.Text, ListenerName.Text);
+        if (message != null && Station.Inbox.Post(message, message.ToStudio))
         {
             Note.Clear();
-            Keyboard.ClearFocus();
+            if (ChatPanel.IsVisible)
+            {
+                RefreshChat();
+                Conversation.ScrollToEnd();
+                Note.Focus();
+            }
+            else Keyboard.ClearFocus();
         }
-        else MessageBox.Show(this, "Could not queue your message. Please try again.", "Nightwave");
+        else MessageBox.Show(this, Station.Inbox.Count >= ListenerInbox.Capacity
+            ? "The request queue is full. You can still chat." : "Could not send your message. Please try again.", "Nightwave");
         RefreshInbox();
     }
     void PlayClick(object sender, RoutedEventArgs e) => Begin();
@@ -320,12 +346,16 @@ public partial class Player : Window
             else if (e.Key == Key.Escape) { e.Handled = true; Keyboard.ClearFocus(); }
             return;
         }
+        if (e.Key == Key.Space && (Playlist.IsKeyboardFocusWithin || ChatPanel.IsKeyboardFocusWithin)) return;
         if (e.Key == Key.Space)
         {
             if (Pause.IsEnabled) PauseClick(sender, e); else Begin();
         }
         else if (e.Key == Key.N && Skip.IsEnabled) SkipClick(sender, e);
         else if (e.Key == Key.V) ToggleVisual(sender, e);
+        else if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.None) ToggleChat(sender, e);
+        else if (e.Key == Key.Escape && Playlist.IsVisible && !ChatPanel.IsKeyboardFocusWithin) TogglePlaylist(sender, e);
+        else if (e.Key == Key.Escape && ChatPanel.IsVisible) ToggleChat(sender, e);
         else if (e.Key == Key.L && Keyboard.Modifiers == ModifierKeys.None) TogglePlaylist(sender, e);
         else if (e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control && DownloadButton.IsEnabled)
             DownloadClick(sender, e);
@@ -336,21 +366,69 @@ public partial class Player : Window
         else return;
         e.Handled = true;
     }
-    void TogglePlaylist(object sender, RoutedEventArgs e)
+    void UpdatePanels(bool preferChat = false)
     {
-        if (Playlist != null) { Playlist.Close(); return; }
-        Playlist = new PlaylistWindow(Station) { Owner = this };
-        Playlist.Closed += (_, _) =>
+        // Grow outwards from the player so that its buttons stay under the pointer.
+        var area = SystemParameters.WorkArea;
+        if (IsLoaded && !area.Contains(Left, Top))
+            area = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
+                SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
+        bool position = IsLoaded && area.Contains(Left, Top);
+        double deck = Station.Options.Compact ? 285 : 570;
+        bool chat = ChatPanel.Visibility == Visibility.Visible;
+        bool list = Playlist.Visibility == Visibility.Visible;
+        if (position && chat && list && area.Width < deck + 500)
         {
-            Playlist = null;
-            PlaylistButton.Background = (Brush)FindResource("Key");
-        };
-        PlaylistButton.Background = (Brush)FindResource("Sun");
-        Playlist.Show();
+            ChatPanel.Visibility = preferChat ? Visibility.Visible : Visibility.Collapsed;
+            Playlist.Visibility = preferChat ? Visibility.Collapsed : Visibility.Visible;
+            chat = preferChat;
+            list = !preferChat;
+        }
+        int count = (chat ? 1 : 0) + (list ? 1 : 0);
+        double panel = Station.Options.Compact ? 272 : 336;
+        if (position && count > 0) panel = Math.Min(panel, Math.Floor((area.Width - deck) / count));
+        panel = Math.Max(panel, 246);
+        double oldLeft = leftPanelWidth;
+        leftPanelWidth = chat ? panel : 0;
+        ChatPanel.Width = Playlist.Width = panel;
+        Width = deck + count * panel;
+        if (position)
+            Left = Math.Clamp(Left + oldLeft - leftPanelWidth, area.Left, Math.Max(area.Left, area.Right - Width));
+        ChatButton.Background = (Brush)FindResource(chat ? "Sun" : "Key");
+        PlaylistButton.Background = (Brush)FindResource(list ? "Sun" : "Key");
+        if (list) Playlist.Refresh(Station);
+        if (chat) RefreshChat();
+    }
+
+    void RefreshChat()
+    {
+        var history = Station.Inbox.Chat;
+        int pending = Station.Inbox.Count;
+        ChatCount.Text = pending > 0 ? $"{pending} queued" : "";
+        long version = history.Revision;
+        if (chatVersion == version) return;
+        bool follow = Messages.Items.Count == 0 || Conversation.ScrollableHeight - Conversation.VerticalOffset < 12;
+        chatVersion = version;
+        var lines = history.Read(phone: false);
+        Messages.ItemsSource = lines;
+        ChatEmpty.Visibility = lines.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (follow) Conversation.ScrollToEnd();
+    }
+
+    void ToggleChat(object sender, RoutedEventArgs e)
+    {
+        ChatPanel.Visibility = ChatPanel.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        UpdatePanels(preferChat: true);
+    }
+
+    internal void TogglePlaylist(object sender, RoutedEventArgs e)
+    {
+        Playlist.Visibility = Playlist.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        UpdatePanels();
     }
     async void DownloadClick(object sender, RoutedEventArgs e)
     {
-        if (DownloadButton.Tag is Guid id) await PlaylistWindow.Save(this, Station.Bus, id);
+        if (DownloadButton.Tag is Guid id) await PlaylistPanel.Save(this, Station.Bus, id);
     }
     void SpectrumClick(object sender, MouseButtonEventArgs e) => ToggleVisual(sender, e);
     void ToggleVisual(object sender, RoutedEventArgs e)
@@ -376,7 +454,6 @@ public partial class Player : Window
         closing = true;
         try { Station.Options.Save(); } catch (Exception ex) { Paths.Log(ex.Message); }
         visualWindow?.Close();
-        Playlist?.Close();
         Hide();
         timer.Stop();
         await ConfigurePhone();

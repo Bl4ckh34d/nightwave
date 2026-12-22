@@ -2,12 +2,12 @@ using NAudio.Wave;
 
 namespace Nightwave;
 
-internal record Announcement(int From, int To, string Host, float[] Data, bool ExplicitBanter = true)
+internal record Announcement(int From, int To, string Host, float[] Data, bool ExplicitBanter = true, string? Script = null, long ChatThrough = 0)
 {
     public const int MaxSeconds = 60;
 }
 internal record View(Song? Now, Song? Next, int Frame, bool Paused, bool Mixing, bool Waiting, bool Skip, string? Speaking, bool HasBreak);
-internal record PhoneBlock(byte[] Audio, Tune Track, int Frame, int Duration, string? Speaker, int Scene, TrackFile Download);
+internal record PhoneBlock(byte[] Audio, Tune Track, int Frame, int Duration, string? Speaker, int Scene, TrackFile Download, StudioChat.Post? ChatPost);
 internal readonly record struct ProgramQueue(Song? Now, Song? Next, Song? Second, bool HasBreak, bool HasSecondBreak)
 {
     public int Count => Second != null ? 2 : Next != null ? 1 : 0;
@@ -80,6 +80,7 @@ internal sealed class Mixer : ISampleProvider
     public PhoneBlock? PhoneHead { get { lock (gate) return history.TryPeek(out var block) ? block : null; } }
     void ForgetHistory()
     {
+        foreach (var item in history) item.ChatPost?.Heard();
         history.Clear();
         heldBytes = 0;
         TrimRecent();
@@ -267,6 +268,7 @@ internal sealed class Mixer : ISampleProvider
             if (now == null)
             {
                 now = song; now.Scene = NextScene(); intro = 1200; frame = 0;
+                BroadcastPost(null);
             }
             else if (queue.Next != null) second = song;
             else next = song;
@@ -309,6 +311,13 @@ internal sealed class Mixer : ISampleProvider
         return song.Frames - t.FramesForBars(Math.Max(0, t.Bars - bars));
     }
 
+    void BroadcastPost(Announcement? announcement)
+    {
+        if (now?.ChatPost is not { } post) return;
+        post.Broadcast(now.Track.Title, announcement);
+        if (!keepHistory) post.Heard();
+    }
+
     void StartFade(bool loop, int wanted)
     {
         retiring = now!;
@@ -331,6 +340,7 @@ internal sealed class Mixer : ISampleProvider
             frame = 0;
             if (!narrator || (!explicitBanter && pending?.ExplicitBanter == true)) Release(ref pending);
             live = pending;
+            BroadcastPost(live);
             pending = null;
             next = second;
             pending = secondVoice;
@@ -367,11 +377,12 @@ internal sealed class Mixer : ISampleProvider
             var block = phone == null && !keepHistory ? null : new byte[count * sizeof(float)];
             if (keepHistory)
             {
-                history.Enqueue(new(block!, now.Track, frame, (int)now.Length, live?.Host, now.Scene, now.Download));
+                history.Enqueue(new(block!, now.Track, frame, (int)now.Length, live?.Host, now.Scene, now.Download, now.ChatPost));
                 heldBytes += block!.Length;
                 const int budget = Hz * PhoneLeadSeconds * 2 * sizeof(float);
                 while (history.Count > 1 && heldBytes - history.Peek().Audio.Length >= budget)
                     heldBytes -= history.Dequeue().Audio.Length;
+                history.Peek().ChatPost?.Heard();
                 TrimRecent();
             }
             var remote = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(block.AsSpan());

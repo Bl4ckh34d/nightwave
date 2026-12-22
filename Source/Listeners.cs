@@ -4,6 +4,24 @@ namespace Nightwave;
 
 internal record StudioMessage(string Text, string Name = "")
 {
+    // Direct address and clear requests are the exception. A conversation about
+    // music between friends must not spend a production slot.
+    internal bool ToStudio
+    {
+        get
+        {
+            const RegexOptions match = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+            if (Regex.IsMatch(Text, @"(?:^|\s)@(?:mara|miles|dj|studio)\b|^(?:/(?:request|dj)\b|(?:song request|request|musikwunsch|wunsch)\s*:)", match))
+                return true;
+            if (Text.StartsWith('@')) return false;
+            if (Regex.IsMatch(Text, @"^(?:(?:hey|hi|hallo|yo|hello)[\s,!]+)?(?:mara|miles|dj)\b(?!['’]s|\s+(?:ist|war|hat|is|was|has)\b)", match))
+                return true;
+            if (Regex.IsMatch(Text, @"^(?:(?:please|bitte)[,\s]+)?(?:(?:can|could|would|will) you (?:please )?|(?:kannst|könntest|würdest) du (?:bitte )?)?(?:play|spin|put on|drop|spiel|spiele|spielst du|leg mal|generiere|generate|ich wünsche mir|make me a (?:song|track)|can (?:we|i) (?:get|hear) (?:some|a song|a track)|how about some)\s+", match))
+                return true;
+            return Regex.IsMatch(Text, @"\b(?:please|next|bitte|spielen|auflegen|hören)[.!?]*$", match)
+                && Genre.DirectRequest(Text) != null;
+        }
+    }
     public const int NameLimit = 32;
     public const string NameHint = "Use a name or nickname with letters, numbers, spaces, dots, underscores, apostrophes or hyphens.";
     public static bool ValidName(string? name) => name is null || (name.Length <= NameLimit &&
@@ -19,11 +37,125 @@ internal record StudioMessage(string Text, string Name = "")
     }
 }
 
+// Only messages accepted in this session enter the shared chat. The durable
+// production inbox may contain older private requests and is never a chat source.
+internal sealed record ChatLine(long Id, DateTimeOffset Time, string Name, string Text,
+    bool Direct, string? Song, string? Host, string? Reply)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Clock => Time.LocalDateTime.ToString("HH:mm");
+}
+
+internal sealed class StudioChat
+{
+    internal const int Capacity = 50;
+    readonly List<Post> posts = new(Capacity);
+    readonly object gate = new();
+    long revision = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    long sequence;
+    internal long Revision => Interlocked.Read(ref revision);
+    void Changed() => Interlocked.Increment(ref revision);
+
+    internal sealed class Post(StudioChat chat, StudioMessage note, long id, bool direct)
+    {
+        readonly DateTimeOffset time = DateTimeOffset.UtcNow;
+        internal StudioMessage Note => note;
+        internal bool Direct => direct;
+        internal long Id => id;
+        string? host, script;
+        volatile string? song;
+        volatile bool heard;
+
+        // Called at the actual handoff. No chat lock, file access or object
+        // allocation on the playback thread, even when someone is posting.
+        internal void Broadcast(string title, Announcement? voice)
+        {
+            host = voice?.Script == null ? null : voice.Host;
+            script = voice?.Script;
+            song = title;
+            chat.Changed();
+        }
+        internal void Heard()
+        {
+            if (heard || song == null) return;
+            heard = true;
+            chat.Changed();
+        }
+        internal ChatLine Read(bool phone)
+        {
+            string? title = phone && !heard ? null : song;
+            return new(id, time, note.Name.Length == 0 ? "Listener" : note.Name, note.Text, direct,
+                title, title == null ? null : host, title == null ? null : script);
+        }
+    }
+    // Only collect fresh conversation at voice-writing time. A cancelled render
+    // leaves its discussion available. Later posts wait for the following break.
+    internal readonly record struct Discussion(long Through, string? Json);
+    long covered;
+    static readonly JsonSerializerOptions compact = new()
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+    internal Discussion Recent()
+    {
+        Post[] fresh;
+        lock (gate) fresh = posts.Where(p => !p.Direct && p.Id > covered).TakeLast(10).ToArray();
+        if (fresh.Length == 0) return default;
+        // The local host has a 2048-token context. Budget UTF-8 bytes as well
+        // as message count for long multilingual posts and emoji.
+        var selected = new Stack<string>();
+        int room = 950;
+        foreach (var post in fresh.Reverse())
+        {
+            var note = post.Note;
+            var text = note.Text;
+            string Item() => JsonSerializer.Serialize(new { name = note.Name, text }, compact);
+            var item = Item();
+            if (selected.Count == 0 && Encoding.UTF8.GetByteCount(item) > room)
+            {
+                text = text[..Math.Min(100, text.Length)];
+                item = Item();
+            }
+            room -= Encoding.UTF8.GetByteCount(item) + 1;
+            if (room < 0) break;
+            selected.Push(item);
+        }
+        return new(fresh[^1].Id, "[" + string.Join(',', selected) + "]");
+    }
+    internal void Covered(long through)
+    {
+        if (through > 0) lock (gate) covered = Math.Max(covered, through);
+    }
+    internal void Add(StudioMessage message, bool direct)
+    {
+        lock (gate)
+        {
+            if (posts.Count == Capacity) posts.RemoveAt(0);
+            posts.Add(new(this, message, ++sequence, direct));
+            Changed();
+        }
+    }
+    internal Post? Find(StudioMessage message)
+    {
+        // Two listeners can send identical requests. Match the actual queue entry.
+        lock (gate) return posts.Find(p => ReferenceEquals(p.Note, message));
+    }
+    internal ChatLine[] Read(bool phone)
+    {
+        lock (gate) return posts.Select(p => p.Read(phone)).ToArray();
+    }
+    internal void Clear()
+    {
+        lock (gate) { posts.Clear(); Changed(); }
+    }
+}
+
 // A request is text until the next production slot opens. A queue of requests
 // never creates more work in advance and never wakes a paused station.
 internal sealed class ListenerInbox
 {
     public const int Capacity = 8;
+    public readonly StudioChat Chat = new();
     readonly object gate = new();
     readonly string file = Path.Combine(Paths.Data, "inbox.json");
     readonly List<StudioMessage> pending = [];
@@ -57,6 +189,12 @@ internal sealed class ListenerInbox
         lock (gate) return pending.FirstOrDefault(s => canSpeak || !needsHost.Contains(s));
     }
     public void HoldForHost(StudioMessage note) { lock (gate) needsHost.Add(note); }
+    internal bool Post(StudioMessage message, bool direct)
+    {
+        if (direct) return TryAdd(message.Text, message.Name);
+        Chat.Add(message, false);
+        return true;
+    }
     public bool TryAdd(string? text, string? name = null)
     {
         var message = StudioMessage.Create(text, name);
@@ -65,7 +203,7 @@ internal sealed class ListenerInbox
         {
             if (pending.Count >= Capacity) return false;
             pending.Add(message);
-            if (Save()) return true;
+            if (Save()) { Chat.Add(message, true); return true; }
             pending.RemoveAt(pending.Count - 1);
             return false;
         }

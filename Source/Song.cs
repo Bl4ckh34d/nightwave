@@ -8,6 +8,7 @@ internal sealed class Song
     public const int Hz = 48000;
     public readonly Tune Track;
     public readonly TrackFile Download;
+    internal StudioChat.Post? ChatPost { get; set; }
     internal int Scene { get; set; }
     public readonly float[] Pcm;
     public readonly string FileName;

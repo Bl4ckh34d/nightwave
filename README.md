@@ -25,13 +25,19 @@ Automatic setup targets Windows x64 with a [supported NVIDIA GPU and working dri
 - **Random 2:00–10:00** chooses a whole number of bars in that range. Fixed lengths round to a bar boundary at the planned tempo and meter. The generated performance can drift from the plan.
 - **Enable narrator** and **Explicit banter** control the hosts separately from song vocals. Mara and Miles answer in English and can talk about the genre, instruments and change of pace. They use production notes. The music director sees up to five recent ideas to help vary the songs.
 
+### Side panels
+
+Open **Studio chat** on the left and **Playlist** on the right. The desktop player and wide browsers can show both at once. Each panel scrolls independently. A phone opens one panel at a time. Use the close button or Escape to get back to the player. Your draft stays in the message box.
+
+![Studio chat and the playlist docked beside the player](docs/panels.png)
+
 ### Playlist and downloads
+
+![Song downloads](docs/playlist.png)
 
 Open **Playlist** using the list icon beside the download arrow on either player. **Now playing** follows the song you hear, including the phone buffer. **Up next** lists new tracks in broadcast order. **Recently played** holds the last ten, newest first. The playlist updates as the station plays.
 
 Use **Download current song** to save the live title, or the arrow beside any finished track to save that song. The desktop opens a save dialog. The web player downloads to your device. You get the full 48 kHz stereo MP3 at 320 kbps, including sung vocals, without the host or crossfade. Downloading leaves the station and queue alone. It works with both recording switches off. An MP3 takes about 2.4 MB per minute. **Encoding** means FFmpeg is preparing it.
-
-![Nightwave playlist and song downloads](docs/playlist.png)
 
 ### Save recordings on this PC
 
@@ -41,11 +47,17 @@ The switches apply when each recording finishes. Turning one off preserves exist
 
 ### Talk to the studio
 
-Enter an optional **Name** and a message on either player. Press **Enter** or **Send**. Try “Mara, chocolate or vanilla? Tell me why.” or “Bitte Bossa Nova mit rauer Frauenstimme auf Französisch über den letzten Zug nach Paris.”
+Enter an optional **Name** and a message on either player. Press **Enter** or **Send**. Everyone with access to the station, including guests, can read the chat.
+
+- **Chat with other listeners.** Mara and Miles can pick up a shared joke or conversation when they write the next voice break. The host gets up to ten fresh messages at once. Ordinary chat stays out of music generation and leaves the request queue free.
+- **Address the host.** Tap **@** to add the current host's name, or type “@Mara, chocolate or vanilla? Tell me why.” Clear requests such as “Play liquid DnB” also go directly to the studio. Use **@** for an unusual theme, a message in another language or a question you want answered individually. For example, “@Miles Bitte Bossa Nova mit rauer Frauenstimme auf Französisch über den letzten Zug nach Paris.”
+- **To studio** marks a direct request. The current host handles it, even if the host setting changes later. These messages are also visible to everyone.
 
 A song request can use a genre outside your rotation for the **next new generation**. It leaves your checkboxes alone. Songs already rendering or ready to play stay in order. Greetings and questions wait for a host when narration is off. Sending a message keeps an idle station asleep.
 
-The local inbox holds up to eight pending messages, each with up to 240 characters and an optional 32-character name. **Listeners can see the original message and name below the player when the reply goes on air.** The phone follows its buffered audio.
+Chat keeps the last 50 messages of the session in memory. When a host answers a direct request on air, the chat shows the host's script and song title under the original message. Stopping the station clears chat. The separate local inbox retains up to eight pending messages, each with up to 240 characters and an optional 32-character name. Restarting does not import the old inbox into chat.
+
+**Listeners can see the original message and name below the player when the reply goes on air.** The phone follows its buffered audio.
 
 ### Music visuals
 
@@ -76,7 +88,7 @@ Anyone who can reach that private address can listen, send messages, skip tracks
 
 ### Invite friends outside Tailscale
 
-Use the separate guest port. Keep the player on **17864** private. Anyone with the full invitation URL can listen, download completed songs in the live playlist and send requests, including names that can be heard and displayed on air. The guest player has no access to saved folders or separate voice recordings. Guests have local Play and Pause. Skip and settings are disabled, and the guest service has no routes for station control.
+Use the separate guest port. Keep the player on **17864** private. Anyone with the full invitation URL can listen, read the shared chat, download completed songs in the live playlist and send requests, including names that can be heard and displayed on air. The guest player has no access to saved folders or separate voice recordings. Guests have local Play and Pause. Skip and settings are disabled, and the guest service has no routes for station control.
 
 1. Enable the phone player. Review `tailscale serve status` and make sure port 10000 is free. Set up [Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel) for **17865**. Follow the one-time account approval if prompted.
 
@@ -87,7 +99,7 @@ Use the separate guest port. Keep the player on **17864** private. Anyone with t
 2. On the PC, reopen **Settings → Phone** and check **Allow guests via Tailscale Funnel**. Choose **Copy invite** beside **Funnel guest link**, save settings and share the entire link privately. A guest needs a browser. The bare hostname does not open the station.
 3. **New link** followed by **Save settings** revokes the old invitation. Clear the guest checkbox and save to stop guest access. To remove this Funnel route, run `tailscale funnel --https=10000 off`.
 
-Guest posts share a five-second cooldown and the station's eight-message queue. The four streams are shared between guests and private listeners. While sharing, use **Pause station** on the private web player or Pause on the PC to hold the station for everyone. Audio already buffered may still play briefly. The private web player's regular Play and Pause buttons only affect that device.
+Guests can chat even when the eight-slot studio queue is full. The guest link accepts up to eight ordinary chat messages in five seconds and one direct studio request every five seconds. The four streams are shared between guests and private listeners. While sharing, use **Pause station** on the private web player or Pause on the PC to hold the station for everyone. Audio already buffered may still play briefly. The private web player's regular Play and Pause buttons only affect that device.
 
 ## Playback and shortcuts
 
@@ -96,7 +108,8 @@ Guest posts share a five-second cooldown and the station's eight-message queue. 
 | Space | Play or pause |
 | Home | Restart the current song |
 | N | Crossfade to the next song when ready |
-| L | Open or close the playlist |
+| C | Show or hide studio chat |
+| L | Show or hide the playlist |
 | Ctrl+S | Download the current song |
 | V | Open or close the desktop visualizer |
 | M | Mute or restore the PC volume |
@@ -135,10 +148,11 @@ python -B Tests/phone_spectrum.py
 python -B Tests/playlist.py
 ```
 
-The optional audio test needs NumPy. The browser tests use FFmpeg, Python Playwright and Chromium. The playlist test also uses FFprobe. It runs two temporary loopback players with synthetic audio, downloads the tracks and checks their names, sample rates, channel counts and bitrates. The following optional checks use installed engines. The last two generate real music.
+The optional audio test needs NumPy. The browser tests use FFmpeg, Python Playwright and Chromium. The playlist test also uses FFprobe. It runs two temporary loopback players with synthetic audio, checks the chat and both side panels, downloads the tracks and checks their names, sample rates, channel counts and bitrates. The following optional checks use installed engines. The last two generate real music.
 
 ```powershell
 dotnet run --project Tests/Checks.csproj -- --setup-check
+dotnet run --project Tests/Checks.csproj -- --room-check
 dotnet run --project Tests/Checks.csproj -- --listener Mara "Play liquid DnB about a comet" Alex
 dotnet run --project Tests/Checks.csproj -- --compare-hosts "C:\Models\candidate.gguf"
 dotnet run --project Tests/Checks.csproj -- --vocal-check
