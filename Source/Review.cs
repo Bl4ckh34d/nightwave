@@ -174,6 +174,7 @@ static class Review
                 two.ChatPost = radio.Inbox.Chat.Find(radio.Inbox.Peek()!);
                 radio.Bus.Narrate(new(one.Track.Seed,two.Track.Seed,"Mara",new float[Song.Hz],Script:"Hey Lena! This next bit of trance is for you."));
                 radio.Inbox.Delivered(sent);
+                if (radio.Names.Claim("friend","lena") != "lena2") throw new Exception("Desktop name reservation");
                 player.ListenerName.Text = "Alex";
                 player.Note.Text = "Anyone else listening on the night bus?";
                 player.SendNote.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -463,7 +464,7 @@ static class Review
                 saveTest.EnablePhone.IsChecked = true;
                 saveTest.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             };
-            if (saveTest.ShowDialog() != true || !missingChoiceRejected || Settings.Load() is not { MusicFiles: Retention.Last10, NarratorFiles: Retention.None, Visual: 47, VisualSeconds: 0, Mixed: false, Male: true, Narrator: false, ExplicitBanter: false, Seconds: 0, Compact: true, PhoneEnabled: true })
+            if (saveTest.ShowDialog() != true || !missingChoiceRejected || Settings.Load() is not { MusicFiles: Retention.Limited, NarratorFiles: Retention.None, Visual: 47, VisualSeconds: 0, Mixed: false, Male: true, Narrator: false, ExplicitBanter: false, Seconds: 0, Compact: true, PhoneEnabled: true })
                 throw new Exception("Settings roundtrip");
             File.WriteAllText(Path.Combine(destination, "review.log"), "OK");
             Application.Current.Shutdown(0);

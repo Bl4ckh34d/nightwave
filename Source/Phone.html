@@ -157,7 +157,8 @@ input[type=checkbox],input[type=radio] { width: 18px; height: 18px; margin: 0; f
 .voice label:has(:checked) { border-color: var(--mint); color: var(--mint) }
 .length { margin: 4px 0; justify-content: space-between }
 .twins:has(#keepMusic) label { flex-wrap: wrap; gap: 4px; justify-content: space-between }
-.twins:has(#keepMusic) select { min-width: 0; flex: 1 }
+.twins:has(#keepMusic) select { min-width: 100px; flex: 1 }
+@media (max-width: 403px) { .twins:has(#keepMusic) label { display: grid; grid-template-columns: minmax(0,1fr); margin-top: 4px } }
 .limits { margin: 4px 0 8px; font-size: 14px; line-height: 1.4; color: var(--soft) }
 details { border-top: 1px solid var(--ridge); margin-top: 8px }
 summary { cursor: pointer; color: var(--mint); line-height: 48px; font-weight: 650 }
@@ -419,7 +420,7 @@ button[aria-busy="true"] { cursor: progress }
   </dl>
   <div id="composerHome"><div id="composer">
   <form id="studio">
-    <input type="text" id="listenerName" aria-label="On-air name (optional)" placeholder="Name" title="Optional name for the host to say on air"
+    <input type="text" id="listenerName" aria-label="On-air name (optional)" placeholder="Name" title="Choose a unique name or leave blank for a numbered listener name"
            enterkeyhint="next" autocomplete="off" spellcheck="false" maxlength="32" aria-describedby="inbox">
     <input type="text" id="note" aria-label="Song request or studio message" placeholder="Chat or request" title="Everyone in chat can read your message. It may be read on air."
            enterkeyhint="send" autocomplete="off" maxlength="240" required>
@@ -494,10 +495,10 @@ button[aria-busy="true"] { cursor: progress }
           </select>
         </label>
         <div class="twins">
-          <label>Music<select id="keepMusic" aria-label="Keep music files"><option value="0">None</option><option value="1">Last 10</option><option value="2">All</option></select></label>
+          <label>Music<select id="keepMusic" aria-label="Keep music files"><option value="0">None</option><option value="1">Last 100</option><option value="2">All</option></select></label>
           <label>Narrator<select id="keepNarrator" aria-label="Keep narrator files"><option value="0">None</option><option value="1">Last 10</option><option value="2">All</option></select></label>
         </div>
-        <p class="limits">Saving deletes recordings beyond each limit. Everyone can download the music you keep.</p>
+        <p class="limits">Older MP3s beyond each limit are deleted. Everyone can download the music you keep.</p>
         <details id="visualOptions">
           <summary>Visuals</summary>
           <label class="length">Preset (48)<select id="preset"></select></label>
@@ -568,6 +569,19 @@ const viewer = (() => {
     return id;
 })();
 const voterHeader = {'X-Nightwave-Viewer':viewer};
+// Each player tab has its own name. A reload keeps the same reservation.
+// The chat pop-out continues to use the parent player's session.
+const playerSession = (() => {
+    const key = 'nightwave-session';
+    try {
+        const previous = sessionStorage.getItem(key);
+        if (performance.getEntriesByType('navigation')[0]?.type === 'reload' && /^[a-f0-9]{32}$/.test(previous)) return previous;
+    } catch {}
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)),b => b.toString(16).padStart(2,'0')).join('');
+    try { sessionStorage.setItem(key,id); } catch {}
+    return id;
+})();
+const sessionHeader = {'X-Nightwave-Session':playerSession};
 const send = (path, body, headers = {}) => fetch(path.slice(1), {
     method:'POST', headers:{'Content-Type':'application/json','X-Nightwave':'settings',...headers},
     body:JSON.stringify(body), signal:AbortSignal.timeout(12000)
@@ -730,18 +744,51 @@ byId('program').onsubmit = async event => {
 };
 const player = byId('radio'), session = navigator.mediaSession;
 const listenerName = byId('listenerName'), note = byId('note'), submitNote = byId('submitNote'), inbox = byId('inbox');
-let sending = false, queued = 0, noteError = '';
+let sending = false, queued = 0, noteError = '', nameNotice = '', nameTimer, nameEdit = 0;
+let reserving = false, restoreName = true;
+function displayName(requested,assigned) {
+    if (typeof assigned !== 'string') return;
+    listenerName.value = listenerName.dataset.claimed = assigned;
+    listenerName.title = assigned ? 'Chat name: ' + assigned : 'Leave blank for a numbered listener name';
+    nameNotice = requested && requested.trim().replace(/ +/g,' ').normalize() !== assigned ?
+        'Name in use. You’re ' + assigned + '.' : '';
+    inboxStatus();
+}
+async function reserveName() {
+    if (reserving || sending) return;
+    const edit = nameEdit, name = listenerName.value.trim();
+    reserving = true;
+    try {
+        const result = await send('/name',{name},sessionHeader);
+        if (!result.ok) return;
+        const value = await result.json();
+        if (edit === nameEdit && !sending) displayName(name,value.name);
+    } catch {
+        // Submission also claims the name atomically after a lost connection.
+    } finally {
+        reserving = false;
+        if (edit !== nameEdit && !sending && listenerName.value !== listenerName.dataset.claimed)
+            nameTimer = setTimeout(reserveName,350);
+    }
+}
 function inboxStatus() {
     byId('chatCount').textContent = queued ? queued + ' queued' : '';
     submitNote.disabled = sending || !note.value.trim();
     byId('addressHost').disabled = sending;
-    inbox.textContent = noteError || (sending ? 'Sending…' : queued >= 8 ? 'Requests full. Chat is still open.' :
-        queued && !chat.open ? queued + ' queued for the studio' : '');
+    inbox.textContent = noteError || (sending ? 'Sending…' : nameNotice || (queued >= 8 ? 'Requests full. Chat is still open.' :
+        queued && !chat.open ? queued + ' queued for the studio' : ''));
 }
 listenerName.onkeydown = event => {
     if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); note.focus(); }
 };
-listenerName.oninput = note.oninput = () => {
+listenerName.oninput = note.oninput = event => {
+    nameNotice = '';
+    if (event.target === listenerName) {
+        restoreName = false;
+        nameEdit++;
+        clearTimeout(nameTimer);
+        nameTimer = setTimeout(reserveName,350);
+    }
     listenerName.removeAttribute('aria-invalid');
     noteError = '';
     inboxStatus();
@@ -772,10 +819,13 @@ byId('studio').onsubmit = async event => {
         listenerName.focus();
         return;
     }
+    clearTimeout(nameTimer);
+    nameEdit++;
+    restoreName = false;
     sending = listenerName.readOnly = note.readOnly = true;
     inboxStatus();
     try {
-        const result = await send('/studio',{text:note.value.trim(),name});
+        const result = await send('/studio',{text:note.value.trim(),name},sessionHeader);
         if (result.status === 429) { noteError = 'Please wait a few seconds and try again.'; return; }
         if (result.status === 409) { noteError = 'Requests full. Chat is still open.'; return; }
         if (!result.ok) throw new Error();
@@ -783,6 +833,7 @@ byId('studio').onsubmit = async event => {
         if (chat.open) { followChat = true; note.focus({preventScroll:true}); }
         else note.blur();
         const accepted = result.headers.get('Content-Type')?.includes('application/json') ? await result.json() : {};
+        displayName(name,accepted.name);
         if (accepted.direct) queued++;
         noteError = '';
         await update();
@@ -1707,10 +1758,16 @@ async function update() {
             if (listed) params.set('listed',listed);
         }
         if (chat.open) params.set('chat',String(chatVersion));
-        const response = await fetch(params.toString() ? 'state?' + params : 'state', {cache: 'no-store', headers:chat.open ? voterHeader : {}, signal: AbortSignal.timeout(6000)});
+        const response = await fetch(params.toString() ? 'state?' + params : 'state', {cache: 'no-store', headers:chat.open ? {...sessionHeader,...voterHeader} : sessionHeader, signal: AbortSignal.timeout(6000)});
         if (!response.ok) throw new Error();
         const s = await response.json();
         state = s;
+        if (restoreName) {
+            restoreName = false;
+            if (s.myName && !listenerName.value) displayName('',s.myName);
+        } else if (s.myName === null && listenerName.dataset.claimed && listenerName.value === listenerName.dataset.claimed) {
+            reserveName();
+        }
         const restarted = connectedInstance && s.instance && connectedInstance !== s.instance;
         if (active && (restarted || (stalledAt && Date.now() - stalledAt > 16000))) reconnect();
         if (active && retryAt && !s.stopped && !s.stationPaused && (restarted || Date.now() >= retryAt)) connect();

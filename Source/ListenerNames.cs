@@ -1,0 +1,66 @@
+namespace Nightwave;
+
+// A reservation belongs to a live player session, not to chat history or an account.
+// Every post claims again under the same lock so simultaneous edits cannot collide.
+internal sealed class ListenerNames(Func<long>? clock = null)
+{
+    sealed record Lease(string Name, string Key, bool Automatic, long Seen);
+    readonly Dictionary<string,Lease> leases = new();
+    const int MaxSessions = 256;
+    int next;
+    long Now => clock?.Invoke() ?? Environment.TickCount64;
+
+    void Expire(long now)
+    {
+        foreach (var id in leases.Where(pair => pair.Key != StudioChat.Desktop &&
+            now - pair.Value.Seen >= 120000).Select(pair => pair.Key).ToArray())
+            leases.Remove(id);
+    }
+
+    internal string? Touch(string id)
+    {
+        lock (leases)
+        {
+            long now = Now;
+            Expire(now);
+            if (!leases.TryGetValue(id,out var lease)) return null;
+            leases[id] = lease with { Seen = now };
+            return lease.Name;
+        }
+    }
+
+    internal void Release(string id)
+    {
+        lock (leases) leases.Remove(id);
+    }
+
+    internal string? Claim(string id, string? requested)
+    {
+        if (id.Length == 0 || !StudioMessage.ValidName(requested)) return null;
+        var preferred = StudioMessage.Create("name",requested)!.Name;
+        lock (leases)
+        {
+            long now = Now;
+            Expire(now);
+            if (!leases.TryGetValue(id,out var prior) && leases.Count >= MaxSessions) return null;
+            bool automatic = preferred.Length == 0;
+            string name = automatic && prior?.Automatic == true ? prior.Name : preferred;
+            static string Key(string name) => name.Normalize(NormalizationForm.FormKC).ToUpperInvariant();
+            var busy = leases.Where(p=>p.Key!=id).Select(p=>p.Value.Key).ToHashSet(StringComparer.Ordinal);
+            busy.UnionWith(["MARA","MILES","LISTENER"]);
+            if (automatic)
+            {
+                while (name.Length == 0 || busy.Contains(Key(name))) name = "Listener" + ++next;
+            }
+            else for (int n = 2; busy.Contains(Key(name)); n++)
+            {
+                string suffix = n.ToString(CultureInfo.InvariantCulture);
+                int count = Math.Min(preferred.Length,StudioMessage.NameLimit - suffix.Length);
+                if (char.IsHighSurrogate(preferred[count-1])) count--;
+                name = preferred[..count].TrimEnd() + suffix;
+            }
+            leases[id] = new(name,Key(name),automatic,now);
+            return name;
+        }
+    }
+}

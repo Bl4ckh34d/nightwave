@@ -11,13 +11,31 @@ internal record StudioMessage(string Text, string Name = "")
         get
         {
             const RegexOptions match = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
-            if (Regex.IsMatch(Text, @"(?:^|\s)@(?:mara|miles|dj|studio)\b|^(?:/(?:request|dj)\b|(?:song request|request|musikwunsch|wunsch)\s*:)", match))
+            if (Regex.IsMatch(Text, @"^(?:/(?:request|dj)\b|(?:song request|request|musikwunsch|wunsch)\s*:)", match))
+                return true;
+            // Explaining how to tag the DJ is ordinary conversation.
+            if (Regex.IsMatch(Text, @"\b(?:have to|need to|must|just) (?:write|type|use) @(?:mara|miles|dj|studio)\b|\bmusst @(?:mara|miles|dj|studio) (?:schreiben|tippen)\b", match)
+                && !Text.StartsWith('@')) return false;
+            if (Regex.IsMatch(Text, @"(?:^|\s)@(?:mara|miles|dj|studio)\b", match))
                 return true;
             if (Text.StartsWith('@')) return false;
-            if (Regex.IsMatch(Text, @"^(?:(?:please|bitte)[,\s]+)?(?:(?:can|could|would|will) you (?:please )?|(?:kannst|könntest|würdest) du (?:bitte )?)?(?:play|spin|put on|drop|spiel|spiele|spielst du|leg mal|generiere|generate|ich wünsche mir|make me a (?:song|track)|can (?:we|i) (?:get|hear) (?:some|a song|a track)|how about some)\s+", match))
+            if (Regex.IsMatch(Text, PlayCommand, match))
                 return true;
             return Regex.IsMatch(Text, @"\b(?:please|next|bitte|spielen|auflegen|hören)[.!?]*$", match)
                 && Genre.DirectRequest(Text) != null;
+        }
+    }
+    const string PlayCommand = @"^(?:(?:please|bitte)[,\s]+)?(?:(?:can|could|would|will) you (?:please )?|(?:kannst|könntest|würdest) du (?:bitte )?)?(?:play|spin|put on|drop|spiel|spiele|spielst du|leg mal|generiere|generate|ich wünsche mir|make me a (?:song|track)|can (?:we|i) (?:get|hear) (?:some|a song|a track)|how about some)\s+";
+    // A song wish can never be spent on a short aside. The host also checks
+    // less obvious requests and mixed messages before writing a spoken answer.
+    internal bool MusicCommand
+    {
+        get
+        {
+            const RegexOptions match = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+            var body = Regex.Replace(Text, @"^(?:(?:hey|hi) )?(?:@(?:mara|miles|dj|studio)\b|/dj\b)[,!: ]*", "", match);
+            return Regex.IsMatch(body, @"^(?:/request\b|(?:song request|request|musikwunsch|wunsch)\s*:)", match) ||
+                Regex.IsMatch(body, PlayCommand, match) || Genre.DirectRequest(body) != null;
         }
     }
     public const int NameLimit = 32;
@@ -62,7 +80,7 @@ internal sealed partial class StudioChat
     internal long Revision => Interlocked.Read(ref revision);
     void Changed() => Interlocked.Increment(ref revision);
 
-    internal sealed class Post(StudioChat chat, StudioMessage note, bool direct, bool transition = false, string? chatTo = null)
+    internal sealed class Post(StudioChat chat, StudioMessage note, bool direct, bool transition = false, string? chatTo = null, bool midSong = false)
     {
         DateTimeOffset time;
         internal StudioMessage Note => note;
@@ -75,7 +93,7 @@ internal sealed partial class StudioChat
         string? host, script;
         ChatQuote? savedQuote;
         internal Post? Source { get; private set; }
-        internal StudioMessage? Subject => Source is { Direct: false } ? Source.Note : null;
+        internal StudioMessage? Subject => midSong ? Source?.Note : null;
         internal void WriteReply(string hostName, string answer) =>
             new Post(chat, new(answer, hostName), direct: false, chatTo: note.Name) { Source = this }.Publish();
         internal volatile string? SpokenReply;
@@ -127,7 +145,7 @@ internal sealed partial class StudioChat
         }
         internal Post StartComment(string title, Announcement voice)
         {
-            var transcript = new Post(chat, new(voice.Script!, voice.Host), direct: false, transition: true);
+            var transcript = new Post(chat, new(voice.Script!, voice.Host), direct: false, transition: true, midSong: true);
             transcript.Broadcast(title, voice, this);
             return transcript;
         }
@@ -303,9 +321,20 @@ internal sealed class ListenerInbox
     internal void Restore(ChatArchive history) => Chat.Restore(history, pending);
     public int Count { get { lock (gate) return pending.Count; } }
     internal StudioMessage[] Pending() { lock (gate) return pending.ToArray(); }
-    public StudioMessage? Peek(bool canSpeak = true)
+    internal StudioChat.Post? MidSongQuestion(StudioMessage? assigned, HashSet<StudioMessage> attempted)
     {
-        lock (gate) return pending.FirstOrDefault(s => canSpeak || !needsHost.Contains(s));
+        var waiting = Pending();
+        attempted.RemoveWhere(n => !waiting.Any(p => ReferenceEquals(n,p)));
+        foreach (var note in waiting)
+        {
+            if (ReferenceEquals(note,assigned) || attempted.Contains(note) || note.MusicCommand) continue;
+            if (Chat.Find(note) is { } post && Environment.TickCount64 >= post.ReadyAt) return post;
+        }
+        return null;
+    }
+    public StudioMessage? Peek(bool canSpeak = true, StudioMessage? reserved = null)
+    {
+        lock (gate) return pending.FirstOrDefault(s => !ReferenceEquals(s,reserved) && (canSpeak || !needsHost.Contains(s)));
     }
     public void HoldForHost(StudioMessage note) { lock (gate) needsHost.Add(note); }
     internal bool Post(StudioMessage message, bool direct)
@@ -331,7 +360,10 @@ internal sealed class ListenerInbox
     {
         lock (gate)
         {
-            if (!pending.Remove(note)) return;
+            int index = pending.FindIndex(p => ReferenceEquals(p,note));
+            if (index < 0) index = pending.IndexOf(note);
+            if (index < 0) return;
+            pending.RemoveAt(index);
             needsHost.Remove(note);
             Save();
         }

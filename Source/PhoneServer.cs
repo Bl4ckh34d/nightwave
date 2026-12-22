@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging;
 namespace Nightwave;
 
 internal record TrackCommand(string Direction);
+internal record NameClaim(string? Name);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal record PhoneOptions([property: JsonRequired] string[] Genres, [property: JsonRequired] bool Narrator,
@@ -166,11 +167,12 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         });
         app.MapGet(prefix + "/", () => Results.Bytes(visitor ? guestPage : page, "text/html; charset=utf-8"));
         app.MapGet(prefix + "/Visuals.js", () => Results.Bytes(visuals, "text/javascript; charset=utf-8"));
-        app.MapGet(prefix + "/state", (HttpRequest req) => Snapshot(visitor, req.Query, Viewer(req)));
+        app.MapGet(prefix + "/state", (HttpRequest req) => Snapshot(visitor, req.Query, Viewer(req), Session(req)));
         app.MapPost(prefix + "/reaction", (HttpRequest req, ReactionTap tap) => React(tap, Viewer(req), visitor));
         app.MapGet(prefix + "/download/{id:guid}", Download);
         app.MapGet(prefix + "/live.mp3", StreamAudio);
-        app.MapPost(prefix + "/studio", (StudioMessage note) => Submit(note,visitor));
+        app.MapPost(prefix + "/name", (HttpRequest req, NameClaim claim) => Reserve(Session(req),claim));
+        app.MapPost(prefix + "/studio", (HttpRequest req, StudioMessage note) => Submit(note,visitor,Session(req)));
         if (!visitor)
         {
             app.MapGet("/settings", () => Results.Json(new
@@ -209,20 +211,37 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         return Results.StatusCode(radio.Inbox.Chat.React(tap, viewer, phone:true));
     }
 
-    IResult Submit(StudioMessage note, bool visitor)
+    static string Session(HttpRequest req) =>
+        Guid.TryParseExact(req.Headers["X-Nightwave-Session"].ToString(),"N",out var id) && id != Guid.Empty ? id.ToString("N") : "";
+
+    IResult Reserve(string session, NameClaim claim)
+    {
+        if (session == "" || !StudioMessage.ValidName(claim.Name)) return Results.BadRequest();
+        if (string.IsNullOrWhiteSpace(claim.Name))
+        {
+            radio.Names.Release(session);
+            return Results.Json(new { name = "" });
+        }
+        var name = radio.Names.Claim(session,claim.Name);
+        return name == null ? Results.StatusCode(429) : Results.Json(new {name});
+    }
+
+    IResult Submit(StudioMessage note, bool visitor, string session)
     {
         var message = StudioMessage.Create(note.Text, note.Name);
-        if (message == null) return Results.BadRequest();
+        if (message == null || session == "") return Results.BadRequest();
         bool direct = message.ToStudio;
         lock (guestPost)
         {
             long now = Environment.TickCount64;
             while (chatTimes.TryPeek(out long sent) && now - sent >= 5000) chatTimes.Dequeue();
             if (visitor && (direct ? now < nextMessage : chatTimes.Count >= 8)) return Results.StatusCode(429);
-            if (!radio.Inbox.Post(message, direct)) return Results.Conflict();
+            string? name = radio.Names.Claim(session,message.Name);
+            if (name == null) return Results.StatusCode(429);
+            if (!radio.Inbox.Post(message with { Name=name }, direct)) return Results.Conflict();
             if (visitor && direct) nextMessage = now + 5000;
             if (visitor && !direct) chatTimes.Enqueue(now);
-            return Results.Json(new { direct });
+            return Results.Json(new { direct, name });
         }
     }
 
@@ -257,7 +276,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         finally { downloads.Release(); }
     }
 
-    IResult Snapshot(bool visitor, IQueryCollection query, string viewer)
+    IResult Snapshot(bool visitor, IQueryCollection query, string viewer, string session)
     {
         bool playlist = query["playlist"] == "1";
         var chat = radio.Inbox.Chat;
@@ -276,6 +295,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         {
             title = t?.Title, genre = t?.Genre, bpm = t?.Bpm,
             trackId = file?.Id, download = radio.DownloadStatus(file),
+            myName = session == "" ? null : radio.Names.Touch(session),
             instance, stopped = radio.StoppedByUser || radio.Stopping, listeners = radio.Listeners,
             listVersion = listing?.Version,
             playlist = listing != null && query["listed"] != listing.Version ? listing.Rows : null,

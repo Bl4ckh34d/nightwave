@@ -40,6 +40,8 @@ public partial class Player : Window
         QueueRows.SizeChanged += (_,_) => { if (waitingPosts.Length != 0) SizePost(); };
         ChatWindow = new(this, ChatPanel, ChatButton, true, Station.Options.ChatWindow);
         ListWindow = new(this, Playlist, PlaylistButton, false, Station.Options.PlaylistWindow);
+        ListenerName.LostKeyboardFocus += (_,_) => CompleteName();
+        FloatName.LostKeyboardFocus += (_,_) => CompleteName();
         FloatNote.SetBinding(TextBox.TextProperty, new Binding(nameof(TextBox.Text))
             { Source = Note, Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
         FloatName.SetBinding(TextBox.TextProperty, new Binding(nameof(TextBox.Text))
@@ -293,7 +295,7 @@ public partial class Player : Window
         FloatNameHint.Visibility = NameHint.Visibility = ListenerName.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         FloatNoteHint.Visibility = NoteHint.Visibility = Note.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         NoteHint.Text = n == 0 ? "Chat or request" :
-            n == ListenerInbox.Capacity ? "Chat / requests full" : $"Chat  /  {n} queued";
+            n == ListenerInbox.Capacity ? "Chat / requests full" : $"Studio  /  {n} queued";
     }
     void Mention(object sender, RoutedEventArgs e)
     {
@@ -312,7 +314,25 @@ public partial class Player : Window
         input.Focus();
         input.CaretIndex = input.Text.Length;
     }
-    void NoteChanged(object sender, RoutedEventArgs e) => RefreshInbox();
+    void NoteChanged(object sender, RoutedEventArgs e)
+    {
+        if (sender == ListenerName && ListenerName != null)
+        {
+            if (string.IsNullOrWhiteSpace(ListenerName.Text)) Station.Names.Release(StudioChat.Desktop);
+            else if (StudioMessage.ValidName(ListenerName.Text)) Station.Names.Claim(StudioChat.Desktop,ListenerName.Text);
+        }
+        RefreshInbox();
+    }
+
+    bool CompleteName(bool sending = false)
+    {
+        string requested = ListenerName.Text;
+        if (!sending && string.IsNullOrWhiteSpace(requested)) return true;
+        if (Station.Names.Claim(StudioChat.Desktop,requested) is not { } assigned) return false;
+        if (requested != assigned) ListenerName.Text = assigned;
+        ListenerName.ToolTip = FloatName.ToolTip = "Chat name: " + assigned;
+        return true;
+    }
     void SendClick(object sender, RoutedEventArgs e)
     {
         if (!SendNote.IsEnabled) return;
@@ -323,7 +343,13 @@ public partial class Player : Window
             (separate ? FloatName : ListenerName).Focus();
             return;
         }
+        if (!CompleteName(sending:true))
+        {
+            MessageBox.Show(this, "No chat names available right now. Try again shortly.", "Nightwave");
+            return;
+        }
         var message = StudioMessage.Create(Note.Text, ListenerName.Text);
+        if (message?.Name.Length == 0) return;
         if (message != null && Station.Inbox.Post(message, message.ToStudio))
         {
             Note.Clear();
@@ -437,6 +463,7 @@ public partial class Player : Window
             "Nightwave", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
         Station.Inbox.Chat.Clear();
         RefreshChat();
+        await Station.CloseArchive();
         if (history != null) await history.Flush();
     }
 

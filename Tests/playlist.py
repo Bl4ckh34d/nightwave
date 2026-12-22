@@ -42,6 +42,8 @@ def check(browser, url, guest):
         for music, narrator in (("0","2"), ("1","1"), ("2","0")):
             page.locator("#settings").tap()
             page.locator("#keepMusic:enabled").wait_for(timeout=3500)
+            assert page.locator("#keepMusic option").all_text_contents() == ["None","Last 100","All"]
+            assert page.locator("#keepNarrator option").all_text_contents() == ["None","Last 10","All"]
             page.locator("#keepMusic").select_option(music)
             page.locator("#keepNarrator").select_option(narrator)
             if music == "1" and os.environ.get("NIGHTWAVE_REVIEW"):
@@ -224,6 +226,34 @@ def check(browser, url, guest):
     print("PASS responsive panels, drag, pop-outs, drafts and MP3 downloads during playback,", "guest" if guest else "owner")
 
 
+def unique_names(browser, urls):
+    a = browser.new_page()
+    b = browser.new_page(viewport={"width":375,"height":760}, is_mobile=True, has_touch=True)
+    try:
+        a.goto(urls[0])
+        b.goto(urls[1])
+        a.locator("#listenerName").fill("River")
+        a.locator('#listenerName[data-claimed="River"]').wait_for(timeout=4000)
+        b.locator("#listenerName").fill("river")
+        b.locator('#listenerName[data-claimed="river2"]').wait_for(timeout=4000)
+        assert b.locator("#listenerName").input_value() == "river2"
+        for page in (a,b):
+            page.locator("#listenerName").fill("")
+            page.locator("#note").fill("Anonymous test")
+            page.locator("#submitNote").click()
+            page.locator('#listenerName[data-claimed^="Listener"]').wait_for(timeout=4000)
+            assert page.locator("#note").input_value() == ""
+        assigned = [page.locator("#listenerName").input_value() for page in (a,b)]
+        assert all(name.startswith("Listener") and name[8:].isdigit() for name in assigned) and assigned[0]!=assigned[1], assigned
+        b.locator("#openChat").click()
+        b.locator("#chatLog li").filter(has_text="Anonymous test").last.wait_for(timeout=4000)
+        assert b.locator("#chatLog li").filter(has_text="Anonymous test").locator("strong").all_text_contents()==assigned
+        print("PASS instant name reservations on private and guest players and numbered anonymous names")
+    finally:
+        a.close()
+        b.close()
+
+
 def magnets(browser, url):
     page = browser.new_page(viewport={"width": 1680, "height": 1200})
     errors = []
@@ -387,6 +417,7 @@ if __name__ == "__main__":
                 for index, url in enumerate(urls):
                     check(chrome, url, index == 1)
                 magnets(chrome, urls[0])
+                unique_names(chrome, urls)
                 reconnect(chrome, urls[1])
                 chrome.close()
         finally:

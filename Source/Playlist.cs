@@ -54,17 +54,27 @@ internal sealed class TrackFile
 
     // The input is the finished stereo WAV, before deck gain, crossfades or speech.
     // Drain both output pipes while writing. Never wait for FFmpeg on the mixer thread.
-    internal async Task Encode(byte[] wave, CancellationToken stop)
+    internal async Task ReadSaved(Stream stream, CancellationToken stop)
     {
-        using var stream = new MemoryStream(wave,false);
-        await Encode(stream,stop);
+        var bytes = new byte[checked((int)stream.Length)];
+        await stream.ReadExactlyAsync(bytes,stop);
+        audio = bytes;
     }
 
-    internal async Task Encode(Stream wave, CancellationToken stop)
+    internal async Task Encode(byte[] wave, CancellationToken stop, bool voice = false)
+    {
+        using var stream = new MemoryStream(wave,false);
+        await Encode(stream,stop,voice);
+    }
+
+    internal async Task Encode(Stream wave, CancellationToken stop, bool voice = false)
     {
         try
         {
             stop.ThrowIfCancellationRequested();
+            using var source = new NAudio.Wave.WaveFileReader(wave);
+            int samples = checked((int)source.SampleCount);
+            wave.Position = 0;
             var encoder = PhoneServer.FindEncoder(Paths.Models.Ffmpeg) ?? throw new FileNotFoundException("FFmpeg unavailable");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
             timeout.CancelAfter(TimeSpan.FromMinutes(2));
@@ -72,7 +82,8 @@ internal sealed class TrackFile
             using var process = Local.Start(encoder, "-hide_banner", "-nostdin", "-loglevel", "error",
                 "-f", "wav", "-i", "pipe:0", "-map_metadata", "-1", "-metadata", "artist=Nightwave",
                 "-metadata", "title=" + Title, "-metadata", "genre=" + Genre, "-metadata", "TBPM=" + Bpm,
-                "-c:a", "libmp3lame", "-b:a", "320k", "-ar", "48000", "-ac", "2", "-write_xing", "0",
+                "-c:a", "libmp3lame", "-b:a", voice ? "128k" : "320k", "-ar", "48000", "-ac", voice ? "1" : "2",
+                "-id3v2_version", "4", "-write_xing", "0",
                 "-f", "mp3", "pipe:1");
             using var cancel = ct.Register(() => Local.End(process));
             try
@@ -86,10 +97,11 @@ internal sealed class TrackFile
                     await wave.CopyToAsync(input, ct);
                 }
                 await Task.WhenAll(Feed(), copy, errors, process.WaitForExitAsync(ct));
-                if (process.ExitCode != 0 || output.Length < Math.Max(1, Length) * 40000L)
+                if (process.ExitCode != 0 || output.Length < 10)
                     throw new IOException("MP3 encoding failed. " + Local.Tail(await errors));
                 ct.ThrowIfCancellationRequested();
-                audio = output.ToArray();
+                audio = Mp3Recording.Tag(output.GetBuffer().AsSpan(0,(int)output.Length),
+                    new(voice,Title,Genre,Bpm,samples,voice ? null : Prompt));
             }
             finally { Local.End(process); }
         }

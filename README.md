@@ -2,7 +2,7 @@
 
 Nightwave is a private radio station for Windows. Your PC writes and plays new music, with English commentary from Mara or Miles. Listen at your desk or tune in from a phone over Tailscale.
 
-Nightwave prepares up to two songs ahead. Pausing holds your place. On a fresh installation it keeps the **last 10 songs and last 10 announcements** on the PC. Choose **All**, **Last 10** or **None** separately in **Settings → Station**. The music limit controls downloads for everyone, including guests.
+Nightwave prepares up to two songs ahead. Pausing holds your place. A fresh installation keeps the **last 100 songs and last 10 announcements** as MP3s. Adjust each limit under **Settings → Station**. The music limit controls downloads for everyone, including guests.
 
 ![Nightwave desktop player](docs/player.png)
 
@@ -43,33 +43,36 @@ Drag the player to move the whole group. Pull a side panel away to detach it. A 
 
 Open **Playlist** with the list icon beside the download arrow. **Now playing** follows the song you hear, including the phone buffer. **Up next** shows the production queue. **Recently played** and **Saved songs** show retained tracks. Tap, hover over or focus the info button beside a web playlist title to read its music prompt. Older recordings without a prompt omit the button.
 
-Use **Download current song** or the arrow beside a retained track. You get a 48 kHz stereo MP3 at 320 kbps with the complete song and any sung vocals. The host and crossfade stay out of the download. Current songs are encoded in the background. Nightwave converts older WAVs when you request them. An MP3 takes about 2.4 MB per minute.
+Use **Download current song** or the arrow beside a retained track. You get the complete song and any sung vocals in a 48 kHz stereo MP3 at 320 kbps. The host and crossfade stay out of the download. Nightwave encodes each new song once in the background. Both players download that same MP3. Allow about 2.4 MB per minute of music.
 
 ### Save recordings on this PC
 
-Set **Music** and **Narrator** independently on the PC or in the private web player. Music goes to `Songs` beside the EXE as 48 kHz stereo PCM24 WAV. Voice breaks go to `Songs/Announcements` as 48 kHz mono PCM16 WAV. Use **Open folder** to see them.
+Set **Music** and **Narrator** independently on the PC or in the private web player. Music goes to `Songs` beside the EXE. Voice breaks go to `Songs/Announcements` as 48 kHz mono MP3s at 128 kbps. Use **Open folder** to see them.
 
 | Setting | Files kept on the PC | Song downloads when applied to Music |
 | --- | --- | --- |
 | All | Every Nightwave recording of that type | All retained songs, including earlier sessions |
-| Last 10 | Ten most recently saved recordings of that type | Up to ten total, including finished songs waiting to play |
+| Last 100 (Music) | The newest 100 songs | Up to 100 total, including completed songs waiting to play |
+| Last 10 (Narrator) | The newest ten announcements | Voice recordings stay private |
 | None | No new recordings of that type | Off, including previous links |
 
-**Lowering a limit permanently deletes older Nightwave recordings of that type when you save.** Selecting None removes all managed recordings of that type. Independently downloaded MP3s stay in place. Keep personal files outside the recording folders. An upgrade maps the former enabled checkboxes to All and disabled checkboxes to None. Check your music limit before sharing the guest link.
+**Lowering a limit permanently deletes older Nightwave recordings of that type when you save.** Selecting None removes managed recordings of that type. Your separate downloads stay in place. Keep personal files outside the recording folders. Check your music limit before sharing the guest link.
+
+On upgrade, the previous **Last 10** music setting becomes **Last 100**. All and None stay as selected. Older enabled checkboxes map to All and disabled checkboxes map to None. Nightwave applies the selected limits and converts retained Nightwave WAVs to MP3 in the background. It verifies each replacement before removing the original. If conversion fails, the WAV stays in place. Unfinished conversions resume the next time you open Nightwave.
 
 Stop clears the live queue. Retained songs remain downloadable across restarts and never rejoin the playback queue automatically. The web player can show the original music prompt stored with a song. A saved announcement can include a listener's name or request. If an export would leave less than 1 GB free, or the folder is unwritable, the PC shows a save error and playback continues.
 
 ### Talk to the studio
 
-Enter an optional **Name** and a message on either player. Press **Enter** or **Send**. Everyone with access to the station, including guests, can read the chat.
+Enter an optional **Name** and a message on either player. Press **Enter** or **Send**. Leave the name blank for **Listener1**, **Listener2** and so on. The station reserves names across active players without accounts. If another listener has the same name, even with different capitalization, the station adds a number. Mara and Miles are reserved. A disconnected browser's reservation expires after two minutes without a check-in. Everyone with station access can read the chat.
 
 - **Read along.** Each spoken line appears once as a new chat post when the host comes on air, including after **Next**. Replies quote the listener when the original message is still available. The phone follows the buffered stream. Only listener posts go into future host discussions.
 - **Chat with other listeners.** Mara and Miles can pick up a shared joke or conversation when they write a voice break. The host gets up to ten fresh messages at once. Ordinary chat stays out of music generation and leaves the request queue free.
 - **React to a message.** Use the smile button to pick one or more emojis. Tap a reaction again to remove yours. Everyone sees the count and which host joined in. Your own reactions are highlighted on this device.
 - **Look for replies.** With the narrator enabled, a listener tuned in and both upcoming tracks ready, Mara or Miles can react and write back several times during a song. The host considers fresh posts after a short random delay. Emoji-only checks have a 15–30 second cooldown. Written replies have a 35–60 second cooldown. The host can pass, use several emojis, write a reply, or do both. Music production and spoken breaks take priority. Reactions and typing leave the messages available for a spoken reply.
-- **Listen for a reply during a song.** The host can dip the music for up to two sentences once per song. A spoken break lasts up to 12 seconds and can start after the first 22 seconds if enough time remains before the transition. Attempts are spaced 35–55 seconds apart. If a song slot opens, the host cancels recording and refills the queue.
+- **Listen for a reply during a song.** Once one upcoming song is ready, the host can answer a queued question or pick up the room conversation over lowered music. After the first 22 seconds, the host can speak once per song for up to two sentences and 12 seconds, leaving room for the next transition. Attempts are spaced 35–55 seconds apart. If the answer airs, its message leaves the queue. If it runs long or the opportunity passes, the question stays queued for a later break. Song wishes and combined requests stay in the music queue.
 - **Address the host.** Tap **@** to add the current host's name, or type “@Mara, chocolate or vanilla? Tell me why.” Clear requests such as “Play liquid DnB” also go directly to the studio. Use **@** for an unusual theme, a message in another language or a question you want answered individually. For example, “@Miles Bitte Bossa Nova mit rauer Frauenstimme auf Französisch über den letzten Zug nach Paris.”
-- **To studio** marks a direct request. Simply mentioning Mara or Miles stays in ordinary chat. Use **@Mara**, **@Miles**, **@DJ**, **@studio**, **/dj** or **/request** to address the studio. Clear music requests also go to the studio. The current host handles them.
+- **To studio** marks a message sent to the host. The queue counts messages, including comments and questions. Only music requests influence the next song. Mentioning Mara or Miles by name or explaining “you have to write @Mara” stays in ordinary chat. Use **@Mara**, **@Miles**, **@DJ**, **@studio**, **/dj** or **/request** to address the studio. The current host handles them.
 
 A song request can use a genre outside your rotation for the **next new generation**. It leaves your checkboxes alone. Songs already rendering or ready to play stay in order. Greetings and questions wait for a host when narration is off. Sending a message keeps an idle station asleep.
 
@@ -146,7 +149,7 @@ If a stream drops, leave the player page open. The browser automatically tunes b
 
 - **Rendering** shows progress on the first song. The title and tempo can appear while ACE is still producing the audio. Desktop Play restores the last nonzero player volume if muted. Phone playback leaves the PC volume alone.
 
-- **1 ready** means the next track is waiting. **2 ready** means both advance slots are full and the host can spend spare time on chat. When everyone pauses, work already in progress may finish. Production resumes as listeners return and slots open.
+- **1 ready** means the next track is waiting and a short mid-song reply is possible. **2 ready** means both advance slots are full and the host can also type and react. When everyone pauses, work already in progress may finish. Production resumes as listeners return and slots open.
 - The mixer lowers the music during announcements. Late speech gives way to a music-only crossfade. If a track is late, a section of the current song loops with a short crossfade.
 - If the text model is unavailable, the station uses local prompts and scripted intros. If speech fails, the music continues. New songs require ACE.
 
@@ -184,6 +187,7 @@ dotnet run --project Tests/Checks.csproj -- --text-check
 dotnet run --project Tests/Checks.csproj -- --room-check
 dotnet run --project Tests/Checks.csproj -- --typing-check
 dotnet run --project Tests/Checks.csproj -- --comment-check
+dotnet run --project Tests/Checks.csproj -- --direct-comment-check
 dotnet run --project Tests/Checks.csproj -- --listener Mara "Play liquid DnB about a comet" Alex
 dotnet run --project Tests/Checks.csproj -- --compare-hosts "C:\Models\candidate.gguf"
 dotnet run --project Tests/Checks.csproj -- --vocal-check

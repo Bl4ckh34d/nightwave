@@ -83,9 +83,9 @@ internal static class Host
         free >= 2304 && free <= total ? Math.Max(1024, total - free + 896) : null;
 
     // The process is private to one request. No persistent ports or GPU reservation.
-    static async Task<string> Complete(string prompt, bool json, CancellationToken cancel, int tokens = 288)
+    static async Task<string> Complete(string prompt, bool json, CancellationToken cancel, int tokens = 288, bool cpuOnly = false)
     {
-        int? margin = CudaInstalled && await Install.NvidiaMemory(cancel) is { } gpu
+        int? margin = !cpuOnly && CudaInstalled && await Install.NvidiaMemory(cancel) is { } gpu
             ? GpuMargin(gpu.Total, gpu.Free) : null;
         if (margin != null)
         {
@@ -164,7 +164,8 @@ internal static class Host
         }
     }
 
-    public static async Task<ListenerIdea> Interpret(StudioMessage message, string host, bool banter, CancellationToken ct, bool mixed = true)
+    static async Task<(JsonObject Note, ReplyContext Context)> Classify(StudioMessage message, string host, bool banter,
+        CancellationToken ct, bool mixed, bool cpuOnly)
     {
         string genres = Genre.Hints(message.Text);
         var requested = Genre.DirectRequest(message.Text);
@@ -194,11 +195,9 @@ internal static class Host
             {(requested != null ? $"This is a music request for {requested.Name}. Preserve the theme." : "")}
             Genre hints, not a restriction: {genres}
             """;
-        var note = JsonNode.Parse(await Complete(prompt, true, ct, 380))!.AsObject();
+        var note = JsonNode.Parse(await Complete(prompt, true, ct, 380, cpuOnly))!.AsObject();
         var mode = note["mode"]?.ToString().Trim().ToLowerInvariant() ?? "chat";
         string first = note["first"]?.ToString().Trim() ?? "", second = note["second"]?.ToString().Trim() ?? "";
-        if (mode is ("choice" or "personal" or "question" or "roast") && note["kind"]?.ToString() != "both")
-            note["kind"] = "studio";
         if (requested != null)
         {
             note["genre"] = requested.Name;
@@ -207,14 +206,33 @@ internal static class Host
         }
         if (note["kind"]?.ToString() is "music" or "both" && !mixed && note["singing"]?.ToString() == "yes")
             mode = "instrumental";
-        // Give the host the actual listener words without the style catalogue or
-        // track titles competing for attention. An on-air name stays out of ACE.
+        return (note,new(message.Text,host,banter,mode,first,second));
+    }
+
+    public static async Task<ListenerIdea> Interpret(StudioMessage message, string host, bool banter, CancellationToken ct, bool mixed = true)
+    {
+        var (note, context) = await Classify(message,host,banter,ct,mixed,cpuOnly:false);
+        if (context.Mode is ("choice" or "personal" or "question" or "roast") && note["kind"]?.ToString() != "both")
+            note["kind"] = "studio";
         string sender = SpeakerName(message.Name, note["name"]?.ToString() ?? "");
-        note["reply"] = await Respond(message.Text, sender, host, banter, mode, first, second, ct);
-        return ParseNote(note.ToJsonString(), message.Name) with
-        {
-            Context = new(message.Text, host, banter, mode, first, second)
-        };
+        note["reply"] = await Respond(message.Text, sender, host, banter, context.Mode, context.First, context.Second, ct);
+        return ParseNote(note.ToJsonString(), message.Name) with { Context = context };
+    }
+
+    // Like ParseNote, use the explicit classification. Gemma sometimes fills in
+    // "theme" with a summary of a question and "singing" with "no" for speech.
+    internal static bool ChatOnly(JsonObject note) => note["kind"]?.ToString() == "studio" &&
+        note["mode"]?.ToString() is "question" or "personal" or "choice" or "roast" or "chat";
+
+    internal static async Task<string?> DirectComment(StudioMessage message, string host, bool banter, CancellationToken ct, bool cpuOnly)
+    {
+        if (message.MusicCommand) return null;
+        var (note, context) = await Classify(message,host,banter,ct,mixed:true,cpuOnly);
+        if (!ChatOnly(note)) return null;
+        string sender = SpeakerName(message.Name,note["name"]?.ToString() ?? "");
+        note["reply"] = await Respond(message.Text,sender,host,banter,context.Mode,context.First,context.Second,ct,
+            brief:true,cpuOnly);
+        return CheckComment(ParseNote(note.ToJsonString(),message.Name).Reply,host,banter);
     }
 
     static string Persona(string host, string mode)
@@ -229,7 +247,7 @@ internal static class Host
     }
 
     static async Task<string> Respond(string text, string sender, string host, bool banter,
-        string mode, string first, string second, CancellationToken ct)
+        string mode, string first, string second, CancellationToken ct, bool brief = false, bool cpuOnly = false)
     {
         string task = mode switch
         {
@@ -250,13 +268,13 @@ internal static class Host
             {task}
             {(sender.Length > 0 ? $"Address them once within a sentence by their on-air name {JsonSerializer.Serialize(sender)}." : "Do not invent the listener's name.")}
             {(banter ? "Be bold. Swear naturally if it lands. If they give you shit, give some back." : "Keep it playful and clean. No swear words.")}
-            Match the length to the message. Keep it conversational, like a real radio break. Only tell a longer story when asked.
+            {(brief ? "This is a quick mid-song answer. One or two short sentences, up to 20 words total. No introduction." : "Match the length to the message. Keep it conversational, like a real radio break. Only tell a longer story when asked.")}
             Begin with the substance. Never dodge with a compliment about the question, feedback language or a change of subject.
             Output only your spoken reply. No labels, roleplay actions, song announcements, segue, markdown or quotation marks.
             """;
         for (int attempt = 0; attempt < 2; attempt++)
         {
-            string reply = Spoken(await Complete(prompt, false, ct), host);
+            string reply = Spoken(await Complete(prompt, false, ct, brief ? 85 : 288, cpuOnly), host);
             string problem = ReplyIssue(mode, reply, first, second, banter);
             if (problem.Length == 0) return reply;
             prompt += "\nTry again. " + problem;
@@ -595,7 +613,7 @@ internal static class Host
         return ParseChatPlan(await Complete(prompt,true,cancel,onlyEmoji ? 112 : 216), room, host, banter, onlyEmoji);
     }
 
-    internal static async Task<string?> Comment(string discussion, string host, bool banter, CancellationToken cancel)
+    internal static async Task<string?> Comment(string discussion, string host, bool banter, CancellationToken cancel, bool cpuOnly = false)
     {
         string prompt = $"""
             You are {host}, an English-speaking radio DJ. {Persona(host, "studio")}
@@ -610,7 +628,7 @@ internal static class Host
             Return only one or two short spoken English sentences, at most 24 words total.
             If it's routine small talk, a test, a command or nothing calls for a reply, just return SKIP.
             """;
-        return CheckComment(await Complete(prompt, false, cancel, 80), host, banter);
+        return CheckComment(await Complete(prompt, false, cancel, 80, cpuOnly), host, banter);
     }
 
     public static async Task<string> Write(Tune last, Tune next, string name, bool banter, CancellationToken cancel,

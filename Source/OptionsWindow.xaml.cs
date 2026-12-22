@@ -23,7 +23,8 @@ public partial class OptionsWindow : Window
         InitializeComponent();
         Height = Math.Min(Height, SystemParameters.WorkArea.Height - 16);
         EnableHost.IsChecked = current.Narrator;
-        KeepMusic.ItemsSource = KeepNarrator.ItemsSource = new[] { "None", "Last 10", "All" };
+        KeepMusic.ItemsSource = new[] { "None", "Last 100", "All" };
+        KeepNarrator.ItemsSource = new[] { "None", "Last 10", "All" };
         KeepNarrator.SelectedIndex = (int)current.NarratorFiles;
         KeepMusic.SelectedIndex = (int)current.MusicFiles;
         EnablePhone.IsChecked = current.PhoneEnabled;

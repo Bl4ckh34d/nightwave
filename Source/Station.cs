@@ -153,7 +153,8 @@ internal static class VisualOptions
 
 internal sealed record PanelPosition(bool Floating, double Left, double Top, double Width, double Height, DockLink? Link = null);
 
-internal enum Retention { None, Last10, All }
+// Value 1 is the rolling limit in 1.11 settings and on the wire.
+internal enum Retention { None = 0, Limited = 1, All = 2 }
 
 internal record Settings
 {
@@ -207,19 +208,19 @@ internal record Settings
         }
         catch (Exception e) { Paths.Log(e.Message); }
         return !File.Exists(Paths.SettingsFile) && !Directory.Exists(Paths.Songs)
-            ? new() { MusicFiles = Retention.Last10, NarratorFiles = Retention.Last10 } : new();
+            ? new() { MusicFiles = Retention.Limited, NarratorFiles = Retention.Limited } : new();
     }
 
     // An older player still running can rewrite settings on exit. Only apply
     // a staged change after taking the station mutex, for this exact folder.
     internal static void ApplyPendingRetention()
     {
-        string flag = Path.Combine(Paths.Data,"last-ten.once");
+        string flag = Path.Combine(Paths.Data,"last-100.once");
         if (!File.Exists(flag) || !File.Exists(Paths.SettingsFile) ||
             !string.Equals(File.ReadAllText(flag).Trim(),Path.GetFullPath(Paths.Songs),StringComparison.OrdinalIgnoreCase)) return;
         using var doc = JsonDocument.Parse(File.ReadAllText(Paths.SettingsFile));
         if (doc.RootElement.Deserialize<Settings>() == null) return;
-        (Load() with { MusicFiles = Retention.Last10, NarratorFiles = Retention.Last10 }).Save();
+        (Load() with { MusicFiles = Retention.Limited, NarratorFiles = Retention.Limited }).Save();
         File.Delete(flag);
     }
 

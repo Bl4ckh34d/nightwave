@@ -334,12 +334,12 @@ internal sealed class Mixer(StudioChat? chat = null) : ISampleProvider
     }
 
     // Speech between transitions uses the current music clock, never a third deck.
-    // Give both upcoming songs priority over recording a chat reaction.
+    // Keep at least one finished song in reserve throughout the recording.
     public long? CommentWindow(Song track, int reserveSeconds)
     {
         lock (gate)
         {
-            if (!Listening || !narrator || now != track || next == null || second == null || retiring != null ||
+            if (!Listening || !narrator || now != track || next == null || retiring != null ||
                 commented || skip || waiting || frame < 22 * Hz) return null;
             int introSpan = AlignedSpan(track, pending == null ? 6 * Hz : pending.Data.Length + 2 * Hz);
             int space = track.Frames - frame - introSpan;
@@ -361,7 +361,7 @@ internal sealed class Mixer(StudioChat? chat = null) : ISampleProvider
     {
         lock (gate)
         {
-            if (CommentWindow(track, 0) != window || post.Direct || post.FromHost || line.From != track.Track.Seed ||
+            if (CommentWindow(track, 0) != window || post.FromHost || line.From != track.Track.Seed ||
                 line.To != line.From || line.Data.Length is < 1 or > Announcement.MaxCommentSeconds * Hz ||
                 line.ExplicitBanter != explicitBanter) return false;
             if (string.IsNullOrWhiteSpace(line.Script)) return false;
