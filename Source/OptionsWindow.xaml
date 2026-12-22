@@ -125,6 +125,12 @@
             </StackPanel>
             <TextBlock Text="Target track length" VerticalAlignment="Center" Margin="6,0"/>
           </DockPanel>
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <Button DockPanel.Dock="Right" Click="SongsClick" Content="Open folder" ToolTip="Open the Songs folder"/>
+            <CheckBox DockPanel.Dock="Left" x:Name="KeepNarrator" Content="Keep narrator files" Width="207"
+                      ToolTip="Save new voice breaks to Songs/Announcements."/>
+            <CheckBox x:Name="KeepMusic" Content="Keep music files" ToolTip="Save new songs to the Songs folder."/>
+          </DockPanel>
           <Border DockPanel.Dock="Top" BorderThickness="0,1,0,0" BorderBrush="{StaticResource Line}" Padding="3,11,3,8">
             <DockPanel>
               <TextBlock x:Name="Count" DockPanel.Dock="Right" FontWeight="SemiBold" Foreground="{StaticResource Mint}" VerticalAlignment="Center"/>
@@ -159,13 +165,14 @@
                        Text="Press V or click the spectrum to open the visualizer. Double-click the animation for full screen. Esc returns to the window."/>
             <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
               <CheckBox x:Name="Shuffle" Content="Shuffle" Width="132" VerticalAlignment="Center" Click="ShuffleChanged"/>
+              <CheckBox x:Name="BySong" Content="Change on new song" Width="211" VerticalAlignment="Center" Click="ShuffleChanged"/>
               <StackPanel x:Name="Speed" Orientation="Horizontal">
                 <Button x:Name="Faster" Content="−" Width="38" Click="Shorter" AutomationProperties.Name="Shorter shuffle interval"/>
                 <TextBlock x:Name="Interval" VerticalAlignment="Center" TextAlignment="Center" Foreground="{StaticResource Mint}" Width="76"/>
                 <Button x:Name="Slower" Content="+" Width="38" Click="Longer" AutomationProperties.Name="Longer shuffle interval"/>
               </StackPanel>
             </StackPanel>
-            <TextBlock FontWeight="SemiBold" Text="Preset" Foreground="{StaticResource Amber}" Margin="0,16,0,6"/>
+            <TextBlock FontWeight="SemiBold" Text="48 presets   /   Scroll for 24 new shaders" Foreground="{StaticResource Amber}" Margin="0,16,0,6"/>
             <UniformGrid x:Name="Presets" Columns="3"/>
             <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Soft}" Margin="0,8,0,0" Text="Turn off Shuffle to keep one preset."/>
           </StackPanel>
@@ -173,14 +180,25 @@
         <ScrollViewer x:Name="PhonePage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Margin="23,18,18,4">
           <StackPanel Margin="0,0,8,12">
             <TextBlock FontFamily="{StaticResource Face}" FontSize="18" FontWeight="SemiBold" Text="Listen on your phone"/>
-            <CheckBox x:Name="EnablePhone" Content="Enable phone player" FontWeight="SemiBold" Margin="0,12,0,5"/>
+            <CheckBox x:Name="EnablePhone" Click="GuestChanged" Content="Enable phone player" FontWeight="SemiBold" Margin="0,12,0,5"/>
             <TextBlock Foreground="{StaticResource Soft}" TextWrapping="Wrap" Text="Keep Nightwave open on the PC. Open the private link in your phone browser and tap Play. Anyone with access to this link on your Tailscale network can listen and edit station settings."/>
-            <TextBlock Margin="0,22,0,8" Foreground="{StaticResource Amber}" FontWeight="SemiBold" Text="Tailscale link"/>
+            <TextBlock Margin="0,22,0,8" Foreground="{StaticResource Amber}" FontWeight="SemiBold" Text="Private Tailscale link"/>
             <DockPanel>
               <Button DockPanel.Dock="Right" x:Name="CopyLink" Content="Copy link" Click="CopyClick" IsEnabled="False" Margin="8,0,0,0"/>
               <TextBox x:Name="Link" IsReadOnly="True" AutomationProperties.Name="Private phone link" Text="Checking Tailscale…"/>
             </DockPanel>
-            <TextBlock Foreground="{StaticResource Soft}" TextWrapping="Wrap" Margin="0,12,0,8" Text="Playback follows one station. Pause stops audio on that device. When everyone pauses, Nightwave holds your spot and finishes at most one upcoming song and voice break. Stop ends playback for everyone."/>
+            <TextBlock Foreground="{StaticResource Soft}" TextWrapping="Wrap" Margin="0,12,0,8" Text="Use Pause station in the private player to pause for everyone. With no listeners, the station holds your place."/>
+            <CheckBox x:Name="EnableGuests" Content="Allow guests via Tailscale Funnel" FontWeight="SemiBold" Margin="0,15,0,6"
+                      Click="GuestChanged" IsEnabled="{Binding IsChecked, ElementName=EnablePhone}"/>
+            <TextBlock Foreground="{StaticResource Soft}" TextWrapping="Wrap" Text="Anyone with the guest link can listen and send studio messages. Pause is local. Skip and settings stay private."/>
+            <TextBlock Margin="0,14,0,6" Foreground="{StaticResource Amber}" FontWeight="SemiBold" Text="Funnel guest link"/>
+            <DockPanel Margin="0,0,0,4">
+              <Button DockPanel.Dock="Right" x:Name="GuestCopy" Content="Copy invite" Click="CopyClick" IsEnabled="False" Margin="8,0,0,0"/>
+              <Button DockPanel.Dock="Right" x:Name="RotateLink" Content="New link" Click="RotateClick" Margin="8,0,0,0"/>
+              <TextBox x:Name="GuestUrl" IsReadOnly="True" MinHeight="54" Height="Auto" TextWrapping="Wrap" FontSize="13" AutomationProperties.Name="Guest invitation" Text="Checking Funnel…"/>
+            </DockPanel>
+            <TextBox x:Name="FunnelSetup" IsReadOnly="True" FontFamily="{StaticResource Digits}" Visibility="Collapsed"
+                     Text="tailscale funnel --bg --https=10000 http://127.0.0.1:17865" AutomationProperties.Name="Tailscale Funnel command"/>
             <StackPanel x:Name="Setup" Visibility="Collapsed">
               <TextBlock Margin="0,16,0,8" Foreground="{StaticResource Amber}" FontWeight="SemiBold" Text="One-time setup"/>
               <TextBlock Foreground="{StaticResource Soft}" TextWrapping="Wrap" Margin="0,0,0,8" Text="Add FFmpeg to PATH on the PC. Connect both devices to Tailscale. If port 8443 is free, run this command in PowerShell and reopen this tab."/>

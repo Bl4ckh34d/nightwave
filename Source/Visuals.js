@@ -9,6 +9,9 @@ class NightwaveVisuals {
         this.time = 0;
         this.phase = 0;
         this.bass = this.mid = this.high = this.kick = 0;
+        this.raw = new Float32Array(31);
+        this.offset = this.beat = this.snap = this.volume = this.pulse = 0;
+        this.onset = -1;
         this.bands = new Float32Array(31);
         this.wave = new Float32Array(96);
         this.bag = [];
@@ -26,44 +29,140 @@ class NightwaveVisuals {
         this.fresh = true;
         if (!this.playing) this.draw();
     }
-    advance(dt) {
-        if (!this.interval || (this.elapsed += dt) < this.interval) return;
-        this.elapsed %= this.interval;
-        if (!this.bag.length) {
-            for (let i=0; i<24; i++) if (i !== this.scene) this.bag.push(i);
+    prepareNext() {
+        if (this.bag.length || !this.interval) return;
+        const count=this.noGL ? 24 : 48;
+        for(let i=0;i<count;i++) if(i!==this.scene) this.bag.push(i);
+        for(let i=this.bag.length-1;i>0;i--){
+            const j=Math.floor(this.random()*(i+1));
+            [this.bag[j],this.bag[i]]=[this.bag[i],this.bag[j]];
         }
-        this.scene = this.bag.splice(Math.floor(this.random()*this.bag.length),1)[0];
+    }
+    advance(dt) {
+        if (!this.interval) return;
+        this.elapsed+=dt;
+        if(this.elapsed<this.interval-1.4) return;
+        this.prepareNext();
+        const next=this.bag[this.bag.length-1];
+        // Link the next GPU program ahead of the switch, on devices that
+        // support async compilation. The old scene stays visible until ready.
+        if (next>=24 && !this.noGL) {
+            const gpu=this.getGPU();
+            if (gpu?.parallel) gpu.prepare(next-24);
+        }
+        if (this.elapsed<this.interval) return;
+        this.elapsed%=this.interval;
+        this.scene=this.bag.pop();
+        this.fresh=true;
+    }
+    getGPU() {
+        if(!this.gpu && !this.noGL) {
+            try { this.gpu=new NightwaveShaders(this.canvas); }
+            catch { this.noGL=true; }
+        }
+        return this.gpu;
+    }
+    get surface() {
+        return this.gpu?.surface.style.display==='block' ? this.gpu.surface : this.canvas;
     }
     stop() {
         this.playing = false;
         this.last = 0;
+        if(this.raf) cancelAnimationFrame(this.raf);
+        this.raf=0;
     }
-    frame(bands,wave,now=performance.now()) {
+    // WPF sends only one outstanding analysis packet. Interpolate its clock
+    // locally on the WebView's animation frames, never queue up GPU draws.
+    feed(bands,wave,tempo,position) {
+        this.packet={bands,wave,tempo,position,at:performance.now()};
+        if (this.raf || this.motion.matches || document.hidden) return;
+        const loop=now=>{
+            const p=this.packet, age=Math.max(0,now-p.at);
+            if (document.hidden || this.motion.matches || age>260) { this.stop(); return; }
+            this.raf=requestAnimationFrame(loop);
+            if (this.last && now-this.last<(this.scene>=24 ? 14 : 30)) return;
+            this.frame(p.bands,p.wave,now,p.tempo,p.position+age*.001);
+        };
+        this.raf=requestAnimationFrame(loop);
+    }
+    frame(bands,wave,now=performance.now(),tempo=120,position=NaN) {
         if (document.hidden || this.motion.matches) { this.stop(); return; }
-        const dt = this.last ? Math.min(.15, (now-this.last)/1000) : .041;
+        const dt = this.last ? Math.min(.15, Math.max(.001,(now-this.last)/1000)) : .041;
         this.last = now;
         this.playing = true;
         this.advance(dt);
-        this.bands.set(bands);
         this.wave.set(wave);
-        const energy = (from,to) => {
-            let sum = 0;
-            for (let i=from; i<to; i++) sum += bands[i]*bands[i];
-            return Math.sqrt(sum/(to-from))*.1;
-        };
-        const bass = energy(0,8);
-        this.kick = Math.max(this.kick*Math.exp(-dt*6), Math.min(1, (bass-this.bass)*4));
-        const mix = 1-Math.exp(-dt*11);
-        this.bass += (bass-this.bass)*mix;
-        this.mid += (energy(8,21)-this.mid)*mix;
-        this.high += (energy(21,31)-this.high)*mix;
-        this.phase += dt*(.52+this.bass*.7+this.kick*1.6);
-        this.time += dt;
+        let low=0,mid=0,high=0,transient=0,power=0,treble=0;
+        const decay=Math.exp(-dt*10);
+        for(let i=0;i<31;i++){
+            const x=Math.max(0,Math.min(1,bands[i]*.1));
+            const rise=Math.max(0,x-this.raw[i]);
+            this.raw[i]=x;
+            this.bands[i]=Math.max(10*x,this.bands[i]*decay);
+            if (i<6) { low+=x*x; transient+=rise; }
+            else if (i<20) mid+=x*x;
+            else { high+=x*x; treble+=rise; }
+        }
+        for(let i=0;i<wave.length;i++)power+=wave[i]*wave[i];
+        const amp=Math.min(1,Math.sqrt(power/wave.length)*3.7);
+        const lowNow=Math.sqrt(low/6), bright=Math.sqrt(high/11);
+        const smooth=(x,y)=>x+(y-x)*(1-Math.exp(-dt*(y>x?24:7)));
+        this.volume=smooth(this.volume,amp);
+        this.bass=smooth(this.bass,lowNow);
+        this.mid=smooth(this.mid,Math.sqrt(mid/14));
+        this.high=smooth(this.high,bright);
+        this.kick=Math.max(this.kick*Math.exp(-dt*8.5),Math.min(1,transient*.62));
+        this.snap=Math.max(this.snap*Math.exp(-dt*14),Math.min(1,treble*.49));
+        // Tempo predicts the next pulse. Bass onsets correct small offsets
+        // between the requested bar grid and what the generator really played.
+        const hz=Math.max(40,Math.min(260,tempo||120))/60;
+        const cursor=Number.isFinite(position) ? position : (this.cursor||0)+dt;
+        if (this.tempo!==tempo || Math.abs(cursor-(this.cursor??cursor))>.36) {
+            this.offset=0; this.onset=-1;
+        }
+        this.cursor=cursor; this.tempo=tempo;
+        const grid=cursor*hz;
+        if (transient>.58 && lowNow>.26 && cursor-this.onset>.62/hz) {
+            const error=grid+this.offset-Math.round(grid+this.offset);
+            if (Math.abs(error)<.34) this.offset-=.26*error;
+            this.onset=cursor;
+        }
+        this.beat=grid+this.offset;
+        this.pulse=Math.max(this.kick,Math.exp(-6*(this.beat-Math.floor(this.beat)))*Math.min(1,this.volume+this.bass));
+        this.phase+=dt*(.27+hz*.19+.36*this.volume+.43*this.bass+.79*this.kick);
+        this.time+=dt;
         this.draw();
+    }
+    // Freeze just one outgoing frame. A CSS fade avoids drawing two
+    // expensive scenes simultaneously during a change.
+    dissolve() {
+        if (!this.playing || this.motion.matches || this.visible===undefined) return;
+        const old=this.surface;
+        const mix=document.createElement('canvas');
+        mix.width=old.width; mix.height=old.height;
+        mix.getContext('2d').drawImage(old,0,0);
+        mix.style.cssText='position:absolute;inset:0;display:block;width:100%;height:100%;pointer-events:none';
+        mix.setAttribute('aria-hidden','true');
+        (this.gpu?.surface || this.canvas).after(mix);
+        this.fade?.remove();
+        this.fade=mix;
+        const anim=mix.animate([{opacity:1},{opacity:0}],{duration:520,easing:'ease-out',fill:'forwards'});
+        anim.onfinish=()=>{mix.remove();if(this.fade===mix)this.fade=null;};
     }
     draw() {
         const c=this.ctx, canvas=this.canvas, width=canvas.clientWidth, height=canvas.clientHeight;
         if (!width || !height) return;
+        if (this.visible!==this.scene) {
+            if (this.visible>=24 && this.surface!==canvas)
+                this.gpu.render(this.visible-24,this,width,height,this.last||0,true);
+            this.dissolve();
+            this.visible=this.scene;
+        }
+        if (this.scene>=24) {
+            const gpu=this.getGPU();
+            if (gpu?.render(this.scene-24,this,width,height,this.last||0,!this.playing)) return;
+        }
+        this.gpu?.hide();
         const ratio=Math.min(devicePixelRatio || 1, 1600/Math.max(width,height), Math.sqrt(1200000/(width*height)));
         const W=Math.max(1,Math.round(width*ratio)), H=Math.max(1,Math.round(height*ratio));
         if (canvas.width!==W || canvas.height!==H) {
@@ -71,7 +170,7 @@ class NightwaveVisuals {
         }
         const R=Math.min(W,H)/2, X=W/(2*R), Y=H/(2*R);
         const {sin,cos,pow,abs,sqrt,floor,PI}=Math, tau=PI*2;
-        const id=this.scene, t=this.phase+1.61, clock=this.time, b=this.bass, m=this.mid, h=this.high, k=this.kick;
+        const id=this.scene%24, t=this.phase+1.61, clock=this.time, b=this.bass, m=this.mid, h=Math.min(1,this.high+.28*this.snap), k=this.pulse;
         const level=i=>this.bands[Math.abs(i|0)%31]*.1;
         const wave=i=>this.wave[Math.abs(i|0)%96] || 0;
         const frac=x=>x-floor(x), rand=n=>frac(sin(n*13.143+14.22)*48319.8);
@@ -117,9 +216,9 @@ class NightwaveVisuals {
         // The raster budget stays bounded even when the display is maximized.
         const still=this.fresh || !this.playing;
         if (!still) {
-            const zoom=1.009+b*.012+k*.028;
+            const zoom=1.007+b*.01+k*.023+this.volume*.006;
             c.save(); c.scale(zoom,zoom);
-            c.rotate(.007*sin(t*.47+id)+k*.009);
+            c.rotate(.006*sin(t*.47+id)+k*.007);
             c.drawImage(canvas,-X,-Y,X*2,Y*2);
             c.restore();
         }
@@ -128,7 +227,7 @@ class NightwaveVisuals {
         this.fresh=false;
         c.globalCompositeOperation='lighter';
         c.save();
-        glow(0,0,1.28+b*.4,col(12,32,still?.17:.043));
+        glow(0,0,1.28+b*.4,col(12,32,still?.17:.028+.031*this.volume));
         switch(id) {
         case 0: { // Solar Bloom: winding interference petals around a hot core.
             stars(180);

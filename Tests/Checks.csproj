@@ -13,6 +13,9 @@
     <Compile Include="../Source/Install.cs" />
     <Compile Include="../Source/Listeners.cs" />
     <Compile Include="../Source/Catalogue.cs" />
+    <EmbeddedResource Include="../Source/Phone.html;../Source/Visuals.js;../Source/Shaders.js">
+      <LogicalName>Nightwave.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="../Source/Genres.txt" LogicalName="Nightwave.Genres.txt" />
     <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
     <Compile Include="../Source/Station.cs;../Source/Song.cs;../Source/Studio.cs;../Source/Mixer.cs;../Source/Radio.cs" />

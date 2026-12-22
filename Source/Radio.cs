@@ -7,7 +7,7 @@ internal sealed class Radio
     public volatile Settings Options;
     public volatile string Status = "Ready";
     public volatile string VoiceState = "";
-    public volatile string? Fault;
+    public volatile string? Fault, MusicSaveError, VoiceSaveError;
     public volatile Tune? Upcoming;
     public volatile bool DesignFallback;
     public volatile bool Running;
@@ -21,6 +21,8 @@ internal sealed class Radio
     public void Update(Settings options)
     {
         Options = options;
+        if (!options.KeepMusic) MusicSaveError = null;
+        if (!options.KeepNarrator) VoiceSaveError = null;
         Bus.Apply(options);
     }
     public void Start(bool phoneOnly = false)
@@ -186,7 +188,8 @@ internal sealed class Radio
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
             catch (Exception e)
             {
-                Fault = e.Message.Contains("1 GB") ? "Low disk space" : "ACE unavailable";
+                Fault = e is InvalidDataException && e.Message.StartsWith("ACE ended too early", StringComparison.Ordinal)
+                    ? "Short take, retrying" : e.Message.Contains("1 GB") ? "Low disk space" : "ACE unavailable";
                 Status = "Retry in 20s";
                 Paths.Log("Radio " + e);
                 job.Cancel();
@@ -237,7 +240,8 @@ internal sealed class Radio
         }
         token.ThrowIfCancellationRequested();
         Upcoming = draft;
-        var song = await Ace.Create(draft, s => Status = s, planned, token);
+        var song = await Ace.Create(draft, s => Status = s, planned, token,
+            (t, bytes) => MusicSaveError = Recordings.Export(Options,t,music:bytes));
         Paths.Log($"Complete including design {clock.Elapsed.TotalSeconds:F1}s");
         return song;
     }
@@ -259,6 +263,8 @@ internal sealed class Radio
             ct.ThrowIfCancellationRequested();
             VoiceState = "Recording";
             var data = await Host.Speak(line, host, banter, then, ct);
+            ct.ThrowIfCancellationRequested();
+            VoiceSaveError = Recordings.Export(Options,then,speech:data,host:host);
             VoiceState = fallback ? "Short intro" : "Ready";
             Paths.Log($"{host} {data.Length / 48000d:F1}s in {timer.Elapsed.TotalSeconds:F1}s");
             return new(now.Seed, then.Seed, host, data, banter);

@@ -62,7 +62,8 @@ internal sealed class VisualWindow : Window
                     case "exit": if (full) ToggleFull(); else Close(); break;
                 }
             };
-            var renderer = Encoding.UTF8.GetString(Local.Resource("Visuals.js"));
+            var renderer = Encoding.UTF8.GetString(Local.Resource("Shaders.js")) + "\n" +
+                Encoding.UTF8.GetString(Local.Resource("Visuals.js"));
             core.NavigateToString($$"""
                 <!doctype html><html lang="en"><head>
                 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
@@ -74,7 +75,7 @@ internal sealed class VisualWindow : Window
                 chrome.webview.addEventListener('message', ({data}) => {
                     try {
                         scene.configure(data.index, data.interval);
-                        if (data.play) scene.frame(data.bands,data.wave);
+                        if (data.play) scene.feed(data.bands,data.wave,data.tempo,data.position);
                         else scene.stop();
                     } finally { send('drawn'); }
                 });
@@ -109,13 +110,15 @@ internal sealed class VisualWindow : Window
             Foreground = (Brush)FindResource("Text"), Margin = new Thickness(24), TextWrapping = TextWrapping.Wrap };
     }
 
-    public void Push(Settings options, Spectrum meter, bool play)
+    public void Push(Settings options, Spectrum meter, bool play, int tempo = 120, double position = 0, int songScene = 0)
     {
         if (!Ready || waiting || WindowState == WindowState.Minimized) return;
-        if (!play && !playing && lastPreset == options.Visual && lastInterval == options.VisualSeconds) return;
+        bool perSong = options.VisualSeconds == VisualOptions.PerSong;
+        int preset = perSong ? songScene : options.Visual, interval = perSong ? 0 : options.VisualSeconds;
+        if (!play && !playing && lastPreset == preset && lastInterval == interval) return;
         playing = play;
-        lastPreset = options.Visual;
-        lastInterval = options.VisualSeconds;
+        lastPreset = preset;
+        lastInterval = interval;
         meter.SampleWave(wave);
         try
         {
@@ -123,7 +126,7 @@ internal sealed class VisualWindow : Window
             waiting = true;
             view.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new
             {
-                index = lastPreset, interval = lastInterval, play, bands = meter.Levels, wave
+                index = lastPreset, interval = lastInterval, play, tempo, position, bands = meter.Levels, wave
             }));
         }
         catch (Exception ex) { Paths.Log("Visualizer frame " + ex.Message); Fail(); }

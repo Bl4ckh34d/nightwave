@@ -593,7 +593,8 @@ internal static class Ace
     internal static string Lyrics(Tune track) => track.Vocals && !string.IsNullOrWhiteSpace(track.Lyrics)
         ? track.Lyrics : "[Instrumental]";
 
-    public static async Task<Song> Create(Tune track, Action<string> status, Action<Tune> planned, CancellationToken cancel)
+    public static async Task<Song> Create(Tune track, Action<string> status, Action<Tune> planned, CancellationToken cancel,
+        Action<Tune, byte[]>? completed = null)
     {
         double duration = track.RenderSeconds();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
@@ -656,7 +657,8 @@ internal static class Ace
             }
             status("Finishing " + track.Title);
             byte[] wav = await Local.Http.GetByteArrayAsync(Root + url + "/wav");
-            Song song = Song.FromWave(wav, track);
+            ct.ThrowIfCancellationRequested();
+            Song song = Song.FromWave(wav, track, completed);
             Paths.Log($"ACE {song.Track.Title}  {song.Length:0.0}s in {timer.Elapsed.TotalSeconds:0.0}s");
             return song;
         }

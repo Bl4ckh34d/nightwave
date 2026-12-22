@@ -7,6 +7,7 @@ internal sealed class Song
 {
     public const int Hz = 48000;
     public readonly Tune Track;
+    internal int Scene { get; set; }
     public readonly float[] Pcm;
     public readonly string FileName;
     public int Frames => Pcm.Length / 2;
@@ -86,11 +87,13 @@ internal sealed class Song
         }
     }
 
-    public static Song FromWave(byte[] wave, Tune tune)
+    public static Song FromWave(byte[] wave, Tune tune, Action<Tune, byte[]>? completed = null)
     {
         if (tune.Bars > 0) FinishBar(ref wave, ref tune);
         using var mem = new MemoryStream(wave, false);
-        return Decode(mem, tune, "");
+        var song = Decode(mem, tune, "");
+        completed?.Invoke(tune, wave);
+        return song;
     }
 
     // Only the offscreen review and test harness read legacy WAV fixtures.
@@ -173,5 +176,40 @@ internal sealed class Song
         float gain = (float)Math.Clamp(.149 / rms, .08, 22);
         for (int i = 0; i < data.Length; i++) data[i] *= gain;
         return new Song(track, data, path);
+    }
+}
+// Optional exports are made on the production worker, outside the audio lock.
+// Audio never depends on the presence of an export or a writable music folder.
+internal static class Recordings
+{
+    internal static string? Export(Settings options, Tune track, byte[]? music = null,
+        float[]? speech = null, string? host = null)
+    {
+        bool voice = speech != null;
+        if (voice ? !options.KeepNarrator : !options.KeepMusic || music == null) return null;
+        try
+        {
+            string folder = voice ? Path.Combine(Paths.Songs,"Announcements") : Paths.Songs;
+            Directory.CreateDirectory(folder);
+            if (new DriveInfo(Path.GetPathRoot(folder)!).AvailableFreeSpace < 1073741824L + (music?.Length ?? speech!.Length * 2))
+                throw new IOException("Less than 1 GB would remain after the export.");
+            var invalid = Path.GetInvalidFileNameChars();
+            string title = string.Concat(track.Title.Select(c=>invalid.Contains(c) ? '_' : c).Take(64)).Trim(' ','.');
+            string prefix = voice ? host == "Miles" ? "Miles - " : "Mara - " : "";
+            string leaf = $"{DateTime.Now:yyyyMMdd-HHmmss-fff} - {prefix}{title} - {track.Seed}.wav";
+            using var output = new FileStream(Path.Combine(folder,leaf),FileMode.CreateNew,FileAccess.Write,FileShare.None,65536);
+            if (voice)
+            {
+                using var writer = new WaveFileWriter(output,new WaveFormat(Song.Hz,16,1));
+                writer.WriteSamples(speech!,0,speech!.Length);
+            }
+            else output.Write(music!);
+            return null;
+        }
+        catch (Exception e)
+        {
+            Paths.Log("Audio export " + e.Message);
+            return voice ? "Voice save failed" : "Song save failed";
+        }
     }
 }

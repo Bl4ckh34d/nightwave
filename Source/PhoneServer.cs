@@ -14,10 +14,11 @@ internal record TrackCommand(string Direction);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal record PhoneOptions([property: JsonRequired] string[] Genres, [property: JsonRequired] bool Narrator,
     [property: JsonRequired] bool Male, [property: JsonRequired] bool ExplicitBanter, [property: JsonRequired] int Seconds,
-    [property: JsonRequired] bool Mixed, [property: JsonRequired] int Visual, [property: JsonRequired] int VisualSeconds)
+    [property: JsonRequired] bool Mixed, [property: JsonRequired] int Visual, [property: JsonRequired] int VisualSeconds,
+    [property: JsonRequired] bool KeepNarrator, [property: JsonRequired] bool KeepMusic)
 {
     public static PhoneOptions From(Settings s) => new(s.Genres, s.Narrator, s.Male, s.ExplicitBanter, s.Seconds,
-        s.Mixed, s.Visual, s.VisualSeconds);
+        s.Mixed, s.Visual, s.VisualSeconds, s.KeepNarrator, s.KeepMusic);
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -38,13 +39,14 @@ internal record PhoneChange(PhoneOptions Before, PhoneOptions After)
         {
             Genres = valid, Narrator = After.Narrator, Male = After.Male,
             ExplicitBanter = After.ExplicitBanter, Seconds = After.Seconds,
+            KeepNarrator = After.KeepNarrator, KeepMusic = After.KeepMusic,
             Mixed = After.Mixed, Visual = After.Visual, VisualSeconds = After.VisualSeconds
         };
         return 200;
     }
 }
 
-// Only Tailscale Serve (configured separately) publishes the loopback player.
+// Tailscale Serve publishes the private player. Funnel only points to the optional guest listener.
 // The browser can edit the station program. Model paths and PC settings stay local.
 internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
     Func<PhoneChange, Task<int>> edit)
@@ -54,7 +56,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
     const int Port = 17864;
     public const string Address = "http://127.0.0.1:17864";
     readonly byte[] page = Local.Resource("Phone.html");
-    readonly byte[] visuals = Local.Resource("Visuals.js");
+    readonly byte[] visuals = [.. Local.Resource("Shaders.js"), (byte)'\n', .. Local.Resource("Visuals.js")];
     readonly SemaphoreSlim slots = new(4, 4);
     readonly SemaphoreSlim changing = new(1, 1);
     WebApplication? web;
@@ -67,11 +69,30 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         .Select(p => p.Trim('"')).Where(p => Path.IsPathFullyQualified(p) && !p.StartsWith(@"\\"))
         .Select(p => Path.Combine(p, "ffmpeg.exe")).FirstOrDefault(File.Exists);
 
+    public const string GuestAddress = "http://127.0.0.1:17865";
+    const int GuestPort = 17865;
+    WebApplication? guest;
+    string? servingKey;
+    readonly object guestPost = new();
+    long nextMessage;
+    readonly byte[] guestPage = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(Local.Resource("Phone.html"))
+        .Replace("<body>","<body data-guest>"));
+    public static string NewInvite() => Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(18)).ToLowerInvariant();
+    internal static bool ValidInvite(string? key) => key is { Length: 36 } && key.All(char.IsAsciiHexDigit);
     public async Task Configure(bool enabled)
     {
         await changing.WaitAsync();
         try
         {
+            string? wanted = enabled && ValidInvite(radio.Options.GuestKey) ? radio.Options.GuestKey : null;
+            if (guest != null && servingKey != wanted)
+            {
+                var old = guest;
+                guest = null;
+                servingKey = null;
+                await old.StopAsync(TimeSpan.FromSeconds(1));
+                await old.DisposeAsync();
+            }
             if (!enabled && web != null)
             {
                 var old = web;
@@ -80,46 +101,72 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
                 await old.StopAsync(TimeSpan.FromSeconds(3));
                 await old.DisposeAsync();
             }
-            if (!enabled || web != null) return;
+            if (!enabled) return;
             encoder = FindEncoder(Paths.Models.Ffmpeg) ?? throw new FileNotFoundException("Run setup in Local models to install FFmpeg.");
-            var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [], ContentRootPath = Paths.Data });
-            builder.Configuration.Sources.Clear();
-            builder.Logging.ClearProviders();
-            builder.WebHost.ConfigureKestrel(options =>
+            web ??= await StartWeb(Port, null);
+            if (wanted != null && guest == null)
             {
-                options.AddServerHeader = false;
-                options.Limits.MaxRequestBodySize = BodyLimit;
-                options.Listen(IPAddress.Loopback, Port);
-            });
-            var app = builder.Build();
-            app.Use(async (ctx, next) =>
+                guest = await StartWeb(GuestPort, wanted);
+                servingKey = wanted;
+            }
+        }
+        finally { changing.Release(); }
+    }
+
+    // Distinct loopback listeners and routing tables. No client-supplied
+    // header, query, host or path can upgrade an invitation to owner access.
+    internal async Task<WebApplication> StartWeb(int port, string? key)
+    {
+        bool visitor = key != null;
+        if (visitor && !ValidInvite(key)) throw new ArgumentException("Invalid guest link");
+        string prefix = visitor ? "/listen/" + key : "";
+        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [], ContentRootPath = Paths.Data });
+        builder.Configuration.Sources.Clear();
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(options =>
+        {
+            options.AddServerHeader = false;
+            options.Limits.MaxRequestBodySize = visitor ? 4096 : BodyLimit;
+            if (visitor) options.Limits.MaxConcurrentConnections = 32;
+            options.Listen(IPAddress.Loopback, port);
+        });
+        var app = builder.Build();
+        app.Use(async (ctx, next) =>
+        {
+            var req = ctx.Request;
+            var host = req.Host.Host;
+            bool landing = req.Path == prefix + "/";
+            if (visitor && (!req.Path.StartsWithSegments(prefix, StringComparison.Ordinal) ||
+                !radio.Options.PhoneEnabled || radio.Options.GuestKey != key))
             {
-                var host = ctx.Request.Host.Host;
-                // A browser on a different site must not be able to submit a form
-                // or trigger a settings change through the loopback listener.
-                if (HttpMethods.IsPost(ctx.Request.Method) &&
-                    (ctx.Request.Headers["X-Nightwave"] != "settings" ||
-                     ctx.Request.Headers["Sec-Fetch-Site"] != "same-origin" || !ctx.Request.HasJsonContentType()))
-                {
-                    ctx.Response.StatusCode = 403;
-                    return;
-                }
-                if ((host != "127.0.0.1" && host != "localhost" && !host.EndsWith(".ts.net", StringComparison.OrdinalIgnoreCase)) ||
-                    (ctx.Request.Path != "/" && ctx.Request.Headers["Sec-Fetch-Site"] == "cross-site"))
-                {
-                    ctx.Response.StatusCode = 403;
-                    return;
-                }
-                var headers = ctx.Response.Headers;
-                headers.CacheControl = "no-store";
-                headers["Cross-Origin-Resource-Policy"] = "same-origin";
-                headers["Content-Security-Policy"] = "default-src 'self'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'";
-                headers["X-Content-Type-Options"] = "nosniff";
-                await next(ctx);
-            });
-            app.MapGet("/", () => Results.Bytes(page, "text/html; charset=utf-8"));
-            app.MapGet("/Visuals.js", () => Results.Bytes(visuals, "text/javascript; charset=utf-8"));
-            app.MapGet("/state", Snapshot);
+                ctx.Response.StatusCode = 404;
+                return;
+            }
+            if ((!visitor && req.Headers.ContainsKey("Tailscale-Funnel-Request")) ||
+                (HttpMethods.IsPost(req.Method) && (req.Headers["X-Nightwave"] != "settings" ||
+                    req.Headers["Sec-Fetch-Site"] != "same-origin" || !req.HasJsonContentType())) ||
+                (host != "127.0.0.1" && host != "localhost" && !host.EndsWith(".ts.net", StringComparison.OrdinalIgnoreCase)) ||
+                (!landing && req.Headers["Sec-Fetch-Site"] == "cross-site"))
+            {
+                ctx.Response.StatusCode = 403;
+                return;
+            }
+            var headers = ctx.Response.Headers;
+            headers.CacheControl = "no-store";
+            headers["Referrer-Policy"] = "no-referrer";
+            headers["X-Robots-Tag"] = "noindex, nofollow, noarchive";
+            headers["Cross-Origin-Resource-Policy"] = "same-origin";
+            headers["Content-Security-Policy"] = "default-src 'self'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'";
+            headers["X-Content-Type-Options"] = "nosniff";
+            await next(ctx);
+        });
+        app.MapGet(prefix + "/", () => Results.Bytes(visitor ? guestPage : page, "text/html; charset=utf-8"));
+        app.MapGet(prefix + "/Visuals.js", () => Results.Bytes(visuals, "text/javascript; charset=utf-8"));
+        app.MapGet(prefix + "/state", () => Snapshot(visitor));
+        app.MapGet(prefix + "/live.mp3", StreamAudio);
+        app.MapPost(prefix + "/studio", (StudioMessage note) => Submit(note,visitor));
+        if (!visitor)
+        {
             app.MapGet("/settings", () => Results.Json(new
             {
                 current = PhoneOptions.From(radio.Options),
@@ -129,13 +176,27 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
             }));
             app.MapPost("/settings", async (PhoneChange change) => Results.StatusCode(await edit(change)));
             app.MapPost("/track", Move);
-            app.MapPost("/studio", (StudioMessage note) =>
-                radio.Inbox.TryAdd(note.Text, note.Name) ? Results.Ok() : Results.BadRequest());
-            app.MapGet("/live.mp3", StreamAudio);
-            try { await app.StartAsync(); web = app; }
-            catch { await app.DisposeAsync(); throw; }
+            app.MapPost("/station", (TrackCommand c) =>
+            {
+                if (c.Direction is not ("pause" or "resume")) return Results.BadRequest();
+                radio.Bus.HoldStation(c.Direction == "pause");
+                return Results.Ok();
+            });
         }
-        finally { changing.Release(); }
+        try { await app.StartAsync(); return app; }
+        catch { await app.DisposeAsync(); throw; }
+    }
+
+    IResult Submit(StudioMessage note, bool visitor)
+    {
+        lock (guestPost)
+        {
+            long now = Environment.TickCount64;
+            if (visitor && now < nextMessage) return Results.StatusCode(429);
+            if (!radio.Inbox.TryAdd(note.Text, note.Name)) return Results.BadRequest();
+            if (visitor) nextMessage = now + 5000;
+            return Results.Ok();
+        }
     }
 
     public void Disconnect()
@@ -155,9 +216,10 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         return Results.Ok();
     }
 
-    IResult Snapshot()
+    IResult Snapshot(bool visitor)
     {
         var bus = radio.Bus.State;
+        var settings = radio.Options;
         var head = radio.Bus.PhoneHead;
         var t = head?.Track ?? bus.Now?.Track;
         bool delayed = head != null && head.Track != bus.Now?.Track;
@@ -166,15 +228,17 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         return Results.Json(new
         {
             title = t?.Title, genre = t?.Genre, bpm = t?.Bpm,
-            visual = radio.Options.Visual, visualSeconds = radio.Options.VisualSeconds, vocals = t?.Vocals == true,
+            visual = settings.VisualSeconds == VisualOptions.PerSong ? (head?.Scene ?? bus.Now?.Scene ?? settings.Visual) : settings.Visual,
+            visualSeconds = Math.Max(0,settings.VisualSeconds), vocals = t?.Vocals == true,
             seconds = Math.Round((head?.Frame ?? bus.Frame) / (double)Song.Hz, 3),
             length = head?.Duration ?? (int)(bus.Now?.Length ?? 0),
             next = next?.Title, nextGenre = next?.Genre,
             host = speaker ?? (radio.Options.Narrator ? radio.Options.Host : null),
-            speaking = speaker != null, status = delayed ? "Ready" : radio.Fault ?? radio.QueueStatus,
+            speaking = speaker != null, status = delayed ? "Ready" : radio.Fault == null ? radio.QueueStatus : visitor ? "Retrying" : radio.Fault,
+            stationPaused = radio.Bus.StationPaused, shared = !visitor && ValidInvite(radio.Options.GuestKey),
             studioPost = t?.Listener?.OnAir,
             messages = radio.Inbox.Count,
-            canSkip = radio.Running && !radio.Stopping && bus.Now != null && !bus.Mixing && !bus.Skip,
+            canSkip = !visitor && radio.Running && !radio.Stopping && bus.Now != null && !bus.Mixing && !bus.Skip,
             live = radio.Bus.PhoneListening || (radio.Running && !bus.Paused && !radio.Bus.Muted)
         });
     }
@@ -268,8 +332,8 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         finally { slots.Release(); }
     }
 
-    // Read the existing private route only. Do not change the user's Serve configuration.
-    public static async Task<string?> FindLink()
+    // Read only. Sharing is enabled separately in Tailscale.
+    public static async Task<string?> FindLink(bool publicLink = false)
     {
         string exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Tailscale", "tailscale.exe");
         if (!File.Exists(exe)) return null;
@@ -280,9 +344,12 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
             using var stop = timeout.Token.Register(() => Local.End(cli));
             var data = await cli.StandardOutput.ReadToEndAsync();
             await cli.WaitForExitAsync();
-            if (cli.ExitCode != 0 || JsonNode.Parse(data)?["Web"] is not JsonObject sites) return null;
+            if (cli.ExitCode != 0) return null;
+            var routes = JsonNode.Parse(data);
+            if (routes?["Web"] is not JsonObject sites) return null;
             foreach (var (name, site) in sites)
-                if (site?["Handlers"]?["/"]?["Proxy"]?.ToString().TrimEnd('/') == Address &&
+                if (site?["Handlers"]?["/"]?["Proxy"]?.ToString().TrimEnd('/') == (publicLink ? GuestAddress : Address) &&
+                    (routes?["AllowFunnel"]?[name]?.GetValue<bool>() == true) == publicLink &&
                     Uri.TryCreate("https://" + name + "/", UriKind.Absolute, out var url) && url.Host.EndsWith(".ts.net"))
                     return url.AbsoluteUri;
         }

@@ -2,7 +2,7 @@
 
 Nightwave is a private radio station for Windows. Your PC writes and plays new music, with English commentary from Mara or Miles. Listen at your desk or tune in from a phone over Tailscale.
 
-**Songs and announcements stay in memory during playback.** Nightwave prepares up to two tracks ahead and releases audio after use. Pausing holds your place. Stopping the station or closing the player clears the queue. The next session starts with a newly generated track. Older recordings from previous versions are left untouched.
+**By default, songs and announcements stay in memory during playback.** Nightwave prepares up to two tracks ahead and releases audio after use. Pausing holds your place. Stopping the station or closing the player clears the queue. The next session starts with a newly generated track. Older recordings from previous versions are left untouched.
 
 ![Nightwave desktop player](docs/player.png)
 
@@ -25,6 +25,12 @@ Automatic setup targets Windows x64 with a [supported NVIDIA GPU and working dri
 - **Random 2:00–10:00** chooses a whole number of bars in that range. Fixed lengths round to a bar boundary at the planned tempo and meter. The generated performance can drift from the plan.
 - **Enable narrator** and **Explicit banter** control the hosts separately from song vocals. Mara and Miles answer in English and can talk about the genre, instruments and change of pace. They use production notes. The music director sees up to five recent ideas to help vary the songs.
 
+### Save recordings on this PC
+
+Both recording switches are off by default. Change them separately in **Settings → Station** or the private browser player. **Keep music files** writes new 48 kHz stereo PCM24 songs to `Songs` next to the EXE. **Keep narrator files** saves new 48 kHz mono PCM16 voice breaks in `Songs/Announcements`. Use **Open folder** on the PC to find the files.
+
+The switches apply when each recording finishes. Turning one off preserves existing files. The station never loads an archive into the playback queue. A recording can include a spoken listener name or request. If the folder is unwritable or an export would leave less than 1 GB, playback continues and the PC shows a save error.
+
 ### Talk to the studio
 
 Enter an optional **Name** and a message on either player. Press **Enter** or **Send**. Try “Mara, chocolate or vanilla? Tell me why.” or “Bitte Bossa Nova mit rauer Frauenstimme auf Französisch über den letzten Zug nach Paris.”
@@ -37,9 +43,13 @@ The local inbox holds up to eight pending messages, each with up to 240 characte
 
 Press **V** or click the spectrum on the desktop. Double-click the visual or press **F11** for full screen. **Esc** returns to the window. On your phone, tap the expand button on the visual.
 
-Pick one of 24 presets under **Settings → Visuals**. Switch **Shuffle** off to keep it, or switch it on and use **− / +** to change the interval to 15, 30, 60, 120 or 300 seconds. The default is 30 seconds. The PC and phone render the effects locally from the sound they play.
+Choose from **48 presets** under **Settings → Visuals**. Turn **Shuffle** off to keep one scene. With Shuffle enabled, use **− / +** for 15, 30, 60, 120 or 300 seconds, or enable **Change on new song**. Song mode gives each incoming track one preset from a shuffled set. The phone follows its buffered copy, so it switches when the track reaches that listener. Pausing and seeking keep the same effect.
 
-![The 24 Nightwave effects reacting to music](docs/visuals.jpg)
+The first 24 use Canvas. The next 24 use WebGL 2 shaders with adaptive resolution. If WebGL 2 is unavailable, the canvas visuals continue. The animation follows tempo, playback position, bass attacks, high-frequency transients and signal level. If reduced motion is enabled on the device, the player keeps the image still.
+
+![The original 24 Nightwave effects reacting to music](docs/visuals.jpg)
+
+![The 24 additional WebGL effects from Quicksilver to Lotus Engine](docs/shaders.jpg)
 
 ## Listen on Android
 
@@ -55,6 +65,21 @@ Pick one of 24 presets under **Settings → Visuals**. Switch **Shuffle** off to
 The phone hears the same mix through a six-second buffer. Up to four listeners can connect at 192 kbps stereo MP3 per stream. The timer runs locally between station updates every two seconds. The spectrum and visuals use the existing audio stream.
 
 Anyone who can reach that private address can listen, send messages, skip tracks and change shared station settings. There is no extra login. Volume and pause are local to each listener. Starting from the phone can leave the PC speakers quiet. Close desktop settings before editing from the phone. To disconnect, clear **Enable phone player**. To remove the route above, run `tailscale serve --https=8443 off`.
+
+### Invite friends outside Tailscale
+
+Use the separate guest port. Keep the player on **17864** private. Anyone with the full invitation URL can listen and send requests, including names that can be heard and displayed on air. Guests have local Play and Pause. Skip and settings are disabled, and the guest service has no routes for station control.
+
+1. Enable the phone player. Review `tailscale serve status` and make sure port 10000 is free. Set up [Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel) for **17865**. Follow the one-time account approval if prompted.
+
+   ```powershell
+   tailscale funnel --bg --https=10000 http://127.0.0.1:17865
+   ```
+
+2. On the PC, reopen **Settings → Phone** and check **Allow guests via Tailscale Funnel**. Choose **Copy invite** beside **Funnel guest link**, save settings and share the entire link privately. A guest needs a browser. The bare hostname does not open the station.
+3. **New link** followed by **Save settings** revokes the old invitation. Clear the guest checkbox and save to stop guest access. To remove this Funnel route, run `tailscale funnel --https=10000 off`.
+
+Guest posts share a five-second cooldown and the station's eight-message queue. The four streams are shared between guests and private listeners. While sharing, use **Pause station** on the private web player or Pause on the PC to hold the station for everyone. Audio already buffered may still play briefly. The private web player's regular Play and Pause buttons only affect that device.
 
 ## Playback and shortcuts
 
@@ -87,7 +112,7 @@ The position bar seeks within the current track for everyone. **Next** is availa
 
 Text and speech workers run on the CPU so the music engine can use the GPU. Model generation runs locally. The installer checks the size and SHA-256 of its direct downloads. ACE and the Python package managers handle their own dependencies. Keep the engine folder in place after setup.
 
-Settings, engine paths, pending messages (`inbox.json`) and a bounded log live under `%LOCALAPPDATA%\Nightwave`. Open **Local models → Open local settings and logs** for diagnostics. Nightwave requests cleanup of its own temporary ACE sessions. If the service is interrupted, a session can remain in ACE. The shared ACE service may keep running after the player closes.
+Settings, the guest link key, engine paths, pending messages (`inbox.json`) and a bounded log live under `%LOCALAPPDATA%\Nightwave`. Open **Local models → Open local settings and logs** for diagnostics. Nightwave requests cleanup of its own temporary ACE sessions. If the service is interrupted, a session can remain in ACE. The shared ACE service may keep running after the player closes.
 
 ## Build and test
 

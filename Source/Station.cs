@@ -138,9 +138,16 @@ internal static class VisualOptions
         "Crystal Garden", "Lava Lamp", "Arc Reactor", "Torus Knot",
         "Spiral Galaxy", "Mirror Lake", "Plasma Globe", "Kaleidoscope",
         "Neon City", "Silk Waves", "Gravity Well", "Photon Rain",
-        "Sea Urchin", "Vortex", "Beat Blocks", "Oscilloscope"
+        "Sea Urchin", "Vortex", "Beat Blocks", "Oscilloscope",
+        "Quicksilver", "Cathedral", "Star Forge", "Bioluminescence",
+        "Saffron Dunes", "Moiré", "Deep Cut", "Splinter",
+        "Midnight Rain", "Nautilus", "Photosphere", "Gyroid",
+        "Ripple Tank", "Circuit Run", "Incense", "Cinder Wings",
+        "Monolith", "Pop Art", "Crystal Vault", "Ion Storm",
+        "Gas Giant", "Infinity Loom", "Disco Ball", "Lotus Engine"
     ];
-    public static readonly int[] Intervals = [0, 15, 30, 60, 120, 300];
+    public const int PerSong = -1;
+    public static readonly int[] Intervals = [0, 15, 30, 60, 120, 300, PerSong];
     public static bool Valid(int visual, int seconds) => visual >= 0 && visual < Names.Length && Intervals.Contains(seconds);
 }
 
@@ -149,12 +156,15 @@ internal record Settings
     public int Visual { get; init; }
     public int VisualSeconds { get; init; } = 30;
     public bool Mixed { get; init; } = true;
+    public bool KeepNarrator { get; init; }
+    public bool KeepMusic { get; init; }
     public string[] Genres { get; init; } = Genre.Defaults;
     public bool Narrator { get; init; } = true;
     public bool ExplicitBanter { get; init; } = true;
     public bool Male { get; init; }
     public bool Compact { get; init; } = true;
     public bool PhoneEnabled { get; init; }
+    public string GuestKey { get; init; } = "";
     public int Volume { get; init; } = 45;
     public int Seconds { get; init; } = 165;
     [System.Text.Json.Serialization.JsonIgnore]
@@ -170,6 +180,7 @@ internal record Settings
                 return s with
                 {
                     Genres = valid.Length > 0 ? valid : Genre.Defaults,
+                    GuestKey = PhoneServer.ValidInvite(s.GuestKey) ? s.GuestKey : "",
                     Visual = s.Visual >= 0 && s.Visual < VisualOptions.Names.Length ? s.Visual : 0,
                     VisualSeconds = VisualOptions.Intervals.Contains(s.VisualSeconds) ? s.VisualSeconds : 30,
                     Volume = Math.Clamp(s.Volume, 0, 100),
@@ -190,9 +201,7 @@ internal record Settings
 
 internal static class Paths
 {
-#if DEBUG || CHECKS
     public static string Songs = Path.Combine(AppContext.BaseDirectory, "Songs");
-#endif
     public static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     public static string Data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nightwave");
     public static string SettingsFile => Path.Combine(Data, "settings.json");

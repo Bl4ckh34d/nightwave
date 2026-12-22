@@ -43,7 +43,7 @@ public sealed class Spectrum : FrameworkElement
     const int Count = 31;
     readonly float[] bands = new float[Count], peaks = new float[Count], pcm = new float[2048];
     readonly Complex[] fft = new Complex[2048];
-    internal float[] Levels => bands;
+    internal float[] Levels { get; } = new float[Count];
     internal void SampleWave(float[] wave)
     {
         for (int i = 0; i < wave.Length; i++) wave[i] = pcm[i * 8];
@@ -70,6 +70,7 @@ public sealed class Spectrum : FrameworkElement
             if (play)
                 for (int k = start; k < end; k++) energy += fft[k].X * fft[k].X + fft[k].Y * fft[k].Y;
             float v = Math.Clamp((10 * MathF.Log10(energy + 1e-10f) + 65f) / 45f, 0, 1) * 10;
+            Levels[i] = v;
             float level = Math.Max(v, bands[i] - .76f);
             float peak = Math.Max(level, peaks[i] - .3f);
             changed |= (int)level != (int)bands[i] || (int)peak != (int)peaks[i];

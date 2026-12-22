@@ -504,7 +504,7 @@ Check(packets[0] >= 144000 && packets.Skip(1).All(n => n <= 6000), "six seconds 
 Check(received.SequenceEqual(encoded), "MP3 byte order and final partial block preserved");
 var onPc = initial with { Volume = 71, PhoneEnabled = true, Compact = false };
 var original = PhoneOptions.From(onPc);
-Check(VisualOptions.Names.Length >= 24 && VisualOptions.Names.Distinct().Count() == VisualOptions.Names.Length,
+Check(VisualOptions.Names.Length == 48 && VisualOptions.Names.Distinct().Count() == VisualOptions.Names.Length,
     "distinct visual presets");
 var edit = original with { Genres = ["Psychill", "Acid Techno"], Male = true, ExplicitBanter = false, Seconds = 0 };
 int ApplyRemote(PhoneOptions options, Settings local, out Settings changed) =>
@@ -514,8 +514,8 @@ Check(ApplyRemote(edit, onPc, out var remoteSettings) == 200 && remoteSettings.M
       remoteSettings.Genres.SequenceEqual(new[] { "Acid Techno", "Psychill" }), "phone edits the shared rotation, host and length");
 Check(!remoteSettings.Compact && remoteSettings.Volume == 71 && remoteSettings.PhoneEnabled,
     "phone leaves desktop preferences and server alone");
-Check(ApplyRemote(original with { Visual = 23, VisualSeconds = 0 }, onPc, out var fixedScene) == 200 &&
-    fixedScene.Visual == 23 && fixedScene.VisualSeconds == 0 && fixedScene.Genres.SequenceEqual(onPc.Genres) &&
+Check(ApplyRemote(original with { Visual = 47, VisualSeconds = 0 }, onPc, out var fixedScene) == 200 &&
+    fixedScene.Visual == 47 && fixedScene.VisualSeconds == 0 && fixedScene.Genres.SequenceEqual(onPc.Genres) &&
     ApplyRemote(original with { Visual = -1 }, onPc, out _) == 400 &&
     ApplyRemote(original with { Visual = VisualOptions.Names.Length }, onPc, out _) == 400 &&
     ApplyRemote(original with { VisualSeconds = 1 }, onPc, out _) == 400 &&
@@ -540,6 +540,48 @@ var temp = Directory.CreateTempSubdirectory("Nightwave-Checks-");
 try
 {
     Paths.Data = temp.FullName;
+    var invitation = PhoneServer.NewInvite();
+    var withGuests = new Settings { PhoneEnabled = true, GuestKey = invitation, VisualSeconds = VisualOptions.PerSong };
+    var stationMock = new Radio(withGuests);
+    var scenes = Enumerable.Range(0,96).Select(_=>stationMock.Bus.NextScene()).ToArray();
+    Check(scenes.Take(48).Distinct().Count()==48 && scenes.Skip(48).Distinct().Count()==48 && scenes[47]!=scenes[48],
+        "every song gets a new scene without repeats across shuffle cycles");
+    Check(ApplyRemote(original with { VisualSeconds = VisualOptions.PerSong }, onPc, out var perSong) == 200 &&
+        perSong.VisualSeconds == VisualOptions.PerSong, "change on new song from the phone");
+    var guestServer = new PhoneServer(stationMock, () => Task.FromResult(false), _ => Task.FromResult(200));
+    await using (var publicTest = await guestServer.StartWeb(0,invitation))
+    await using (var privateTest = await guestServer.StartWeb(0,null))
+    {
+        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+        client.DefaultRequestHeaders.Add("Sec-Fetch-Site","same-origin");
+        client.DefaultRequestHeaders.Add("X-Nightwave","settings");
+        string open = publicTest.Urls.Single(), owner = privateTest.Urls.Single();
+        string prefix = open + "/listen/" + invitation;
+        Check((int)(await client.GetAsync(open+"/")).StatusCode == 404 &&
+            (int)(await client.GetAsync(open+"/listen/"+PhoneServer.NewInvite()+"/state")).StatusCode == 404 &&
+            (int)(await client.GetAsync(open+"/live.mp3")).StatusCode == 404, "guest routes require an invitation");
+        Check((await client.GetStringAsync(prefix+"/")).Contains("<body data-guest>") &&
+            (await client.GetStringAsync(prefix+"/Visuals.js")).Contains("class NightwaveShaders") &&
+            !(await client.GetStringAsync(owner+"/settings")).Contains(invitation), "guest page, shader bundle and private key isolation");
+        var visitorState = JsonNode.Parse(await client.GetStringAsync(prefix+"/state"))!;
+        Check(!visitorState["canSkip"]!.GetValue<bool>() && visitorState["visualSeconds"]!.GetValue<int>()==0,
+            "guest snapshot never grants skip and keeps the song preset fixed");
+        Check((int)(await client.GetAsync(prefix+"/settings")).StatusCode == 404 &&
+            (int)(await client.PostAsJsonAsync(prefix+"/settings",new {seconds=120})).StatusCode == 404 &&
+            (int)(await client.PostAsJsonAsync(prefix+"/track",new TrackCommand("next"))).StatusCode == 404 &&
+            (int)(await client.PostAsJsonAsync(prefix+"/station",new TrackCommand("pause"))).StatusCode == 404 &&
+            !stationMock.Bus.StationPaused, "no guest skip, station pause or settings endpoints");
+        Check((await client.PostAsJsonAsync(owner+"/station",new TrackCommand("pause"))).IsSuccessStatusCode &&
+            stationMock.Bus.StationPaused && (await client.PostAsJsonAsync(owner+"/station",new TrackCommand("resume"))).IsSuccessStatusCode &&
+            !stationMock.Bus.StationPaused, "station pause and resume through the private player");
+        var guestNote=new StudioMessage("Play liquid DnB","Sam");
+        Check((await client.PostAsJsonAsync(prefix+"/studio",guestNote)).IsSuccessStatusCode &&
+            (int)(await client.PostAsJsonAsync(prefix+"/studio",guestNote)).StatusCode==429 &&
+            stationMock.Inbox.Peek()==guestNote, "named guest messages and posting cooldown");
+        stationMock.Inbox.Delivered(guestNote);
+        stationMock.Update(withGuests with {GuestKey=PhoneServer.NewInvite()});
+        Check((int)(await client.GetAsync(prefix+"/state")).StatusCode==404, "replaced guest invitation stops working");
+    }
     var artifacts = new[] { Install.Ace, Install.Llama, Install.Uv, Install.Ffmpeg, Install.Gemma,
         Install.VcRuntime, Install.WebRuntime }.Concat(Install.VoxFiles).ToArray();
     Check(artifacts.Length == 14 && artifacts.All(f => new Uri(f.Url).Scheme == "https" && f.Size > 0 &&
@@ -699,6 +741,36 @@ try
     Check(extended.Data.All(sample => sample == 0), "completed narration cleared from memory");
     Check(!Directory.EnumerateFiles(temp.FullName, "*.wav").Any() && !Directory.Exists(Path.Combine(temp.FullName, "Announcements")),
         "no music or announcements archived after playback");
+    var voiceOnly = new Settings {KeepNarrator=true};
+    var musicOnly = new Settings {KeepMusic=true};
+    var exportDir = Path.Combine(temp.FullName, "Announcements");
+    try
+    {
+        Check(Recordings.Export(voiceOnly,early,music:wav)==null &&
+            Recordings.Export(musicOnly,early,speech:[.2f])==null &&
+            !Directory.Exists(exportDir) && !Directory.EnumerateFiles(temp.FullName,"*.wav").Any(),
+            "music and narrator exports are independently off");
+        Check(Recordings.Export(voiceOnly,early,speech:[0,.2f,-.2f,0],host:"Miles")==null &&
+            !Directory.EnumerateFiles(temp.FullName,"*.wav").Any(), "only the voice folder gets a recording");
+        using (var spokenWave = new WaveFileReader(Directory.GetFiles(exportDir,"*Miles*.wav").Single()))
+            Check(spokenWave.WaveFormat.Channels==1 && spokenWave.WaveFormat.SampleRate==48000 && spokenWave.SampleCount==4,"saved voice is mono PCM");
+        Check(Recordings.Export(musicOnly,early,music:wav)==null && Directory.GetFiles(exportDir,"*.wav").Length==1,
+            "music export preserves existing voice recordings");
+        using var songFile = new WaveFileReader(Directory.GetFiles(temp.FullName,"*.wav").Single());
+        Check(songFile.WaveFormat.Channels==2 && songFile.WaveFormat.BitsPerSample==24 &&
+            songFile.SampleCount==early.FramesForBars(early.Bars),"stereo export keeps sample-accurate endpoint");
+        Check(ApplyRemote(original with {KeepNarrator=true,KeepMusic=false},onPc,out var recording) == 200 &&
+            recording.KeepNarrator && !recording.KeepMusic, "private player can change each export switch");
+    }
+    finally
+    {
+        foreach (var path in temp.GetFiles("*.wav")) path.Delete();
+        if (Directory.Exists(exportDir))
+        {
+            foreach (var path in Directory.GetFiles(exportDir,"*.wav")) File.Delete(path);
+            Directory.Delete(exportDir,false);
+        }
+    }
     var inMemory = new Mixer();
     inMemory.Apply(initial with { PhoneEnabled = true });
     inMemory.Load(a);

@@ -99,6 +99,7 @@ public partial class Player : Window
         if (Station.Stopping || closing) return;
         try
         {
+            if (!phoneOnly) Station.Bus.HoldStation(false);
             if (device == null)
             {
                 device = new WaveOutEvent { DesiredLatency = 160, NumberOfBuffers = 4 };
@@ -142,11 +143,12 @@ public partial class Player : Window
     void Tick()
     {
         var state = Station.Bus.State;
-        bool playing = state.Now != null && (Station.Bus.PhoneListening || (!state.Paused && !Station.Bus.Muted));
+        bool playing = !Station.Bus.StationPaused && state.Now != null && (Station.Bus.PhoneListening || (!state.Paused && !Station.Bus.Muted));
         var interval = TimeSpan.FromMilliseconds(playing ? 41 : 250);
         if (timer.Interval != interval) timer.Interval = interval;
         Bars.Show(Station.Bus, playing);
-        visualWindow?.Push(Station.Options, Bars, playing && SystemParameters.ClientAreaAnimation);
+        visualWindow?.Push(Station.Options, Bars, playing && SystemParameters.ClientAreaAnimation,
+            state.Now?.Track.Bpm ?? 0, state.Frame / (double)Song.Hz, state.Now?.Scene ?? 0);
         if (!playing || ++lastUpdate % 4 == 0) RefreshUI();
     }
     static string Time(int n) => $"{n / 60:00}:{n % 60:00}";
@@ -177,13 +179,13 @@ public partial class Player : Window
         Duration.Text = song == null ? "" : "/ " + Time((int)song.Length);
         FormatText.Text = t == null ? "" : "48 kHz    Stereo";
         PlayState.Text = outputFailure ?? (Station.Stopping ? "Stopping" : !running ? "Ready" :
-            Station.Bus.PhoneListening ? (bus.Paused || Station.Bus.Muted ? "Phone live" : "PC + phone") :
+            Station.Bus.StationPaused ? "Paused" : Station.Bus.PhoneListening ? (bus.Paused || Station.Bus.Muted ? "Phone live" : "PC + phone") :
             bus.Paused ? "Paused" : Station.Bus.Muted ? "Muted" : song == null ? "Tuning in" : bus.Mixing ? "Crossfading" : bus.Waiting ? "Extending track" :
             bus.Skip ? "Next when ready" : "On air");
         PlayState.Foreground = (Brush)FindResource(outputFailure != null ? "Alert" : bus.Paused && !Station.Bus.PhoneListening ? "Amber" : "Mint");
         PlayState.ToolTip = PlayState.Text;
         string upcoming = next == null ? "" : s.Compact ? $"{next.Title} / {next.Genre}" : $"{next.Title}   /   {next.Genre}";
-        NextName.Text = Station.Fault ?? (next == null ? (running ? "Choosing next track" : "Press Play to start") :
+        NextName.Text = Station.Fault ?? Station.MusicSaveError ?? Station.VoiceSaveError ?? (next == null ? (running ? "Choosing next track" : "Press Play to start") :
             (bus.Next == null && Station.Status == "Writing a track" ? next.Genre : upcoming));
         NextName.ToolTip = NextName.Text;
         NextState.Text = Station.Stopping ? "Stopping" : running ? Station.QueueStatus :
@@ -207,7 +209,7 @@ public partial class Player : Window
         if (!Position.IsMouseCaptureWithin) Position.Value = song != null ? 1000d * bus.Frame / song.Frames : 0;
         adjusting = false;
         Position.IsEnabled = onAir && !bus.Mixing;
-        Pause.IsEnabled = running && !bus.Paused;
+        Pause.IsEnabled = running && !Station.Bus.StationPaused && (!bus.Paused || (Station.Options.GuestKey.Length > 0 && Station.Bus.PhoneListening));
         Skip.IsEnabled = onAir && !bus.Mixing && !bus.Skip;
         Stop.IsEnabled = running;
         Play.IsEnabled = !Station.Stopping;
@@ -243,7 +245,12 @@ public partial class Player : Window
         RefreshInbox();
     }
     void PlayClick(object sender, RoutedEventArgs e) => Begin();
-    void PauseClick(object sender, RoutedEventArgs e) { Station.Bus.Pause(true); RefreshUI(); }
+    void PauseClick(object sender, RoutedEventArgs e)
+    {
+        if (Station.Options.GuestKey.Length > 0) Station.Bus.HoldStation(true);
+        else Station.Bus.Pause(true);
+        RefreshUI();
+    }
     async void StopClick(object sender, RoutedEventArgs e)
     {
         if (Station.Stopping) return;
@@ -304,7 +311,7 @@ public partial class Player : Window
         }
         if (e.Key == Key.Space)
         {
-            if (Station.Running && !Station.Bus.State.Paused) PauseClick(sender, e); else Begin();
+            if (Pause.IsEnabled) PauseClick(sender, e); else Begin();
         }
         else if (e.Key == Key.N && Skip.IsEnabled) SkipClick(sender, e);
         else if (e.Key == Key.V) ToggleVisual(sender, e);

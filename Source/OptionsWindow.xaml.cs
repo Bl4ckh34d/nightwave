@@ -23,13 +23,18 @@ public partial class OptionsWindow : Window
         InitializeComponent();
         Height = Math.Min(Height, SystemParameters.WorkArea.Height - 16);
         EnableHost.IsChecked = current.Narrator;
+        KeepNarrator.IsChecked = current.KeepNarrator;
+        KeepMusic.IsChecked = current.KeepMusic;
         EnablePhone.IsChecked = current.PhoneEnabled;
+        invite = current.GuestKey;
+        EnableGuests.IsChecked = PhoneServer.ValidInvite(invite);
         Banter.IsChecked = current.ExplicitBanter;
         (current.Male ? Male : Female).IsChecked = true;
         (current.Seconds switch { 0 => RandomLength, 120 => Short, 210 => Long, 270 => Extended, _ => Normal }).IsChecked = true;
         (current.Mixed ? Mixed : Instrumental).IsChecked = true;
         BuildPresets(current.Visual);
-        Shuffle.IsChecked = current.VisualSeconds > 0;
+        Shuffle.IsChecked = current.VisualSeconds != 0;
+        BySong.IsChecked = current.VisualSeconds == VisualOptions.PerSong;
         rate = Array.IndexOf(VisualOptions.Intervals, current.VisualSeconds > 0 ? current.VisualSeconds : 30);
         ShowInterval();
         BuildGroups();
@@ -46,9 +51,11 @@ public partial class OptionsWindow : Window
     {
         using var stream = new MemoryStream(Local.Resource("visuals.jpg"));
         var sheet = BitmapFrame.Create(stream,BitmapCreateOptions.None,BitmapCacheOption.OnLoad);
+        using var other = new MemoryStream(Local.Resource("shaders.jpg"));
+        var shaders = BitmapFrame.Create(other,BitmapCreateOptions.None,BitmapCacheOption.OnLoad);
         for (int i = 0; i < VisualOptions.Names.Length; i++)
         {
-            var tile = new CroppedBitmap(sheet,new Int32Rect(i % 4 * 320 + 1, i / 4 * 180 + 1,318,178));
+            var tile = new CroppedBitmap(i < 24 ? sheet : shaders,new Int32Rect(i % 4 * 320 + 1, i % 24 / 4 * 180 + 1,318,178));
             var content = new StackPanel { Orientation = Orientation.Horizontal };
             content.Children.Add(new Image { Source = tile, Width = 56, Height = 31, Stretch = Stretch.UniformToFill });
             content.Children.Add(new TextBlock { Text = VisualOptions.Names[i], FontSize = 13,
@@ -65,9 +72,10 @@ public partial class OptionsWindow : Window
     void Longer(object sender, RoutedEventArgs e) { rate++; ShowInterval(); }
     void ShowInterval()
     {
-        Speed.Visibility = Shuffle.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        BySong.Visibility = Shuffle.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        Speed.Visibility = Shuffle.IsChecked == true && BySong.IsChecked != true ? Visibility.Visible : Visibility.Collapsed;
         Faster.IsEnabled = rate > 1;
-        Slower.IsEnabled = rate < VisualOptions.Intervals.Length - 1;
+        Slower.IsEnabled = rate < VisualOptions.Intervals.Length - 2;
         int seconds = VisualOptions.Intervals[rate];
         Interval.Text = seconds < 60 ? $"{seconds} sec" : $"{seconds/60} min";
     }
@@ -201,11 +209,33 @@ public partial class OptionsWindow : Window
         Link.Text = url ?? "No matching Tailscale route found";
         CopyLink.IsEnabled = url != null;
         Setup.Visibility = url == null ? Visibility.Visible : Visibility.Collapsed;
+        guestBase = await PhoneServer.FindLink(publicLink: true);
+        UpdateInvite();
+    }
+    string invite = "";
+    string? guestBase;
+    void UpdateInvite()
+    {
+        bool on = EnablePhone.IsChecked == true && EnableGuests.IsChecked == true;
+        if (on && !PhoneServer.ValidInvite(invite)) invite = PhoneServer.NewInvite();
+        GuestCopy.IsEnabled = on && guestBase != null;
+        RotateLink.IsEnabled = on;
+        GuestUrl.Text = !on ? "Guest access off" : guestBase == null ? "Set up Funnel below" : guestBase + "listen/" + invite + "/";
+        FunnelSetup.Visibility = on && guestBase == null ? Visibility.Visible : Visibility.Collapsed;
+    }
+    void GuestChanged(object sender, RoutedEventArgs e) => UpdateInvite();
+    void RotateClick(object sender, RoutedEventArgs e)
+    {
+        invite = PhoneServer.NewInvite();
+        UpdateInvite();
+        Feedback.Text = "Save to disconnect guests and replace the old link.";
     }
     void CopyClick(object sender, RoutedEventArgs e)
     {
-        try { Clipboard.SetText(Link.Text); Feedback.Text = "Link copied."; }
-        catch { Link.SelectAll(); Link.Focus(); Feedback.Text = "Press Ctrl+C to copy the selected link."; }
+        var field = sender == GuestCopy ? GuestUrl : Link;
+        try { Clipboard.SetText(field.Text); Feedback.Text = sender == GuestCopy && invite != Result.GuestKey ?
+            "Invite copied. Save to activate it." : "Link copied."; }
+        catch { field.SelectAll(); field.Focus(); Feedback.Text = "Press Ctrl+C to copy the selected link."; }
     }
     void SaveClick(object sender, RoutedEventArgs e)
     {
@@ -234,9 +264,11 @@ public partial class OptionsWindow : Window
             Genres = Pool,
             Mixed = Mixed.IsChecked == true,
             Visual = Presets.Children.OfType<RadioButton>().TakeWhile(r => r.IsChecked != true).Count(),
-            VisualSeconds = Shuffle.IsChecked == true ? VisualOptions.Intervals[rate] : 0,
+            VisualSeconds = Shuffle.IsChecked != true ? 0 : BySong.IsChecked == true ? VisualOptions.PerSong : VisualOptions.Intervals[rate],
             Narrator = EnableHost.IsChecked == true,
+            KeepNarrator = KeepNarrator.IsChecked == true, KeepMusic = KeepMusic.IsChecked == true,
             PhoneEnabled = EnablePhone.IsChecked == true,
+            GuestKey = EnableGuests.IsChecked == true && EnablePhone.IsChecked == true ? invite : "",
             ExplicitBanter = Banter.IsChecked == true,
             Male = Male.IsChecked == true,
             Seconds = RandomLength.IsChecked == true ? 0 : Short.IsChecked == true ? 120 : Long.IsChecked == true ? 210 : Extended.IsChecked == true ? 270 : 165
@@ -251,6 +283,7 @@ public partial class OptionsWindow : Window
         }
         catch (Exception err) { Feedback.Text = err.Message; }
     }
+    void SongsClick(object sender, RoutedEventArgs e) => App.Folder(Paths.Songs);
     void LogsClick(object sender, RoutedEventArgs e) => App.Folder(Paths.Data);
     void RunSetup(object sender, RoutedEventArgs e)
     {

@@ -7,7 +7,7 @@ using System.Windows.Input;
 
 namespace Nightwave;
 
-// Native, offscreen WPF review. No synthetic titles, timing or spectrum.
+// Offscreen WPF integration test with real playback code and a short in-memory test signal.
 static class Review
 {
     static void Capture(FrameworkElement root, string destination, double dpi = 96)
@@ -53,11 +53,15 @@ static class Review
             }
             VerifySize(285, 193);
             var radio = player.Station;
-            var library = Song.Library().Take(2).ToArray();
-            if (library.Length >= 2)
             {
-                var one = Song.Open(library[0].File, library[0].Track);
-                var two = Song.Open(library[1].File, library[1].Track);
+                var tone = new float[Song.Hz * 2 * 25];
+                for (int i = 0; i < tone.Length; i += 2)
+                {
+                    double t = i / (2d * Song.Hz);
+                    tone[i] = tone[i+1] = (float)(.37*Math.Sin(2*Math.PI*93*t)*Math.Exp(-6*(t%.5))+.09*Math.Sin(2*Math.PI*3800*t));
+                }
+                var one = new Song(new Tune("Signal One","Techno",120,"","",97), tone, "");
+                var two = new Song(new Tune("Signal Two","Trance",130,"","",99), tone, "");
                 radio.Bus.Load(one);
                 radio.Bus.Load(two);
                 radio.Bus.Seek(.44);
@@ -93,15 +97,15 @@ static class Review
                 Open(visual);
                 for (int step = 0; step < 100 && !visual.Ready; step++) await Task.Delay(100);
                 if (!visual.Ready) throw new Exception("WebView2 initialization");
-                for (int i = 0; i < 17; i++)
+                for (int i = 0; i < 30; i++)
                 {
                     radio.Bus.Read(pcm, 0, pcm.Length);
                     player.Bars.Show(radio.Bus, true);
-                    visual.Push(radio.Options with { Visual = 5, VisualSeconds = 0 }, player.Bars, true);
+                    visual.Push(radio.Options with { Visual = 47, VisualSeconds = 0 }, player.Bars, true, 120, radio.Bus.State.Frame / (double)Song.Hz);
                     await Task.Delay(43);
                 }
                 var view = JsonNode.Parse(await visual.Inspect())!.AsArray();
-                if (view[0]!.GetValue<int>() != 5 || view[1]!.GetValue<int>() != 0 ||
+                if (view[0]!.GetValue<int>() != 47 || view[1]!.GetValue<int>() != 0 ||
                     view[2]!.GetValue<double>() <= 0 || !view[3]!.GetValue<bool>()) throw new Exception("Native visual " + view.ToJsonString());
                 using (var target = File.Create(Path.Combine(destination, "native-visual.png"))) await visual.Capture(target);
                 visual.Close();
@@ -184,9 +188,19 @@ static class Review
             if (dialog.Female.IsChecked == true) throw new Exception("Voice group");
             dialog.VisualTab.IsChecked = true;
             await Task.Delay(90);
-            if (!dialog.VisualPage.IsVisible || dialog.Presets.Children.Count != 24 || dialog.Shuffle.IsChecked != true || dialog.Interval.Text != "30 sec")
+            if (!dialog.VisualPage.IsVisible || dialog.Presets.Children.Count != 48 || dialog.Shuffle.IsChecked != true || dialog.Interval.Text != "30 sec")
                 throw new Exception("Visual settings");
             Capture(dialog.ShellBoard, Path.Combine(destination, "visual-settings.png"));
+            dialog.VisualPage.ScrollToBottom();
+            await Task.Delay(80);
+            Capture(dialog.ShellBoard, Path.Combine(destination, "shader-settings.png"));
+            dialog.EnablePhone.IsChecked = true;
+            dialog.EnableGuests.IsChecked = true;
+            dialog.PhoneTab.IsChecked = true;
+            for (int wait = 0; wait < 50 && dialog.GuestUrl.Text.StartsWith("Checking"); wait++) await Task.Delay(110);
+            if (dialog.GuestCopy.IsEnabled && !dialog.GuestUrl.Text.Contains("/listen/")) throw new Exception("Guest invitation");
+            dialog.UpdateLayout();
+            Capture(dialog.ShellBoard, Path.Combine(destination, "phone-settings.png"));
             dialog.ModelsTab.IsChecked = true;
             await Task.Delay(70);
             Capture(dialog.ShellBoard, Path.Combine(destination, "models.png"));
@@ -200,15 +214,17 @@ static class Review
             {
                 saveTest.Male.IsChecked = true;
                 saveTest.Instrumental.IsChecked = true;
-                ((RadioButton)saveTest.Presets.Children[23]).IsChecked = true;
+                ((RadioButton)saveTest.Presets.Children[47]).IsChecked = true;
                 saveTest.Shuffle.IsChecked = false;
+                saveTest.KeepMusic.IsChecked = true;
+                saveTest.KeepNarrator.IsChecked = false;
                 saveTest.Banter.IsChecked = false;
                 saveTest.EnableHost.IsChecked = false;
                 saveTest.RandomLength.IsChecked = true;
                 saveTest.EnablePhone.IsChecked = true;
                 saveTest.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             };
-            if (saveTest.ShowDialog() != true || Settings.Load() is not { Visual: 23, VisualSeconds: 0, Mixed: false, Male: true, Narrator: false, ExplicitBanter: false, Seconds: 0, Compact: true, PhoneEnabled: true })
+            if (saveTest.ShowDialog() != true || Settings.Load() is not { KeepMusic: true, KeepNarrator: false, Visual: 47, VisualSeconds: 0, Mixed: false, Male: true, Narrator: false, ExplicitBanter: false, Seconds: 0, Compact: true, PhoneEnabled: true })
                 throw new Exception("Settings roundtrip");
             File.WriteAllText(Path.Combine(destination, "review.log"), "OK");
             Application.Current.Shutdown(0);

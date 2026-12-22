@@ -96,6 +96,11 @@ dd { margin: 0; overflow-wrap: anywhere; font-weight: 600 }
 .transport { display: grid; grid-template-columns: minmax(0,1fr) 56px; gap: 8px; align-items: center }
 .transport .key { min-height: 52px; color: var(--text); background: var(--steel) }
 .transport .key:disabled { background: var(--panel); color: var(--soft); box-shadow: none; cursor: default }
+body[data-guest] #settings, body[data-guest] #nextSong {
+    color: var(--soft); background: var(--panel); opacity: .54; box-shadow: none; cursor: not-allowed;
+}
+#stationHold { font-size: 14px; color: var(--phosphor); background: transparent; height: 44px; margin: 0 auto }
+#stationHold[hidden] { display:none }
 #settings { order: 1; width: 44px; flex-shrink: 0; margin: 0 }
 .key, form button {
     background: var(--panel); box-shadow: inset 0 1px var(--ridge);
@@ -149,10 +154,10 @@ details .length { margin: 0 }
 #speed[hidden] { display:none }
 #speed button { min-width:44px; font-size:18px; border:0; box-shadow:none }
 #interval { width:60px; text-align:center; color:var(--mint) }
-#shuffle { appearance:none; border:1px solid var(--ridge); width:36px; height:20px; border-radius:12px; background:var(--ink); cursor:pointer }
-#shuffle::before { content:""; display:block; width:14px; height:14px; margin:2px; border-radius:50%; background:var(--soft) }
-#shuffle:checked { border-color:var(--sweep); background:var(--off) }
-#shuffle:checked::before { transform:translateX(16px); background:var(--mint) }
+:is(#shuffle,#bySong) { appearance:none; border:1px solid var(--ridge); width:36px; height:20px; border-radius:12px; background:var(--ink); cursor:pointer }
+:is(#shuffle,#bySong)::before { content:""; display:block; width:14px; height:14px; margin:2px; border-radius:50%; background:var(--soft) }
+:is(#shuffle,#bySong):checked { border-color:var(--sweep); background:var(--off) }
+:is(#shuffle,#bySong):checked::before { transform:translateX(16px); background:var(--mint) }
 select { font: inherit; width: min(66%,208px) }
 input[type=search] { width: 100%; font: 16px var(--face); margin: 8px 0 }
 input[type=search]::placeholder { color: var(--soft) }
@@ -242,6 +247,7 @@ input[type=search]::placeholder { color: var(--soft) }
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 3H22V21H19Z M3 3V21L17 12Z"/></svg>
   </button>
   </div>
+  <button type="button" id="stationHold" hidden>Pause station</button>
   <p id="notice" role="alert"></p>
   <dl>
     <div><dt>Up next</dt><dd><span id="next">Waiting for playback</span><span id="detail"></span></dd></div>
@@ -286,9 +292,13 @@ input[type=search]::placeholder { color: var(--soft) }
             <option value="0">Random 2:00 to 10:00</option>
           </select>
         </label>
+        <div class="twins">
+          <label><input type="checkbox" id="keepNarrator">Keep narrator files</label>
+          <label><input type="checkbox" id="keepMusic">Keep music files</label>
+        </div>
         <details id="visualOptions">
           <summary>Visuals</summary>
-          <label class="length">Preset<select id="preset"></select></label>
+          <label class="length">Preset (48)<select id="preset"></select></label>
           <div class="shuffle-row">
             <label><input id="shuffle" role="switch" type="checkbox">Shuffle</label>
             <div id="speed">
@@ -297,6 +307,7 @@ input[type=search]::placeholder { color: var(--soft) }
               <button type="button" aria-label="Longer shuffle interval" id="slower">+</button>
             </div>
           </div>
+          <label id="bySongLabel"><input id="bySong" role="switch" type="checkbox">Change on new song</label>
         </details>
         <div class="pool">
           <div class="row"><strong>Random genre pool</strong><span id="count" aria-live="polite"></span></div>
@@ -329,11 +340,20 @@ input[type=search]::placeholder { color: var(--soft) }
 <script>
 'use strict';
 const byId = id => document.getElementById(id);
+const guest = document.body.hasAttribute('data-guest');
+if (guest) {
+    for (const id of ['settings','nextSong']) {
+        byId(id).disabled=true;
+        byId(id).title='Station controls are private';
+    }
+    byId('toggle').title='Play or pause on this device only';
+    byId('note').title='Name and message can appear on air';
+}
 const options = byId('options'), editor = byId('editor'), filter = byId('filter');
 let original, all = [], defaults = [], saving = false;
 const chosen = byId('chosen'), pageSize = 96;
 let matches = [], checked = new Set(), page = 0;
-const send = (path, body) => fetch(path, {
+const send = (path, body) => fetch(path.slice(1), {
     method:'POST', headers:{'Content-Type':'application/json','X-Nightwave':'settings'},
     body:JSON.stringify(body), signal:AbortSignal.timeout(12000)
 });
@@ -408,12 +428,13 @@ function selectMatches(add) {
 const rates = [15,30,60,120,300];
 let rate = 1;
 function showRate() {
-    byId('speed').hidden = !byId('shuffle').checked;
+    byId('bySongLabel').hidden = !byId('shuffle').checked;
+    byId('speed').hidden = !byId('shuffle').checked || byId('bySong').checked;
     byId('faster').disabled = rate === 0;
     byId('slower').disabled = rate === rates.length-1;
     byId('interval').value = rates[rate]<60 ? rates[rate]+' sec' : rates[rate]/60+' min';
 }
-byId('shuffle').onchange = showRate;
+byId('shuffle').onchange = byId('bySong').onchange = showRate;
 byId('faster').onclick = () => { rate--; showRate(); };
 byId('slower').onclick = () => { rate++; showRate(); };
 function fill(data) {
@@ -424,23 +445,27 @@ function fill(data) {
     byId('banter').checked = original.explicitBanter;
     byId(original.male ? 'miles' : 'mara').checked = true;
     byId('seconds').value = original.seconds;
+    byId('keepNarrator').checked = original.keepNarrator;
+    byId('keepMusic').checked = original.keepMusic;
     byId('mixed').value = original.mixed ? 'yes' : 'no';
     byId('preset').replaceChildren(...data.visuals.map((name,i) => new Option(name,i)));
     byId('preset').value = original.visual;
-    byId('shuffle').checked = original.visualSeconds > 0;
-    rate = Math.max(0,rates.indexOf(original.visualSeconds || 30));
+    byId('shuffle').checked = original.visualSeconds !== 0;
+    byId('bySong').checked = original.visualSeconds === -1;
+    rate = rates.indexOf(original.visualSeconds > 0 ? original.visualSeconds : 30);
     showRate();
     editor.disabled = false;
     select(original.genres);
     byId('scroll').scrollTop = 0;
 }
 async function loadOptions() {
+    if (guest) return;
     if (!options.open) options.showModal();
     haltMeter();
     editor.disabled = byId('save').disabled = byId('reload').hidden = true;
     byId('message').textContent = 'Loading settings…';
     try {
-        const response = await fetch('/settings',{cache:'no-store',signal:AbortSignal.timeout(6000)});
+        const response = await fetch('settings',{cache:'no-store',signal:AbortSignal.timeout(6000)});
         if (!response.ok) throw new Error();
         fill(await response.json());
     } catch {
@@ -463,7 +488,8 @@ byId('program').onsubmit = async event => {
     event.preventDefault();
     if (byId('save').disabled || saving) return;
     const after = {genres:selected(),narrator:byId('narrator').checked,male:byId('miles').checked,
-        mixed:byId('mixed').value === 'yes',visual:Number(byId('preset').value),visualSeconds:byId('shuffle').checked ? rates[rate] : 0,
+        keepNarrator:byId('keepNarrator').checked,keepMusic:byId('keepMusic').checked,
+        mixed:byId('mixed').value === 'yes',visual:Number(byId('preset').value),visualSeconds:byId('shuffle').checked ? (byId('bySong').checked ? -1 : rates[rate]) : 0,
         explicitBanter:byId('banter').checked,seconds:Number(byId('seconds').value)};
     saving = editor.disabled = byId('save').disabled = true;
     byId('message').textContent = 'Saving…';
@@ -476,7 +502,7 @@ byId('program').onsubmit = async event => {
         }
         if (!response.ok) throw new Error();
         options.close();
-        scene?.configure(after.visual,after.visualSeconds);
+        if (after.visualSeconds !== -1) scene?.configure(after.visual,after.visualSeconds);
         byId('notice').textContent = 'Station settings saved.';
         setTimeout(() => { if (byId('notice').textContent === 'Station settings saved.') byId('notice').textContent = ''; },2500);
         update();
@@ -518,6 +544,7 @@ byId('studio').onsubmit = async event => {
     inboxStatus();
     try {
         const result = await send('/studio',{text:note.value.trim(),name});
+        if (result.status === 429) { noteError = 'Please wait five seconds between studio messages.'; return; }
         if (!result.ok) throw new Error();
         note.value = '';
         note.blur();
@@ -549,9 +576,9 @@ tick(0);
 let active = false, attempt = 0, lastTitle = '', pending = false;
 // Anchor each track to the media clock. It stops during a rebuffer and keeps
 // time in the background without requiring more snapshots from the PC.
-let anchor = 0, trackLength = 0, clockTitle, shown = 0, clockTimer;
+let tempo = 120, anchor = 0, trackLength = 0, clockTitle, shown = 0, clockTimer;
 function localTime() {
-    if (document.hidden || !audible || player.paused) return;
+    if (document.hidden || !audible || player.paused || state.stationPaused) return;
     drawTime(player.currentTime + anchor);
 }
 function drawTime(value) {
@@ -565,8 +592,9 @@ function syncTime(s) {
     const offset = seconds - player.currentTime;
     // Correct on a change of track, a seek, or substantial drift. Leave
     // subsecond network jitter out of the display between those events.
-    if (!active || clockTitle !== s.title || trackLength !== s.length || Math.abs(offset-anchor) > 1.5)
+    if (!active || s.stationPaused || clockTitle !== s.title || trackLength !== s.length || Math.abs(offset-anchor) > 1.5)
         anchor = offset;
+    tempo = s.bpm || 120;
     clockTitle = s.title;
     trackLength = s.length || 0;
     drawTime(active ? player.currentTime + anchor : seconds);
@@ -601,7 +629,7 @@ document.addEventListener('keydown', e => {
 const meter = byId('spectrum').getContext('2d');
 const inks = ['--off','--sweep','--mint','--amber'].map(key => palette.getPropertyValue(key).trim());
 const bands = new Float32Array(31), peaks = new Float32Array(31), binEnds = new Uint16Array(31);
-const db = new Float32Array(1024), pcm = new Float32Array(2048), wave = new Float32Array(96);
+const rawBands = new Float32Array(31), db = new Float32Array(1024), pcm = new Float32Array(2048), wave = new Float32Array(96);
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 let audio, analyser, streamTap, elementTap, frame, lastFrame = 0, due = 0, audible = false;
 function drawBars() {
@@ -621,7 +649,8 @@ drawBars();
 function animate(now) {
     frame = requestAnimationFrame(animate);
     if (now < due) return;
-    due = Math.max(now, due + 41);
+    const cadence = scene?.scene >= 24 ? (matchMedia('(pointer:coarse)').matches ? 1000/30 : 1000/60) : 41;
+    due = Math.max(now, due + cadence);
     const dt = lastFrame ? Math.min(6,(now-lastFrame)/41) : 1;
     lastFrame = now;
     analyser.getFloatFrequencyData(db);
@@ -631,6 +660,7 @@ function animate(now) {
         while (start < binEnds[i]) power += 10**(db[start++]/10);
         // Compensate the MP3 headroom and the analyser's Blackman window.
         const value = Math.max(0,Math.min(10,(10*Math.log10(power+1e-10)+68.4)/4.5));
+        rawBands[i] = value;
         bands[i] = Math.max(value,bands[i]-.76*dt);
         peaks[i] = Math.max(bands[i],peaks[i]-.3*dt);
     }
@@ -638,7 +668,7 @@ function animate(now) {
     if (scene) {
         analyser.getFloatTimeDomainData(pcm);
         for (let i=0;i<wave.length;i++) wave[i] = pcm[i*8];
-        scene.frame(bands,wave,now);
+        scene.frame(rawBands,wave,now,tempo,Math.max(0,player.currentTime+anchor));
     }
 }
 function haltMeter() {
@@ -727,21 +757,23 @@ async function play() {
     byId('notice').textContent = '';
     paint('Connecting…');
     enableMeter();
-    player.src = '/live.mp3?t=' + Date.now();
+    player.src = 'live.mp3?t=' + Date.now();
     try {
         await player.play();
         if (mine === attempt) update();
     } catch {
-        if (mine === attempt) stop('Check Nightwave on the PC and your Tailscale connection, then tap Play.');
+        if (mine === attempt) stop(guest ? 'Station unavailable. Try Play again shortly.' : 'Check Nightwave on the PC and your Tailscale connection, then tap Play.');
     }
 }
 byId('toggle').onclick = () => active ? stop() : play();
 let moving = false, state = {};
 function controls() {
-    byId('nextSong').disabled = moving || !state.canSkip;
+    byId('nextSong').disabled = guest || moving || !state.canSkip;
+    byId('stationHold').hidden = guest || !(state.shared || state.stationPaused);
+    byId('stationHold').textContent = state.stationPaused ? 'Resume station' : 'Pause station';
 }
 async function move() {
-    if (moving) return;
+    if (guest || moving) return;
     moving = true;
     controls();
     try {
@@ -754,23 +786,34 @@ async function move() {
     finally { moving = false; controls(); }
 }
 byId('nextSong').onclick = () => move();
+byId('stationHold').onclick = async () => {
+    if (guest) return;
+    const control=byId('stationHold');
+    control.disabled=true;
+    try {
+        const response=await send('/station',{direction:state.stationPaused?'resume':'pause'});
+        if (!response.ok) throw new Error();
+        await update();
+    } catch { byId('notice').textContent = 'Could not change station playback.'; }
+    finally { control.disabled=false; }
+};
 player.onplaying = () => { if (active) { audible = true; paint('On air'); startMeter(); } };
 player.onwaiting = () => { if (active) { audible = false; haltMeter(); paint('Buffering…'); } };
 player.onpause = () => { if (player.paused) stop(); };
 player.onended = () => stop('Stream ended. Tap Play to reconnect.');
-player.onerror = () => { if (player.error) stop('Cannot reach the stream. Check the PC and Tailscale, then tap Play.'); };
+player.onerror = () => { if (player.error) stop(guest ? 'Station unavailable. Try Play again shortly.' : 'Cannot reach the stream. Check the PC and Tailscale, then tap Play.'); };
 window.addEventListener('pagehide', () => stop());
 if (session) {
     session.setActionHandler('play', play);
     session.setActionHandler('pause', () => stop());
     session.setActionHandler('stop', () => stop());
-    session.setActionHandler('nexttrack', () => { if (state.canSkip) move(); });
+    if (!guest) session.setActionHandler('nexttrack', () => { if (state.canSkip) move(); });
 }
 async function update() {
     if (pending) return;
     pending = true;
     try {
-        const response = await fetch('/state', {cache: 'no-store', signal: AbortSignal.timeout(6000)});
+        const response = await fetch('state', {cache: 'no-store', signal: AbortSignal.timeout(6000)});
         if (!response.ok) throw new Error();
         const s = await response.json();
         state = s;
@@ -792,7 +835,8 @@ async function update() {
         byId('next').textContent = s.next || (s.live ? 'Choosing a track' : 'Waiting for playback');
         byId('detail').textContent = s.next ? [s.nextGenre,s.status].filter(Boolean).join(' / ') : '';
         byId('host').textContent = s.host ? s.host + (s.speaking ? ' on air' : '') : 'Off';
-        if (active && !s.length) paint(s.status);
+        if (s.stationPaused) paint('Station paused');
+        else if (active && !s.length) paint(s.status);
         else if (active && player.readyState >= 3) paint('On air');
         else if (!active && byId('status').textContent === 'Offline') paint('Ready');
         if (session && 'MediaMetadata' in window && title !== lastTitle) {

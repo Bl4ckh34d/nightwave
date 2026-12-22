@@ -7,7 +7,7 @@ internal record Announcement(int From, int To, string Host, float[] Data, bool E
     public const int MaxSeconds = 60;
 }
 internal record View(Song? Now, Song? Next, int Frame, bool Paused, bool Mixing, bool Waiting, bool Skip, string? Speaking, bool HasBreak);
-internal record PhoneBlock(byte[] Audio, Tune Track, int Frame, int Duration, string? Speaker);
+internal record PhoneBlock(byte[] Audio, Tune Track, int Frame, int Duration, string? Speaker, int Scene);
 internal readonly record struct ProgramQueue(Song? Now, Song? Next, Song? Second, bool HasBreak, bool HasSecondBreak)
 {
     public int Count => Second != null ? 2 : Next != null ? 1 : 0;
@@ -19,6 +19,20 @@ internal sealed class Mixer : ISampleProvider
 {
     const int Hz = Song.Hz;
     readonly object gate = new();
+    // One preallocated shuffle bag per station. Stamp the incoming song once.
+    // A late join, seek or reopening the visual window uses the same scene.
+    readonly int[] scenes = Enumerable.Range(0, VisualOptions.Names.Length).ToArray();
+    int remaining, previousScene = -1;
+    internal int NextScene()
+    {
+        if (remaining == 0)
+        {
+            Random.Shared.Shuffle(scenes);
+            remaining = scenes.Length;
+            if (scenes[^1] == previousScene) (scenes[0], scenes[^1]) = (scenes[^1], scenes[0]);
+        }
+        return previousScene = scenes[--remaining];
+    }
     // Keep the time-shifted part of the mix in RAM. While the phone is paused
     // its unheard tail stays here. Each client only enqueues immutable blocks.
     public const int PhoneLeadSeconds = 6;
@@ -41,7 +55,13 @@ internal sealed class Mixer : ISampleProvider
     }
     public bool PhoneListening { get { lock (gate) return listeners != null; } }
     TaskCompletionSource? audience;
-    bool Listening => listeners != null || (!paused && target > 0);
+    bool held;
+    public bool StationPaused { get { lock (gate) return held; } }
+    public void HoldStation(bool value)
+    {
+        lock (gate) { held = value; SignalAudience(); }
+    }
+    bool Listening => !held && (listeners != null || (!paused && target > 0));
     public Task WaitForAudience(CancellationToken ct)
     {
         lock (gate)
@@ -178,7 +198,7 @@ internal sealed class Mixer : ISampleProvider
             Release(ref live);
             Release(ref pending);
             frame = lastFrame = elapsed = fadeLength = 0;
-            paused = waiting = skip = false;
+            held = paused = waiting = skip = false;
             Array.Clear(tap);
             ForgetHistory();
         }
@@ -197,7 +217,7 @@ internal sealed class Mixer : ISampleProvider
             if (queue.Second != null || queue.Tail != after) return false;
             if (now == null)
             {
-                now = song; intro = 1200; frame = 0;
+                now = song; now.Scene = NextScene(); intro = 1200; frame = 0;
             }
             else if (queue.Next != null) second = song;
             else next = song;
@@ -255,6 +275,7 @@ internal sealed class Mixer : ISampleProvider
         else
         {
             now = next!;
+            now.Scene = NextScene();
             next = null;
             frame = 0;
             if (!narrator || (!explicitBanter && pending?.ExplicitBanter == true)) Release(ref pending);
@@ -286,7 +307,7 @@ internal sealed class Mixer : ISampleProvider
             // Freeze both decks and their queued transitions without a listener.
             var phone = listeners;
             bool desktop = !paused && target > 0;
-            if ((!desktop && phone == null) || now == null)
+            if (held || (!desktop && phone == null) || now == null)
             {
                 Array.Clear(buffer, offset, count);
                 phone?.Invoke(new byte[count * sizeof(float)]);
@@ -295,7 +316,7 @@ internal sealed class Mixer : ISampleProvider
             var block = phone == null && !keepHistory ? null : new byte[count * sizeof(float)];
             if (keepHistory)
             {
-                history.Enqueue(new(block!, now.Track, frame, (int)now.Length, live?.Host));
+                history.Enqueue(new(block!, now.Track, frame, (int)now.Length, live?.Host, now.Scene));
                 heldBytes += block!.Length;
                 const int budget = Hz * PhoneLeadSeconds * 2 * sizeof(float);
                 while (history.Count > 1 && heldBytes - history.Peek().Audio.Length >= budget)
