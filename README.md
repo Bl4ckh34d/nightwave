@@ -2,7 +2,7 @@
 
 Nightwave is a private radio station for Windows. Your PC writes and plays new music, with English commentary from Mara or Miles. Listen at your desk or tune in from a phone over Tailscale.
 
-**By default, songs and announcements stay in memory during playback.** Nightwave prepares up to two tracks ahead and releases audio after use. Pausing holds your place. Stopping the station or closing the player clears the queue. The next session starts with a newly generated track. Older recordings from previous versions are left untouched.
+**By default, songs and announcements stay in memory during playback.** Nightwave prepares up to two tracks ahead and keeps the last ten songs as MP3s in memory. Pausing holds your place. Stopping the station or closing the player clears the queue and playlist. The next session starts with a newly generated track. Older recordings from previous versions are left untouched.
 
 ![Nightwave desktop player](docs/player.png)
 
@@ -24,6 +24,14 @@ Automatic setup targets Windows x64 with a [supported NVIDIA GPU and working dri
 - **Mixed** is the default. Each unprompted track has an even chance of singing. The local language model can write original verses and choruses and suggest a language, voice and delivery. [ACE Music](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/v0.1.2/docs/PROMPTING.md) renders the performance. **Instrumental only** takes priority over requests for singing.
 - **Random 2:00–10:00** chooses a whole number of bars in that range. Fixed lengths round to a bar boundary at the planned tempo and meter. The generated performance can drift from the plan.
 - **Enable narrator** and **Explicit banter** control the hosts separately from song vocals. Mara and Miles answer in English and can talk about the genre, instruments and change of pace. They use production notes. The music director sees up to five recent ideas to help vary the songs.
+
+### Playlist and downloads
+
+Open **Playlist** using the list icon beside the download arrow on either player. **Now playing** follows the song you hear, including the phone buffer. **Up next** lists new tracks in broadcast order. **Recently played** holds the last ten, newest first. The playlist updates as the station plays.
+
+Use **Download current song** to save the live title, or the arrow beside any finished track to save that song. The desktop opens a save dialog. The web player downloads to your device. You get the full 48 kHz stereo MP3 at 320 kbps, including sung vocals, without the host or crossfade. Downloading leaves the station and queue alone. It works with both recording switches off. An MP3 takes about 2.4 MB per minute. **Encoding** means FFmpeg is preparing it.
+
+![Nightwave playlist and song downloads](docs/playlist.png)
 
 ### Save recordings on this PC
 
@@ -68,7 +76,7 @@ Anyone who can reach that private address can listen, send messages, skip tracks
 
 ### Invite friends outside Tailscale
 
-Use the separate guest port. Keep the player on **17864** private. Anyone with the full invitation URL can listen and send requests, including names that can be heard and displayed on air. Guests have local Play and Pause. Skip and settings are disabled, and the guest service has no routes for station control.
+Use the separate guest port. Keep the player on **17864** private. Anyone with the full invitation URL can listen, download completed songs in the live playlist and send requests, including names that can be heard and displayed on air. The guest player has no access to saved folders or separate voice recordings. Guests have local Play and Pause. Skip and settings are disabled, and the guest service has no routes for station control.
 
 1. Enable the phone player. Review `tailscale serve status` and make sure port 10000 is free. Set up [Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel) for **17865**. Follow the one-time account approval if prompted.
 
@@ -88,6 +96,8 @@ Guest posts share a five-second cooldown and the station's eight-message queue. 
 | Space | Play or pause |
 | Home | Restart the current song |
 | N | Crossfade to the next song when ready |
+| L | Open or close the playlist |
+| Ctrl+S | Download the current song |
 | V | Open or close the desktop visualizer |
 | M | Mute or restore the PC volume |
 | Ctrl+D | Switch between compact and full size, also available by double-clicking the title bar |
@@ -95,7 +105,7 @@ Guest posts share a five-second cooldown and the station's eight-message queue. 
 | Enter or Esc in the message field | Send or return to playback shortcuts |
 | Ctrl+, | Open settings |
 
-The position bar seeks within the current track for everyone. **Next** is available on both players. There is no playback history. **Stop** ends all streams and cancels production. Closing the player saves its volume and size.
+The position bar seeks within the current track for everyone. **Next** is available on both players. The playlist lets you download recent songs without rewinding the broadcast. **Stop** ends all streams and cancels production. Closing the player saves its volume and size.
 
 - **1 ready** means the next track is waiting. **2 ready** means production is idle until a slot opens. When everyone pauses, work already in progress may finish. Production resumes as listeners return and slots open.
 - The mixer lowers the music during announcements. Late speech gives way to a music-only crossfade. If a track is late, a section of the current song loops with a short crossfade.
@@ -122,9 +132,10 @@ On Windows x64, install the .NET 8 SDK and run `./build.ps1` from the checkout. 
 dotnet run --project Tests/Checks.csproj -c Release
 python -B Tests/voice_levels.py
 python -B Tests/phone_spectrum.py
+python -B Tests/playlist.py
 ```
 
-The optional audio test needs NumPy. The browser test uses FFmpeg, Python Playwright and Chromium with a synthetic MP3. The following optional checks use installed engines. The last two generate real music.
+The optional audio test needs NumPy. The browser tests use FFmpeg, Python Playwright and Chromium. The playlist test also uses FFprobe. It runs two temporary loopback players with synthetic audio, downloads the tracks and checks their names, sample rates, channel counts and bitrates. The following optional checks use installed engines. The last two generate real music.
 
 ```powershell
 dotnet run --project Tests/Checks.csproj -- --setup-check

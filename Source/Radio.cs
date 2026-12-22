@@ -135,7 +135,7 @@ internal sealed class Radio
             CancellationTokenSource? voice = null;
             (string Host, bool Explicit)? attempted = null;
             Tune? plan = null;
-            var rendering = Render(draft, p => Volatile.Write(ref plan, p), job.Token);
+            var rendering = Render(draft, p => Volatile.Write(ref plan, p), job.Token, ct);
             Song? rendered = null;
             try
             {
@@ -227,7 +227,7 @@ internal sealed class Radio
         catch (OperationCanceledException) { }
     }
 
-    async Task<Song> Render(Tune draft, Action<Tune> planned, CancellationToken token)
+    async Task<Song> Render(Tune draft, Action<Tune> planned, CancellationToken token, CancellationToken stationStop)
     {
         var clock = Stopwatch.StartNew();
         Status = "Writing a track";
@@ -240,8 +240,16 @@ internal sealed class Radio
         }
         token.ThrowIfCancellationRequested();
         Upcoming = draft;
-        var song = await Ace.Create(draft, s => Status = s, planned, token,
-            (t, bytes) => MusicSaveError = Recordings.Export(Options,t,music:bytes));
+        byte[]? master = null;
+        var song = await Ace.Create(draft, s => Status = s, planned, token, (t, bytes) =>
+        {
+            master = bytes;
+            MusicSaveError = Recordings.Export(Options,t,music:bytes);
+        });
+        // The generation job ends when the song is queued. Encoding can finish
+        // afterwards, but stopping the station also stops its encoder.
+        if (master != null && !token.IsCancellationRequested)
+            _ = song.Download.Encode(master, stationStop);
         Paths.Log($"Complete including design {clock.Elapsed.TotalSeconds:F1}s");
         return song;
     }

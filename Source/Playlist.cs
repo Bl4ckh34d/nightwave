@@ -1,0 +1,84 @@
+namespace Nightwave;
+
+// The playlist never owns an audio deck, a listener message or a source file path.
+// Only this projection crosses the HTTP boundary.
+internal sealed record PlaylistRow(string Section, string Title, string Genre, int Bpm, int Length,
+    Guid? Id, string Status)
+{
+    internal static PlaylistRow Draft(Tune tune) =>
+        new("Up next", tune.Title, tune.Genre, tune.Bpm, 0, null, "Generating");
+}
+
+// One compressed copy per completed song, shared by the desktop and all phones.
+// Retiring a deck can free its large float buffer independently of this entry.
+internal sealed class TrackFile
+{
+    internal readonly Guid Id = Guid.NewGuid();
+    internal readonly string Title, Genre;
+    internal readonly int Bpm, Length;
+    internal string Name => "Nightwave - " + SafeTitle(Title) + ".mp3";
+    volatile byte[]? audio;
+    volatile bool failed;
+    internal byte[]? Audio => audio;
+    internal string Status => audio != null ? "Ready" : failed ? "Unavailable" : "Encoding";
+
+    internal TrackFile(Tune track, int length)
+    {
+        Title = track.Title;
+        Genre = track.Genre;
+        Bpm = track.Bpm;
+        Length = length;
+    }
+
+    internal PlaylistRow Row(string section) => new(section, Title, Genre, Bpm, Length, Id, Status);
+
+    static string SafeTitle(string title)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var clean = string.Concat(title.Select(c => invalid.Contains(c) || char.IsControl(c) ||
+            char.GetUnicodeCategory(c) == UnicodeCategory.Format ? '_' : c)).Trim(' ', '.');
+        return clean.Length == 0 ? "Track" : clean;
+    }
+
+    // The input is the finished stereo WAV, before deck gain, crossfades or speech.
+    // Drain both output pipes while writing. Never wait for FFmpeg on the mixer thread.
+    internal async Task Encode(byte[] wave, CancellationToken stop)
+    {
+        try
+        {
+            stop.ThrowIfCancellationRequested();
+            var encoder = PhoneServer.FindEncoder(Paths.Models.Ffmpeg) ?? throw new FileNotFoundException("FFmpeg unavailable");
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
+            timeout.CancelAfter(TimeSpan.FromMinutes(2));
+            var ct = timeout.Token;
+            using var process = Local.Start(encoder, "-hide_banner", "-nostdin", "-loglevel", "error",
+                "-f", "wav", "-i", "pipe:0", "-map_metadata", "-1", "-metadata", "artist=Nightwave",
+                "-metadata", "title=" + Title, "-metadata", "genre=" + Genre, "-metadata", "TBPM=" + Bpm,
+                "-c:a", "libmp3lame", "-b:a", "320k", "-ar", "48000", "-ac", "2", "-write_xing", "0",
+                "-f", "mp3", "pipe:1");
+            using var cancel = ct.Register(() => Local.End(process));
+            try
+            {
+                using var output = new MemoryStream((Length + 1) * 40000 + 8192);
+                var copy = process.StandardOutput.BaseStream.CopyToAsync(output, ct);
+                var errors = process.StandardError.ReadToEndAsync(ct);
+                async Task Feed()
+                {
+                    await using var input = process.StandardInput.BaseStream;
+                    await input.WriteAsync(wave, ct);
+                }
+                await Task.WhenAll(Feed(), copy, errors, process.WaitForExitAsync(ct));
+                if (process.ExitCode != 0 || output.Length < Math.Max(1, Length) * 40000L)
+                    throw new IOException("MP3 encoding failed. " + Local.Tail(await errors));
+                ct.ThrowIfCancellationRequested();
+                audio = output.ToArray();
+            }
+            finally { Local.End(process); }
+        }
+        catch (Exception e)
+        {
+            failed = true;
+            if (!stop.IsCancellationRequested) Paths.Log("Song download " + e.Message);
+        }
+    }
+}

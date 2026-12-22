@@ -8,6 +8,54 @@ static void Check(bool condition, string label)
     Console.WriteLine("PASS " + label);
 }
 
+if (args is ["--playlist-server"])
+{
+    // Short-lived, loopback-only fixture for the mobile download test. No real inbox or station.
+    var previewFolder = Directory.CreateTempSubdirectory("Nightwave-Playlist-");
+    try
+    {
+        Paths.Data = previewFolder.FullName;
+        string key = PhoneServer.NewInvite();
+        var mock = new Radio(new Settings { PhoneEnabled = true, GuestKey = key });
+        var http = new PhoneServer(mock, () => Task.FromResult(false), _ => Task.FromResult(409));
+        var sine = new float[Song.Hz * 2 * 25];
+        for (int i = 0; i < sine.Length; i += 2)
+        {
+            sine[i] = .3f * MathF.Sin(MathF.PI * 220 * i / Song.Hz);
+            sine[i+1] = .3f * MathF.Sin(MathF.PI * 440 * i / Song.Hz);
+        }
+        using var stream = new MemoryStream();
+        using (var wave = new WaveFileWriter(stream, new WaveFormat(Song.Hz, 24, 2)))
+            wave.WriteSamples(sine, 0, sine.Length);
+        var data = stream.ToArray();
+        async Task Add(string title, string style, int bpm, int id)
+        {
+            var tone = new Song(new Tune(title, style, bpm, "", "Internal production notes", id), sine, "");
+            await tone.Download.Encode(data, CancellationToken.None);
+            if (tone.Download.Audio == null) throw new Exception("Check FFmpeg and libmp3lame");
+            mock.Bus.Load(tone);
+        }
+        await Add("Night Lines", "Trance", 138, 1);
+        await Add("Phosphor / Échos", "Electro", 129, 2);
+        mock.Bus.Skip();
+        var samples = new float[Song.Hz * 2];
+        for (int i = 0; i < 9; i++) mock.Bus.Read(samples, 0, samples.Length);
+        await Add("Still Orbit", "Space Ambient", 78, 3);
+        await Add("Low Pressure", "Drum & Bass", 174, 4);
+        await using var ownerApp = await http.StartWeb(0, null);
+        await using var guestApp = await http.StartWeb(0, key);
+        Console.WriteLine(ownerApp.Urls.Single() + "/");
+        Console.WriteLine(guestApp.Urls.Single() + "/listen/" + key + "/");
+        await Console.In.ReadLineAsync().WaitAsync(TimeSpan.FromMinutes(2));
+    }
+    finally
+    {
+        if (File.Exists(Path.Combine(previewFolder.FullName, "station.log"))) File.Delete(Path.Combine(previewFolder.FullName, "station.log"));
+        previewFolder.Delete(false);
+    }
+    return;
+}
+
 if (args is ["--compare-hosts", _, ..])
 {
     // Override the model for this check only. Use the normal station prompt,
@@ -574,13 +622,95 @@ try
         Check((await client.PostAsJsonAsync(owner+"/station",new TrackCommand("pause"))).IsSuccessStatusCode &&
             stationMock.Bus.StationPaused && (await client.PostAsJsonAsync(owner+"/station",new TrackCommand("resume"))).IsSuccessStatusCode &&
             !stationMock.Bus.StationPaused, "station pause and resume through the private player");
+        var stationBus = stationMock.Bus;
+        var special = new Song(one.Track with { Title = "Tape: Side / A?", Prompt = "Never publish this prompt" },
+            one.Pcm, "hidden-local-path.wav");
+        stationBus.Load(special);
+        stationBus.Load(two);
+        stationBus.Load(third);
+        Check(stationBus.Playlist(null).Select(x => x.Section).SequenceEqual(new[] {"Now playing", "Up next", "Up next"}) &&
+            stationBus.Playlist(null).Select(x => x.Id).Distinct().Count() == 3, "playlist keeps queue order and unique download IDs");
+        var publicRows = await client.GetStringAsync(prefix + "/state?playlist=1");
+        var items = JsonNode.Parse(publicRows)!["playlist"]!.AsArray();
+        Check(items.Count == 3 && items[0]!["title"]!.ToString() == special.Track.Title &&
+            !publicRows.Contains("Never publish") && !publicRows.Contains("hidden-local") &&
+            !publicRows.Contains(invitation) && visitorState["playlist"] == null,
+            "playlist metadata only on demand, with no prompt, path, invitation or PCM");
+        string pathToFile = "/download/" + special.Download.Id;
+        Check((int)(await client.GetAsync(prefix + pathToFile)).StatusCode == 404 &&
+            (int)(await client.GetAsync(prefix + "/download/settings.json")).StatusCode == 404 &&
+            (int)(await client.GetAsync(open + pathToFile)).StatusCode == 404,
+            "downloads require a valid invitation and a ready playlist track");
+        if (PhoneServer.FindEncoder(Paths.Models.Ffmpeg) != null)
+        {
+            // Use the same in-memory ACE-style stereo wave used by the bar tests.
+            var song = Song.FromWave(wav, early with { Title = special.Track.Title });
+            await song.Download.Encode(wav, CancellationToken.None);
+            if (song.Download.Audio == null) throw new Exception("Could not encode test song");
+            var file = song.Download.Audio;
+            Check(file.Length >= (int)song.Length * 40000 && file.Length < (song.Length + 1) * 40000 &&
+                Encoding.ASCII.GetString(file, 0, 3) == "ID3" && !Directory.EnumerateFiles(temp.FullName, "*.mp3").Any(),
+                "full stereo song at 320 kbps with ID3 metadata and no MP3 archive");
+            stationBus.Clear();
+            stationBus.Load(song);
+            stationBus.Load(two);
+            stationBus.Load(third);
+            pathToFile = "/download/" + song.Download.Id;
+            using var fromGuest = await client.GetAsync(prefix + pathToFile);
+            Check(fromGuest.IsSuccessStatusCode && fromGuest.Content.Headers.ContentType?.MediaType == "audio/mpeg" &&
+                fromGuest.Content.Headers.ContentDisposition?.DispositionType == "attachment" &&
+                fromGuest.Content.Headers.ContentDisposition.FileNameStar == "Nightwave - Tape_ Side _ A_.mp3" &&
+                (await fromGuest.Content.ReadAsByteArrayAsync()).SequenceEqual(file) && !stationBus.PhoneListening,
+                "invite downloads the exact song with a safe name without waking playback");
+            using var range = new HttpRequestMessage(HttpMethod.Get, owner + pathToFile);
+            range.Headers.Range = new(35, 134);
+            using var segment = await client.SendAsync(range);
+            Check((int)segment.StatusCode == 206 && (await segment.Content.ReadAsByteArrayAsync()).SequenceEqual(file.Skip(35).Take(100)),
+                "private player resumes interrupted downloads");
+            stationBus.Read(audio, 0, audio.Length);
+            stationBus.Skip();
+            stationBus.Read(audio, 0, audio.Length);
+            var shifted = JsonNode.Parse(await client.GetStringAsync(prefix + "/state?playlist=1"))!;
+            Check(stationBus.State.Now == two && shifted["trackId"]!.GetValue<Guid>() == song.Download.Id &&
+                shifted["playlist"]![0]!["id"]!.GetValue<Guid>() == song.Download.Id &&
+                shifted["playlist"]![1]!["id"]!.GetValue<Guid>() == two.Download.Id,
+                "phone download follows the delayed mix through a crossfade");
+            for (int n = 0; n < 7; n++) stationBus.Read(audio, 0, audio.Length);
+            Check(stationBus.Playlist(null).Last().Id == song.Download.Id &&
+                (await client.GetByteArrayAsync(prefix + pathToFile)).SequenceEqual(file),
+                "recent download survives source deck retirement");
+        }
+        stationBus.Clear();
+        Check((int)(await client.GetAsync(prefix + pathToFile)).StatusCode == 404 && stationBus.Playlist(null).Length == 0,
+            "stop invalidates playlist downloads");
+        stationBus.Load(one);
+        for (int i = 1; i <= 12; i++)
+        {
+            stationBus.Load(new Song(one.Track with { Title = "Take " + i }, one.Pcm, ""));
+            stationBus.Skip();
+            for (int j = 0; j < 3; j++) stationBus.Read(audio, 0, audio.Length);
+        }
+        var heardAtPhone = stationBus.Playlist(null, stationBus.PhoneHead!.Download);
+        Check(heardAtPhone.Count(x => x.Section == "Recently played") == 10 &&
+            heardAtPhone[0].Title == "Take 10" && heardAtPhone[^1].Id == one.Download.Id &&
+            stationBus.FindTrack(one.Download.Id) != null, "ten phone downloads survive back-to-back skips during buffering");
+        for (int n = 0; n < 7; n++) stationBus.Read(audio, 0, audio.Length);
+        var lastTen = stationBus.Playlist(two.Track);
+        Check(lastTen.Length == 12 && lastTen[0].Title == "Take 12" && lastTen[1].Status == "Generating" &&
+            lastTen[2].Title == "Take 11" && lastTen[^1].Title == "Take 2" && stationBus.FindTrack(one.Download.Id) == null,
+            "exactly ten recent songs, newest first, even with duplicate seeds");
+        stationBus.Seek(1);
+        for (int i = 0; i < 5; i++) stationBus.Read(audio, 0, audio.Length);
+        Check(stationBus.Playlist(two.Track).SequenceEqual(lastTen), "late-song loop never adds fake playlist entries");
+        stationBus.Clear();
         var guestNote=new StudioMessage("Play liquid DnB","Sam");
         Check((await client.PostAsJsonAsync(prefix+"/studio",guestNote)).IsSuccessStatusCode &&
             (int)(await client.PostAsJsonAsync(prefix+"/studio",guestNote)).StatusCode==429 &&
             stationMock.Inbox.Peek()==guestNote, "named guest messages and posting cooldown");
         stationMock.Inbox.Delivered(guestNote);
         stationMock.Update(withGuests with {GuestKey=PhoneServer.NewInvite()});
-        Check((int)(await client.GetAsync(prefix+"/state")).StatusCode==404, "replaced guest invitation stops working");
+        Check((int)(await client.GetAsync(prefix+"/state")).StatusCode==404 &&
+            (int)(await client.GetAsync(prefix+pathToFile)).StatusCode==404, "replaced guest invitation stops working");
     }
     var artifacts = new[] { Install.Ace, Install.Llama, Install.Uv, Install.Ffmpeg, Install.Gemma,
         Install.VcRuntime, Install.WebRuntime }.Concat(Install.VoxFiles).ToArray();
@@ -788,7 +918,7 @@ finally
     if (File.Exists(Paths.SettingsFile)) File.Delete(Paths.SettingsFile);
     var inboxPath = Path.Combine(temp.FullName, "inbox.json");
     if (File.Exists(inboxPath)) File.Delete(inboxPath);
-    foreach (string leaf in new[] {"fixture.bin","fixture.bin.nightwave-part"})
+    foreach (string leaf in new[] {"fixture.bin","fixture.bin.nightwave-part","station.log"})
     {
         var path = Path.Combine(temp.FullName,leaf);
         if (File.Exists(path)) File.Delete(path);

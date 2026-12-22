@@ -19,40 +19,7 @@
         </ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
-    <Style TargetType="ScrollBar">
-      <Setter Property="Width" Value="13"/>
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="ScrollBar">
-            <Border Background="{StaticResource Ink}" CornerRadius="2" Margin="1,2">
-              <Track x:Name="PART_Track" IsDirectionReversed="True" Orientation="Vertical">
-                <Track.DecreaseRepeatButton>
-                  <RepeatButton Command="ScrollBar.PageUpCommand" Focusable="False">
-                    <RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="{StaticResource Zero}"/></ControlTemplate></RepeatButton.Template>
-                  </RepeatButton>
-                </Track.DecreaseRepeatButton>
-                <Track.Thumb>
-                  <Thumb MinHeight="25" Background="{StaticResource Edge}" Cursor="Hand">
-                    <Thumb.Template><ControlTemplate TargetType="Thumb">
-                      <Border Background="{TemplateBinding Background}" CornerRadius="2" Margin="2"/>
-                      <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource Text}"/></Trigger>
-                        <Trigger Property="IsDragging" Value="True"><Setter Property="Background" Value="{StaticResource Mint}"/></Trigger>
-                      </ControlTemplate.Triggers>
-                    </ControlTemplate></Thumb.Template>
-                  </Thumb>
-                </Track.Thumb>
-                <Track.IncreaseRepeatButton>
-                  <RepeatButton Command="ScrollBar.PageDownCommand" Focusable="False">
-                    <RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="{StaticResource Zero}"/></ControlTemplate></RepeatButton.Template>
-                  </RepeatButton>
-                </Track.IncreaseRepeatButton>
-              </Track>
-            </Border>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
+    <Style TargetType="ScrollBar" BasedOn="{StaticResource ListScrollBar}"/>
     <Style TargetType="RadioButton">
       <Setter Property="Foreground" Value="{StaticResource Text}"/><Setter Property="FontWeight" Value="SemiBold"/>
       <Setter Property="Cursor" Value="Hand"/><Setter Property="Height" Value="36"/><Setter Property="FontSize" Value="13"/>
@@ -190,7 +157,7 @@
             <TextBlock Foreground="{StaticResource Soft}" TextWrapping="Wrap" Margin="0,12,0,8" Text="Use Pause station in the private player to pause for everyone. With no listeners, the station holds your place."/>
             <CheckBox x:Name="EnableGuests" Content="Allow guests via Tailscale Funnel" FontWeight="SemiBold" Margin="0,15,0,6"
                       Click="GuestChanged" IsEnabled="{Binding IsChecked, ElementName=EnablePhone}"/>
-            <TextBlock Foreground="{StaticResource Soft}" TextWrapping="Wrap" Text="Anyone with the guest link can listen and send studio messages. Pause is local. Skip and settings stay private."/>
+            <TextBlock Foreground="{StaticResource Soft}" TextWrapping="Wrap" Text="Anyone with the guest link can listen, download playlist songs and send studio messages. Pause is local. Skip and settings stay private."/>
             <TextBlock Margin="0,14,0,6" Foreground="{StaticResource Amber}" FontWeight="SemiBold" Text="Funnel guest link"/>
             <DockPanel Margin="0,0,0,4">
               <Button DockPanel.Dock="Right" x:Name="GuestCopy" Content="Copy invite" Click="CopyClick" IsEnabled="False" Margin="8,0,0,0"/>

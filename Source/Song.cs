@@ -7,6 +7,7 @@ internal sealed class Song
 {
     public const int Hz = 48000;
     public readonly Tune Track;
+    public readonly TrackFile Download;
     internal int Scene { get; set; }
     public readonly float[] Pcm;
     public readonly string FileName;
@@ -16,6 +17,7 @@ internal sealed class Song
     internal Song(Tune tune, float[] pcm, string file)
     {
         Track = tune; Pcm = pcm; FileName = file;
+        Download = new(tune, (int)Length);
     }
 
     static int Sample24(byte[] bytes, int p) =>

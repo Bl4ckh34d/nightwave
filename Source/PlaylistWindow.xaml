@@ -1,0 +1,59 @@
+<Window x:Class="Nightwave.PlaylistWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Style="{StaticResource Surface}"
+    Title="Nightwave Playlist" ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+    Width="435" SizeToContent="Height" MaxHeight="530" ResizeMode="NoResize" WindowStyle="None" PreviewKeyDown="Shortcut">
+  <WindowChrome.WindowChrome><WindowChrome CaptionHeight="0" ResizeBorderThickness="0" GlassFrameThickness="0" CornerRadius="0"/></WindowChrome.WindowChrome>
+  <Window.Resources>
+    <Style TargetType="ScrollBar" BasedOn="{StaticResource ListScrollBar}"/>
+  </Window.Resources>
+  <Border x:Name="Board" Background="{StaticResource Ink}" BorderBrush="{StaticResource Ridge}" BorderThickness="1">
+    <Grid>
+      <Grid.RowDefinitions><RowDefinition Height="44"/><RowDefinition/></Grid.RowDefinitions>
+      <DockPanel Background="{StaticResource Steel}" LastChildFill="False" MouseLeftButtonDown="Drag">
+        <Path Data="{StaticResource PlaylistGlyph}" Fill="{StaticResource Mint}" VerticalAlignment="Center" Margin="14,0,9,0"/>
+        <TextBlock Text="Playlist" FontWeight="SemiBold" FontSize="19" VerticalAlignment="Center"/>
+        <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Margin="6,0,4,0" Click="Dismiss" ToolTip="Close playlist  (Esc)" AutomationProperties.Name="Close playlist">
+          <Path Data="M0,0 L12,12 M12,0 L0,12" Stroke="{StaticResource Text}" StrokeThickness="2"/>
+        </Button>
+        <TextBlock DockPanel.Dock="Right" Text="MP3   /   320 kbps" Foreground="{StaticResource Soft}" VerticalAlignment="Center" FontSize="13"/>
+      </DockPanel>
+      <TextBlock Grid.Row="1" x:Name="Empty" Foreground="{StaticResource Soft}" Margin="15,22" Text="Press Play to start the playlist."/>
+      <ScrollViewer x:Name="Scroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="484">
+        <ItemsControl x:Name="Rows">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <StackPanel>
+                <TextBlock Text="{Binding Heading}" FontWeight="SemiBold" Foreground="{StaticResource Amber}" FontSize="13" Margin="14,11,12,2">
+                  <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                      <Style.Triggers><DataTrigger Binding="{Binding Heading}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                    </Style>
+                  </TextBlock.Style>
+                </TextBlock>
+                <Grid x:Name="Line" Height="56" Background="{StaticResource Ink}">
+                  <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="54"/><ColumnDefinition Width="54"/></Grid.ColumnDefinitions>
+                  <Border Grid.ColumnSpan="3" BorderThickness="0,0,0,1" BorderBrush="{StaticResource Panel}" Margin="14,0,10,0"/>
+                  <StackPanel VerticalAlignment="Center" Margin="14,0,6,0">
+                    <TextBlock x:Name="TitleText" Text="{Binding Track.Title}" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Track.Title}"/>
+                    <TextBlock Text="{Binding Detail}" FontSize="13" Foreground="{StaticResource Soft}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Detail}"/>
+                  </StackPanel>
+                  <TextBlock Grid.Column="1" Text="{Binding Duration}" FontFamily="{StaticResource Digits}" Foreground="{StaticResource Phosphor}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                  <Button Grid.Column="2" Width="38" Style="{StaticResource Small}" Tag="{Binding Track.Id}" ToolTip="{Binding Tip}" AutomationProperties.Name="{Binding Tip}"
+                          ToolTipService.ShowOnDisabled="True" IsEnabled="{Binding Ready}" Click="Download">
+                    <Path Data="{StaticResource DownloadGlyph}" Fill="{StaticResource Mint}" Width="17" Height="18" Stretch="Uniform"/>
+                  </Button>
+                </Grid>
+              </StackPanel>
+              <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Track.Section}" Value="Now playing">
+                  <Setter TargetName="Line" Property="Background" Value="{StaticResource LCD}"/>
+                  <Setter TargetName="TitleText" Property="Foreground" Value="{StaticResource Mint}"/>
+                </DataTrigger>
+              </DataTemplate.Triggers>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+    </Grid>
+  </Border>
+</Window>

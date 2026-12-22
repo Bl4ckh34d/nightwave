@@ -14,6 +14,7 @@ public partial class Player : Window
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(41) };
     WaveOutEvent? device;
     VisualWindow? visualWindow;
+    internal PlaylistWindow? Playlist { get; private set; }
     StudioMessage? post;
     bool adjusting, closing, canClose, editing;
     int beforeMute = 45, lastUpdate;
@@ -212,6 +213,16 @@ public partial class Player : Window
         Pause.IsEnabled = running && !Station.Bus.StationPaused && (!bus.Paused || (Station.Options.GuestKey.Length > 0 && Station.Bus.PhoneListening));
         Skip.IsEnabled = onAir && !bus.Mixing && !bus.Skip;
         Stop.IsEnabled = running;
+        DownloadButton.Tag = song?.Download.Id;
+        DownloadButton.IsEnabled = onAir && song!.Download.Audio != null;
+        DownloadButton.ToolTip = song?.Download.Status switch
+        {
+            "Ready" => "Download " + t!.Title + " as MP3  (Ctrl+S)",
+            "Encoding" => "Preparing MP3…",
+            "Unavailable" => "MP3 unavailable. Check FFmpeg in Local models.",
+            _ => "Play a song to download it"
+        };
+        Playlist?.Refresh();
         Play.IsEnabled = !Station.Stopping;
         OptionsButton.IsEnabled = !closing;
         RefreshInbox();
@@ -315,12 +326,31 @@ public partial class Player : Window
         }
         else if (e.Key == Key.N && Skip.IsEnabled) SkipClick(sender, e);
         else if (e.Key == Key.V) ToggleVisual(sender, e);
+        else if (e.Key == Key.L && Keyboard.Modifiers == ModifierKeys.None) TogglePlaylist(sender, e);
+        else if (e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control && DownloadButton.IsEnabled)
+            DownloadClick(sender, e);
         else if (e.Key == Key.M) MuteClick(sender, e);
         else if (e.Key == Key.Home && Position.IsEnabled) { Station.Bus.Seek(0); RefreshUI(); }
         else if (e.Key == Key.D && Keyboard.Modifiers == ModifierKeys.Control) SwitchSize();
         else if (e.Key == Key.OemComma && Keyboard.Modifiers == ModifierKeys.Control) OptionsClick(sender, e);
         else return;
         e.Handled = true;
+    }
+    void TogglePlaylist(object sender, RoutedEventArgs e)
+    {
+        if (Playlist != null) { Playlist.Close(); return; }
+        Playlist = new PlaylistWindow(Station) { Owner = this };
+        Playlist.Closed += (_, _) =>
+        {
+            Playlist = null;
+            PlaylistButton.Background = (Brush)FindResource("Key");
+        };
+        PlaylistButton.Background = (Brush)FindResource("Sun");
+        Playlist.Show();
+    }
+    async void DownloadClick(object sender, RoutedEventArgs e)
+    {
+        if (DownloadButton.Tag is Guid id) await PlaylistWindow.Save(this, Station.Bus, id);
     }
     void SpectrumClick(object sender, MouseButtonEventArgs e) => ToggleVisual(sender, e);
     void ToggleVisual(object sender, RoutedEventArgs e)
@@ -346,6 +376,7 @@ public partial class Player : Window
         closing = true;
         try { Station.Options.Save(); } catch (Exception ex) { Paths.Log(ex.Message); }
         visualWindow?.Close();
+        Playlist?.Close();
         Hide();
         timer.Stop();
         await ConfigurePhone();

@@ -80,9 +80,18 @@
             <TextBlock DockPanel.Dock="Right" Width="41" TextAlignment="Right" VerticalAlignment="Center" x:Name="VolumeText" FontSize="14" FontFamily="{StaticResource Digits}"/>
             <Slider x:Name="Volume" Maximum="100" ValueChanged="VolumeChanged" Foreground="{StaticResource Amber}" AutomationProperties.Name="Volume" SmallChange="2" LargeChange="10" IsSnapToTickEnabled="True"/>
           </DockPanel>
-          <Button Style="{StaticResource Control}" Grid.Column="2" x:Name="VisualButton" Click="ToggleVisual" ToolTip="Open or close visualizer  (V)" AutomationProperties.Name="Visualizer">
-            <Path Data="M1 9V14 M6 4V19 M11 1V22 M16 6V17 M21 9V14" Stroke="{StaticResource Ink}" StrokeThickness="3" Width="23" Height="22" Stretch="Uniform"/>
-          </Button>
+          <StackPanel Grid.Column="2" Orientation="Horizontal">
+            <Button Style="{StaticResource Control}" x:Name="PlaylistButton" Click="TogglePlaylist" ToolTip="Playlist  (L)" AutomationProperties.Name="Playlist">
+              <Path Data="{StaticResource PlaylistGlyph}" Fill="{StaticResource Ink}"/>
+            </Button>
+            <Button Style="{StaticResource Control}" x:Name="DownloadButton" Click="DownloadClick" ToolTipService.ShowOnDisabled="True"
+                    ToolTip="Download current song  (Ctrl+S)" AutomationProperties.Name="Download current song">
+              <Path Data="{StaticResource DownloadGlyph}" Fill="{StaticResource Ink}"/>
+            </Button>
+            <Button Style="{StaticResource Control}" x:Name="VisualButton" Click="ToggleVisual" ToolTip="Open or close visualizer  (V)" AutomationProperties.Name="Visualizer">
+              <Path Data="M1 9V14 M6 4V19 M11 1V22 M16 6V17 M21 9V14" Stroke="{StaticResource Ink}" StrokeThickness="3" Width="23" Height="22" Stretch="Uniform"/>
+            </Button>
+          </StackPanel>
         </Grid>
         <Border Background="{StaticResource Ink}" BorderThickness="1,1,1,1" BorderBrush="{StaticResource Ridge}" Padding="11,7,11,8">
           <Grid>

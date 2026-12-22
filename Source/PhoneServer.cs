@@ -58,6 +58,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
     readonly byte[] page = Local.Resource("Phone.html");
     readonly byte[] visuals = [.. Local.Resource("Shaders.js"), (byte)'\n', .. Local.Resource("Visuals.js")];
     readonly SemaphoreSlim slots = new(4, 4);
+    readonly SemaphoreSlim downloads = new(4, 4);
     readonly SemaphoreSlim changing = new(1, 1);
     WebApplication? web;
     CancellationTokenSource listeners = new();
@@ -162,7 +163,8 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         });
         app.MapGet(prefix + "/", () => Results.Bytes(visitor ? guestPage : page, "text/html; charset=utf-8"));
         app.MapGet(prefix + "/Visuals.js", () => Results.Bytes(visuals, "text/javascript; charset=utf-8"));
-        app.MapGet(prefix + "/state", () => Snapshot(visitor));
+        app.MapGet(prefix + "/state", (HttpRequest req) => Snapshot(visitor, req.Query["playlist"] == "1"));
+        app.MapGet(prefix + "/download/{id:guid}", Download);
         app.MapGet(prefix + "/live.mp3", StreamAudio);
         app.MapPost(prefix + "/studio", (StudioMessage note) => Submit(note,visitor));
         if (!visitor)
@@ -216,18 +218,35 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         return Results.Ok();
     }
 
-    IResult Snapshot(bool visitor)
+    // A song ID can only resolve to a completed in-memory MP3. There is no
+    // filesystem lookup or encoder job on the HTTP path.
+    async Task Download(HttpContext ctx, Guid id)
+    {
+        if (!downloads.Wait(0)) { ctx.Response.StatusCode = 429; return; }
+        try
+        {
+            var file = radio.Bus.FindTrack(id);
+            if (file?.Audio is not { } bytes) { ctx.Response.StatusCode = 404; return; }
+            await Results.File(bytes, "audio/mpeg", file.Name, enableRangeProcessing: true).ExecuteAsync(ctx);
+        }
+        finally { downloads.Release(); }
+    }
+
+    IResult Snapshot(bool visitor, bool playlist)
     {
         var bus = radio.Bus.State;
         var settings = radio.Options;
         var head = radio.Bus.PhoneHead;
         var t = head?.Track ?? bus.Now?.Track;
+        var file = head?.Download ?? bus.Now?.Download;
         bool delayed = head != null && head.Track != bus.Now?.Track;
         string? speaker = head == null ? bus.Speaking : head.Speaker;
         var next = delayed ? bus.Now?.Track : bus.Next?.Track ?? radio.Upcoming;
         return Results.Json(new
         {
             title = t?.Title, genre = t?.Genre, bpm = t?.Bpm,
+            trackId = file?.Id, download = file?.Status,
+            playlist = playlist ? radio.Bus.Playlist(radio.Upcoming, file) : null,
             visual = settings.VisualSeconds == VisualOptions.PerSong ? (head?.Scene ?? bus.Now?.Scene ?? settings.Visual) : settings.Visual,
             visualSeconds = Math.Max(0,settings.VisualSeconds), vocals = t?.Vocals == true,
             seconds = Math.Round((head?.Frame ?? bus.Frame) / (double)Song.Hz, 3),

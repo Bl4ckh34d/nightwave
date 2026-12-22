@@ -93,7 +93,7 @@ dd { margin: 0; overflow-wrap: anywhere; font-weight: 600 }
 #detail:empty { margin: 0 }
 #notice { color: var(--focus); line-height: 1.4; margin: 0 0 var(--gap) }
 #notice:empty { display: none }
-.transport { display: grid; grid-template-columns: minmax(0,1fr) 56px; gap: 8px; align-items: center }
+.transport { display: grid; grid-template-columns: minmax(0,1fr) repeat(3,52px); gap: 8px; align-items: center }
 .transport .key { min-height: 52px; color: var(--text); background: var(--steel) }
 .transport .key:disabled { background: var(--panel); color: var(--soft); box-shadow: none; cursor: default }
 body[data-guest] #settings, body[data-guest] #nextSong {
@@ -209,6 +209,35 @@ input[type=search]::placeholder { color: var(--soft) }
     #submitNote { padding: 0 8px }
 }
 @media (max-width: 360px) { .choices { grid-template-columns: 1fr } label, .pool-buttons button { font-size: 14px } }
+#playlist[open] { display: flex; flex-direction: column; height: fit-content; width: min(calc(100% - 16px),460px); background: var(--ink) }
+#playlist .bar { flex: none; background: linear-gradient(var(--steel),var(--panel)) }
+#playlistTitle { display: flex; align-items: center; gap: 8px; font-size: 19px }
+#playlistTitle svg { width: 20px; fill: var(--mint) }
+#playlistStatus { color: var(--soft); font-size: 13px; text-align: right; margin: 0 }
+#closePlaylist { width: 44px; flex: none; background: transparent; box-shadow: none; border-color: transparent }
+#songs { overflow-y: auto; overscroll-behavior: contain; scrollbar-color: var(--ridge) var(--ink) }
+#songs p { margin: 20px 16px; color: var(--soft); line-height: 1.5 }
+#songs h3 { font-size: 14px; color: var(--amber); margin: 12px 16px 4px; font-weight: 600 }
+#songs ol { list-style: none; padding: 0; margin: 0 }
+#songs li {
+    display: grid; grid-template-columns: minmax(0,1fr) auto 44px; align-items: center; gap: 8px;
+    padding: 8px 8px 8px 16px; border-bottom: 1px solid var(--panel);
+}
+#songs .playing { background: var(--glass) }
+#songs .playing strong { color: var(--mint) }
+#songs strong { display: block; overflow-wrap: anywhere; font-weight: 650; line-height: 1.35 }
+#songs small { display: block; overflow-wrap: anywhere; color: var(--soft); font-size: 14px; margin-top: 4px }
+#songs time { font: 14px var(--digits); color: var(--phosphor) }
+#songs .key { color: var(--mint); background: transparent; box-shadow: none; border-color: transparent }
+#songs .key:disabled { color: var(--soft); background: var(--panel); cursor: default }
+#songs .key:enabled:hover, #closePlaylist:hover { background: var(--panel); border-color: var(--ridge) }
+#songs .key:focus-visible { outline-offset: -3px }
+button[aria-busy="true"] { cursor: progress }
+@media (max-width: 360px) {
+    .transport { grid-template-columns: minmax(0,1fr) repeat(3,44px); gap: 8px }
+    #toggle { font-size: 17px; gap: 8px }
+    #playlistTitle svg { display: none }
+}
 @media (prefers-reduced-motion: reduce) { button:active { transform: none } }
 </style>
 </head>
@@ -246,6 +275,12 @@ input[type=search]::placeholder { color: var(--soft) }
   <button class="key" type="button" id="nextSong" aria-label="Next song" title="Next song" disabled>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 3H22V21H19Z M3 3V21L17 12Z"/></svg>
   </button>
+  <button class="key" type="button" id="openPlaylist" aria-label="Playlist" aria-haspopup="dialog" title="Playlist">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 3H5V6H2Z M8 3H22V6H8Z M2 10H5V13H2Z M8 10H22V13H8Z M2 17H5V20H2Z M8 17H22V20H8Z"/></svg>
+  </button>
+  <button class="key" type="button" id="download" aria-label="Download current song" title="Download current song" disabled>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2H14V12H19L12 19 5 12H10Z M2 16H5V20H19V16H22V23H2Z"/></svg>
+  </button>
   </div>
   <button type="button" id="stationHold" hidden>Pause station</button>
   <p id="notice" role="alert"></p>
@@ -264,6 +299,16 @@ input[type=search]::placeholder { color: var(--soft) }
   <p id="post" hidden aria-live="polite"><strong id="sender"></strong><span id="originalNote"></span></p>
   <audio id="radio" preload="none"></audio>
 </main>
+<dialog id="playlist" aria-labelledby="playlistTitle">
+  <div class="bar">
+    <h2 id="playlistTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 3H5V6H2Z M8 3H22V6H8Z M2 10H5V13H2Z M8 10H22V13H8Z M2 17H5V20H2Z M8 17H22V20H8Z"/></svg>Playlist</h2>
+    <p id="playlistStatus" role="status">MP3 / 320 kbps</p>
+    <button class="key" type="button" id="closePlaylist" aria-label="Close playlist" autofocus>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5L19 19M19 5L5 19" stroke="currentColor" stroke-width="2"/></svg>
+    </button>
+  </div>
+  <div id="songs"><p>Loading playlist…</p></div>
+</dialog>
 <dialog id="options" aria-labelledby="dialogTitle">
   <form id="program">
     <div class="bar">
@@ -684,7 +729,7 @@ function haltMeter() {
     scene?.stop();
 }
 function startMeter() {
-    if (!audible || !active || player.paused || motion.matches || document.hidden || options.open) return haltMeter();
+    if (!audible || !active || player.paused || motion.matches || document.hidden || options.open || playlist.open) return haltMeter();
     if (frame || audio?.state !== 'running') return;
     try {
         // Capture a read-only copy where supported. Keep the native stream
@@ -767,7 +812,118 @@ async function play() {
 }
 byId('toggle').onclick = () => active ? stop() : play();
 let moving = false, state = {};
+const playlist = byId('playlist'), songs = byId('songs'), download = byId('download');
+let lastRows = '', downloading = false, downloadTimer;
+function downloadButtons() {
+    const ready = state.trackId && state.download === 'Ready';
+    download.disabled = !ready || downloading;
+    download.title = ready ? 'Download ' + state.title + ' as MP3' :
+        state.download === 'Encoding' ? 'Preparing MP3…' : state.download === 'Unavailable' ?
+        'MP3 unavailable' : 'Play a song to download it';
+    for (const button of songs.querySelectorAll('button')) button.disabled = downloading || !button.dataset.id;
+}
+function showRows(rows) {
+    const signature = JSON.stringify(rows);
+    if (!playlist.open || signature === lastRows) return;
+    lastRows = signature;
+    const focus = document.activeElement?.dataset.id;
+    const scroll = songs.scrollTop;
+    const body = document.createDocumentFragment();
+    let section, list;
+    function add(parent, type, value) {
+        const el = document.createElement(type);
+        if (value != null) el.textContent = value;
+        parent.append(el);
+        return el;
+    }
+    if (!rows.length) add(body,'p','Press Play to start the playlist.');
+    for (const row of rows) {
+        if (row.section !== section) {
+            section = row.section;
+            add(body,'h3',section);
+            list = add(body,'ol');
+        }
+        const item = add(list,'li');
+        if (section === 'Now playing') item.className = 'playing';
+        const label = add(item,'div');
+        add(label,'strong',row.title);
+        const ready = row.status === 'Ready' && row.id;
+        add(label,'small',[row.genre, row.bpm + ' BPM', ready ? '' : row.status].filter(Boolean).join(' / '));
+        add(item,'time',row.length ? time(row.length) : '');
+        const btn = add(item,'button');
+        btn.type = 'button';
+        btn.className = 'key';
+        btn.title = 'Download ' + row.title + ' as MP3';
+        btn.setAttribute('aria-label',btn.title);
+        btn.append(download.firstElementChild.cloneNode(true));
+        if (ready) btn.dataset.id = row.id;
+        btn.onclick = () => saveSong(row.id,btn);
+    }
+    songs.replaceChildren(body);
+    downloadButtons();
+    if (focus) Array.from(songs.querySelectorAll('button')).find(b=>b.dataset.id === focus)?.focus({preventScroll:true});
+    songs.scrollTop = scroll;
+}
+byId('openPlaylist').onclick = () => {
+    playlist.showModal();
+    haltMeter();
+    update();
+};
+byId('closePlaylist').onclick = () => playlist.close();
+playlist.addEventListener('close', () => {
+    lastRows = '';
+    songs.replaceChildren();
+    const loading = document.createElement('p');
+    loading.textContent = 'Loading playlist…';
+    songs.append(loading);
+    startMeter();
+});
+download.onclick = () => saveSong(state.trackId,download);
+async function saveSong(id,button) {
+    if (downloading || !id || button.disabled) return;
+    downloading = true;
+    button.setAttribute('aria-busy','true');
+    downloadButtons();
+    const status = byId('playlistStatus'), notice = byId('notice');
+    clearTimeout(downloadTimer);
+    function report(message) {
+        status.textContent = message;
+        if (!playlist.open) notice.textContent = message;
+    }
+    report('Downloading…');
+    try {
+        // A retired track or a revoked invite must not navigate away from live audio.
+        const response = await fetch('download/' + encodeURIComponent(id), {cache:'no-store',signal:AbortSignal.timeout(180000)});
+        if (!response.ok) {
+            report(response.status === 404 ? 'Song no longer available.' : 'Download busy. Try again.');
+            return;
+        }
+        const file = await response.blob();
+        if (!file.size || file.type !== 'audio/mpeg') throw new Error();
+        const header = response.headers.get('Content-Disposition') || '';
+        const name = header.match(/filename\*=UTF-8''([^;]+)/i);
+        const link = document.createElement('a');
+        link.download = name ? decodeURIComponent(name[1]) : 'Nightwave.mp3';
+        link.href = URL.createObjectURL(file);
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(link.href),15000);
+        report('Download started.');
+    } catch { report('Download failed. Try again.'); }
+    finally {
+        downloading = false;
+        button.removeAttribute('aria-busy');
+        downloadButtons();
+        const message = status.textContent;
+        downloadTimer = setTimeout(() => {
+            status.textContent = 'MP3 / 320 kbps';
+            if (notice.textContent === message) notice.textContent = '';
+        },4000);
+    }
+}
 function controls() {
+    downloadButtons();
     byId('nextSong').disabled = guest || moving || !state.canSkip;
     byId('stationHold').hidden = guest || !(state.shared || state.stationPaused);
     byId('stationHold').textContent = state.stationPaused ? 'Resume station' : 'Pause station';
@@ -813,10 +969,11 @@ async function update() {
     if (pending) return;
     pending = true;
     try {
-        const response = await fetch('state', {cache: 'no-store', signal: AbortSignal.timeout(6000)});
+        const response = await fetch(playlist.open ? 'state?playlist=1' : 'state', {cache: 'no-store', signal: AbortSignal.timeout(6000)});
         if (!response.ok) throw new Error();
         const s = await response.json();
         state = s;
+        if (s.playlist) showRows(s.playlist);
         const message = active && s.studioPost;
         if (message && (byId('originalNote').textContent !== message.text || byId('sender').textContent !== message.name)) {
             byId('sender').textContent = message.name;
@@ -845,6 +1002,7 @@ async function update() {
         }
     } catch {
         if (!active) paint('Offline');
+        if (playlist.open && !lastRows) songs.querySelector('p').textContent = 'Playlist unavailable. Reconnecting…';
     } finally { pending = false; }
 }
 update();

@@ -62,6 +62,15 @@ static class Review
                 }
                 var one = new Song(new Tune("Signal One","Techno",120,"","",97), tone, "");
                 var two = new Song(new Tune("Signal Two","Trance",130,"","",99), tone, "");
+                var three = new Song(new Tune("After Hours","Space Ambient",78,"","",123),tone,"");
+                using (var raw = new MemoryStream())
+                {
+                    using (var wav = new NAudio.Wave.WaveFileWriter(raw, new NAudio.Wave.WaveFormat(Song.Hz, 16, 2)))
+                        wav.WriteSamples(tone, 0, tone.Length);
+                    var master = raw.ToArray();
+                    foreach (var track in new[] { one, two, three })
+                        await track.Download.Encode(master, CancellationToken.None);
+                }
                 radio.Bus.Load(one);
                 radio.Bus.Load(two);
                 radio.Bus.Seek(.44);
@@ -93,6 +102,13 @@ static class Review
                     player.RaiseEvent(args);
                     if (!args.Handled) throw new Exception("Unhandled " + key);
                 }
+                if (!player.DownloadButton.IsEnabled || player.DownloadButton.Tag is not Guid id || id != one.Download.Id)
+                    throw new Exception("Missing current track download");
+                var playlist = new PlaylistWindow(radio);
+                Open(playlist);
+                await Task.Delay(80);
+                if (playlist.Rows.Items.Count != 2 || playlist.Empty.IsVisible) throw new Exception("Playlist rows");
+                playlist.Close();
                 var visual = new VisualWindow();
                 Open(visual);
                 for (int step = 0; step < 100 && !visual.Ready; step++) await Task.Delay(100);
@@ -133,6 +149,27 @@ static class Review
                 radio.Bus.Read(pcm, 0, pcm.Length);
                 if (oldFrame != radio.Bus.State.Frame || pcm.Any(x => x != 0)) throw new Exception("Pause");
                 radio.Bus.Pause(false);
+                radio.Bus.Read(pcm, 0, pcm.Length);
+                radio.Bus.Load(three);
+                var list = new PlaylistWindow(radio);
+                Open(list);
+                await Task.Delay(80);
+                if (list.Rows.Items.Count != 3 || ((PlaylistLine)list.Rows.Items[2]).Track.Id != one.Download.Id)
+                    throw new Exception("Playlist handoff");
+                Capture(list.Board, Path.Combine(destination,"playlist.png"));
+                for (int step = 0; step < 11; step++)
+                {
+                    for (int part = 0; part < 220; part++) radio.Bus.Read(pcm, 0, pcm.Length);
+                    radio.Bus.Load(new Song(two.Track with { Title = "New take " + step },tone,""));
+                    radio.Bus.Skip();
+                }
+                list.Refresh();
+                await Task.Delay(80);
+                list.Scroll.ScrollToEnd();
+                await Task.Delay(80);
+                if (list.Scroll.VerticalOffset < 1 || list.Rows.Items.Count < 11) throw new Exception("Long playlist");
+                Capture(list.Board, Path.Combine(destination,"playlist-long.png"));
+                list.Close();
                 radio.Running = false;
                 radio.Bus.Clear();
                 var message = new ListenerIdea("", "", "Chocolate, Alex!", "Alex")

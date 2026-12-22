@@ -7,7 +7,7 @@ internal record Announcement(int From, int To, string Host, float[] Data, bool E
     public const int MaxSeconds = 60;
 }
 internal record View(Song? Now, Song? Next, int Frame, bool Paused, bool Mixing, bool Waiting, bool Skip, string? Speaking, bool HasBreak);
-internal record PhoneBlock(byte[] Audio, Tune Track, int Frame, int Duration, string? Speaker, int Scene);
+internal record PhoneBlock(byte[] Audio, Tune Track, int Frame, int Duration, string? Speaker, int Scene, TrackFile Download);
 internal readonly record struct ProgramQueue(Song? Now, Song? Next, Song? Second, bool HasBreak, bool HasSecondBreak)
 {
     public int Count => Second != null ? 2 : Next != null ? 1 : 0;
@@ -82,6 +82,7 @@ internal sealed class Mixer : ISampleProvider
     {
         history.Clear();
         heldBytes = 0;
+        TrimRecent();
     }
     readonly SemaphoreSlim changed = new(0, 1);
     public Task WaitForChange(CancellationToken ct) => changed.WaitAsync(ct);
@@ -94,6 +95,53 @@ internal sealed class Mixer : ISampleProvider
     Song? now, next, retiring;
     Announcement? pending, live;
     Song? second;
+    const int RecentLimit = 10;
+    readonly List<TrackFile> recent = new(RecentLimit + PhoneLeadSeconds + 2);
+
+    // Keep the tenth phone download until that listener's six-second buffer
+    // also advances. Repeated skips can place several transitions in the buffer.
+    void TrimRecent()
+    {
+        if (recent.Count <= RecentLimit) return;
+        int behind = history.TryPeek(out var head) ? recent.IndexOf(head.Download) + 1 : 0;
+        int keep = RecentLimit + behind;
+        if (recent.Count > keep) recent.RemoveRange(keep, recent.Count - keep);
+    }
+
+    internal TrackFile? FindTrack(Guid id)
+    {
+        lock (gate)
+        {
+            if (now?.Download.Id == id) return now.Download;
+            if (next?.Download.Id == id) return next.Download;
+            if (second?.Download.Id == id) return second.Download;
+            return recent.Find(track => track.Id == id);
+        }
+    }
+
+    // The phone can still be hearing the end of the outgoing deck. Partition
+    // the same songs around the audible track instead of advancing its buttons early.
+    internal PlaylistRow[] Playlist(Tune? draft, TrackFile? audible = null)
+    {
+        lock (gate)
+        {
+            var rows = new List<PlaylistRow>(RecentLimit + 3);
+            int delayed = audible == null ? -1 : recent.IndexOf(audible);
+            if (delayed >= 0)
+            {
+                rows.Add(recent[delayed].Row("Now playing"));
+                for (int i = delayed - 1; i >= 0; i--) rows.Add(recent[i].Row("Up next"));
+            }
+            if (now != null) rows.Add(now.Download.Row(delayed < 0 ? "Now playing" : "Up next"));
+            if (next != null) rows.Add(next.Download.Row("Up next"));
+            if (second != null) rows.Add(second.Download.Row("Up next"));
+            if (draft != null && second == null && draft.Seed != next?.Track.Seed && draft.Seed != now?.Track.Seed)
+                rows.Add(PlaylistRow.Draft(draft));
+            int end = Math.Min(recent.Count, delayed + 1 + RecentLimit);
+            for (int i = delayed + 1; i < end; i++) rows.Add(recent[i].Row("Recently played"));
+            return rows.ToArray();
+        }
+    }
     Announcement? secondVoice;
     bool narrator = true, explicitBanter = true;
     public ProgramQueue Production
@@ -192,6 +240,7 @@ internal sealed class Mixer : ISampleProvider
         lock (gate)
         {
             now = next = retiring = second = null;
+            recent.Clear();
             Release(ref secondVoice);
             audience?.TrySetCanceled();
             audience = null;
@@ -274,6 +323,8 @@ internal sealed class Mixer : ISampleProvider
         }
         else
         {
+            recent.Insert(0, retiring.Download);
+            TrimRecent();
             now = next!;
             now.Scene = NextScene();
             next = null;
@@ -316,11 +367,12 @@ internal sealed class Mixer : ISampleProvider
             var block = phone == null && !keepHistory ? null : new byte[count * sizeof(float)];
             if (keepHistory)
             {
-                history.Enqueue(new(block!, now.Track, frame, (int)now.Length, live?.Host, now.Scene));
+                history.Enqueue(new(block!, now.Track, frame, (int)now.Length, live?.Host, now.Scene, now.Download));
                 heldBytes += block!.Length;
                 const int budget = Hz * PhoneLeadSeconds * 2 * sizeof(float);
                 while (history.Count > 1 && heldBytes - history.Peek().Audio.Length >= budget)
                     heldBytes -= history.Dequeue().Audio.Length;
+                TrimRecent();
             }
             var remote = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(block.AsSpan());
             int end = offset + count;

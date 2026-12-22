@@ -41,6 +41,42 @@
       <GradientStop Color="#0B211E" Offset="0"/><GradientStop Color="#081714" Offset=".53"/>
       <GradientStop Color="#071411" Offset="1"/>
     </LinearGradientBrush>
+    <Style x:Key="ListScrollBar" TargetType="ScrollBar">
+      <Setter Property="Width" Value="13"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ScrollBar">
+            <Border Background="{StaticResource Ink}" CornerRadius="2" Margin="1,2">
+              <Track x:Name="PART_Track" IsDirectionReversed="True" Orientation="Vertical">
+                <Track.DecreaseRepeatButton>
+                  <RepeatButton Command="ScrollBar.PageUpCommand" Focusable="False">
+                    <RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="{StaticResource Zero}"/></ControlTemplate></RepeatButton.Template>
+                  </RepeatButton>
+                </Track.DecreaseRepeatButton>
+                <Track.Thumb>
+                  <Thumb MinHeight="25" Background="{StaticResource Edge}" Cursor="Hand">
+                    <Thumb.Template><ControlTemplate TargetType="Thumb">
+                      <Border Background="{TemplateBinding Background}" CornerRadius="2" Margin="2"/>
+                      <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource Text}"/></Trigger>
+                        <Trigger Property="IsDragging" Value="True"><Setter Property="Background" Value="{StaticResource Mint}"/></Trigger>
+                      </ControlTemplate.Triggers>
+                    </ControlTemplate></Thumb.Template>
+                  </Thumb>
+                </Track.Thumb>
+                <Track.IncreaseRepeatButton>
+                  <RepeatButton Command="ScrollBar.PageDownCommand" Focusable="False">
+                    <RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="{StaticResource Zero}"/></ControlTemplate></RepeatButton.Template>
+                  </RepeatButton>
+                </Track.IncreaseRepeatButton>
+              </Track>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Geometry x:Key="DownloadGlyph">M10,2 H14 V12 H19 L12,19 5,12 H10 Z M2,16 H5 V20 H19 V16 H22 V23 H2 Z</Geometry>
+    <Geometry x:Key="PlaylistGlyph">M2,3 H5 V6 H2 Z M8,3 H22 V6 H8 Z M2,10 H5 V13 H2 Z M8,10 H22 V13 H8 Z M2,17 H5 V20 H2 Z M8,17 H22 V20 H8 Z</Geometry>
     <Style TargetType="Window" x:Key="Surface">
       <Setter Property="Background" Value="{StaticResource Shell}"/><Setter Property="Foreground" Value="{StaticResource Text}"/>
       <Setter Property="FontFamily" Value="{StaticResource Body}"/><Setter Property="FontSize" Value="14"/>
