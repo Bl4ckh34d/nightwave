@@ -1,0 +1,226 @@
+namespace Nightwave;
+
+internal sealed class Radio
+{
+    public readonly Mixer Bus = new();
+    public volatile Settings Options;
+    public volatile string Status = "Ready";
+    public volatile string VoiceState = "";
+    public volatile string? Fault;
+    public volatile Tune? Upcoming;
+    public volatile bool DesignFallback;
+    public volatile bool Running;
+    public volatile bool Stopping;
+    readonly HashSet<string> used = [];
+    readonly Queue<Tune> recent = [];
+    CancellationTokenSource? life;
+    Task? broadcast;
+    public Radio(Settings settings) { Options = settings; Bus.Apply(settings); }
+
+    public void Update(Settings options)
+    {
+        Options = options;
+        Bus.Apply(options);
+    }
+    public void Start()
+    {
+        if (Stopping) return;
+        if (Running) { Bus.Pause(false); return; }
+        life = new();
+        Running = true;
+        Fault = null;
+        Status = "Loading songs";
+        broadcast = Task.Run(() => Produce(life.Token));
+    }
+    public async Task Stop()
+    {
+        if (!Running || Stopping) return;
+        Stopping = true;
+        Bus.Pause(true);
+        life!.Cancel();
+        try { await broadcast!; }
+        catch (OperationCanceledException) { }
+        catch (Exception e) { Paths.Log(e.ToString()); }
+        life.Dispose();
+        life = null;
+        Bus.Clear();
+        Upcoming = null;
+        VoiceState = "";
+        Status = "Ready";
+        Fault = null;
+        Running = false;
+        Stopping = false;
+    }
+    void Remember(Tune t)
+    {
+        recent.Enqueue(t);
+        while (recent.Count > 5) recent.Dequeue();
+    }
+    async Task Produce(CancellationToken ct)
+    {
+        used.Clear();
+        recent.Clear();
+        try
+        {
+            foreach (var song in Song.Library().Take(5).Reverse()) Remember(song.Track);
+            foreach (var song in Song.Library().Where(s => Options.Genres.Contains(s.Track.Genre)))
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    var warm = Song.Open(song.File, song.Track);
+                    if (!Options.Genres.Contains(warm.Track.Genre)) continue;
+                    Bus.Load(warm);
+                    used.Add(warm.Track.Genre);
+                    break;
+                }
+                catch (Exception e) { Paths.Log("Library " + e.Message); }
+            }
+        }
+        catch (Exception e) when (e is not OperationCanceledException) { Paths.Log(e.Message); }
+        while (!ct.IsCancellationRequested)
+        {
+            var current = Bus.State.Now;
+            var selected = Options;
+            var draft = Tune.Pick(selected, current?.Track.Genre, used);
+            using var job = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var models = Paths.Models;
+            Upcoming = draft;
+            Fault = null;
+            DesignFallback = false;
+            Task<Announcement?>? speech = null;
+            CancellationTokenSource? voice = null;
+            string? attempted = null;
+            Tune? plan = null;
+            var rendering = Render(draft, selected.Seconds, p => Volatile.Write(ref plan, p), job.Token);
+            bool loaded = false;
+            try
+            {
+                for (; ; )
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var s = Options;
+                    if (!s.Genres.Contains(draft.Genre) || (models != Paths.Models && !loaded)) break;
+                    if (!loaded && rendering.IsCompleted)
+                    {
+                        var song = await rendering;
+                        Remember(song.Track);
+                        used.Add(song.Track.Genre);
+                        Volatile.Write(ref plan, song.Track);
+                        Bus.Load(song);
+                        loaded = true;
+                        Status = "Ready";
+                        if (current == null) break;
+                    }
+                    if (Bus.State.Now != current) break;
+                    if ((!s.Narrator || attempted != s.Host) && attempted != null)
+                    {
+                        voice?.Cancel();
+                        if (speech != null) await Discard(speech);
+                        voice?.Dispose();
+                        speech = null;
+                        voice = null;
+                        attempted = null;
+                        VoiceState = "";
+                    }
+                    if (s.Narrator && current != null && Volatile.Read(ref plan) is { } ready &&
+                        attempted == null && !Bus.State.HasBreak)
+                    {
+                        attempted = s.Host;
+                        voice = CancellationTokenSource.CreateLinkedTokenSource(job.Token);
+                        speech = MakeVoice(current.Track, ready, s.Host, voice.Token);
+                    }
+                    if (loaded && speech is { IsCompleted: true })
+                    {
+                        var audio = await speech;
+                        speech = null;
+                        if (audio != null)
+                        {
+                            if (Options.Narrator && audio.Host == Options.Host) Bus.Narrate(audio);
+                            else Array.Clear(audio.Data);
+                        }
+                    }
+                    await Task.Delay(145, ct);
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+            catch (Exception e)
+            {
+                Fault = e.Message.Contains("1 GB") ? "Low disk space" : "ACE unavailable";
+                Status = "Retry in 20s";
+                Paths.Log("Radio " + e);
+                job.Cancel();
+                await Task.Delay(TimeSpan.FromSeconds(20), ct);
+            }
+            finally
+            {
+                job.Cancel();
+                if (!loaded)
+                {
+                    try { await rendering; } catch { }
+                }
+                if (speech != null) await Discard(speech);
+                voice?.Dispose();
+                VoiceState = "";
+                Upcoming = null;
+            }
+        }
+    }
+    static async Task Discard(Task<Announcement?> work)
+    {
+        try { if (await work is { } a) Array.Clear(a.Data); }
+        catch (OperationCanceledException) { }
+    }
+
+    async Task<Song> Render(Tune draft, int seconds, Action<Tune> planned, CancellationToken token)
+    {
+        var clock = Stopwatch.StartNew();
+        Status = "Writing a track";
+        try { draft = await Host.Design(draft, recent.ToArray(), token); }
+        catch (Exception e) when (!token.IsCancellationRequested)
+        {
+            DesignFallback = true;
+            Paths.Log("Local prompt fallback " + e.Message);
+        }
+        token.ThrowIfCancellationRequested();
+        Upcoming = draft;
+        var song = await Ace.Create(draft, seconds, s => Status = s, planned, token);
+        Paths.Log($"Complete including design {clock.Elapsed.TotalSeconds:F1}s");
+        return song;
+    }
+    async Task<Announcement?> MakeVoice(Tune now, Tune then, string host, CancellationToken ct)
+    {
+        var timer = Stopwatch.StartNew();
+        bool fallback = false;
+        try
+        {
+            VoiceState = "Writing";
+            string line;
+            try { line = await Host.Write(now, then, host, ct); }
+            catch (Exception e) when (!ct.IsCancellationRequested)
+            {
+                Paths.Log("Local script fallback " + e.Message);
+                fallback = true;
+                line = Random.Shared.Next(3) switch
+                {
+                    0 => $"That was {now.Title}. We have {then.Title} coming through now. Listen to the way it opens up.",
+                    1 => $"You're listening to Nightwave. That was {now.Title}, and the next one is called {then.Title}.",
+                    _ => $"Let's leave {now.Title} hanging in the air for a moment. Here's {then.Title}."
+                };
+            }
+            ct.ThrowIfCancellationRequested();
+            VoiceState = "Recording";
+            var data = await Host.Speak(line, host, ct);
+            VoiceState = fallback ? "Short intro" : "Ready";
+            Paths.Log($"{host} {data.Length / 48000d:F1}s in {timer.Elapsed.TotalSeconds:F1}s");
+            return new(now.Seed, then.Seed, host, data);
+        }
+        catch (Exception) when (ct.IsCancellationRequested) { return null; }
+        catch (Exception e)
+        {
+            VoiceState = "Unavailable";
+            Paths.Log("Voice " + e);
+            return null;
+        }
+    }
+}

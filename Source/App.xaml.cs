@@ -1,0 +1,65 @@
+using System.Windows;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Runtime.InteropServices;
+
+namespace Nightwave;
+
+public partial class App : Application
+{
+    Mutex? mutex;
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+        mutex = new Mutex(true, @"Local\Nightwave.Station.1", out var first);
+        if (!first)
+        {
+            IntPtr hwnd = FindWindow(null, "Nightwave");
+            if (hwnd != IntPtr.Zero) { ShowWindow(hwnd, 9); SetForegroundWindow(hwnd); }
+            Shutdown();
+            return;
+        }
+        try
+        {
+            Directory.CreateDirectory(Paths.Data);
+            Paths.Models = Models.Load();
+#if DEBUG
+            if (e.Args is ["--review", var destination, var songs])
+            {
+                Paths.Songs = Path.GetFullPath(songs);
+                ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                Review.Run(destination);
+                return;
+            }
+#endif
+            Directory.CreateDirectory(Paths.Songs);
+            MainWindow = new Player();
+            MainWindow.Show();
+        }
+        catch (Exception err)
+        {
+            Paths.Log(err.ToString());
+            MessageBox.Show("Nightwave could not start.\n\n" + err.Message, "Nightwave", MessageBoxButton.OK, MessageBoxImage.Error);
+            Shutdown(1);
+        }
+    }
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string? name, string title);
+    [DllImport("user32")] static extern bool ShowWindow(IntPtr handle, int command);
+    [DllImport("user32")] static extern bool SetForegroundWindow(IntPtr handle);
+
+    internal static bool OnButton(DependencyObject obj)
+    {
+        for (var item = obj; item is Visual; item = VisualTreeHelper.GetParent(item))
+            if (item is ButtonBase) return true;
+        return false;
+    }
+    internal static void Folder(string path)
+    {
+        try
+        {
+            Directory.CreateDirectory(path);
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        }
+        catch (Exception e) { MessageBox.Show(e.Message, "Nightwave"); }
+    }
+}

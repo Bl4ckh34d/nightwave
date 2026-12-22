@@ -1,0 +1,104 @@
+<Window x:Class="Nightwave.Player" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:Nightwave"
+  Title="Nightwave" Style="{StaticResource Surface}" Width="570" SizeToContent="Height" WindowStartupLocation="CenterScreen"
+  ResizeMode="CanMinimize" WindowStyle="None" PreviewKeyDown="Shortcut" Closing="ClosingPlayer">
+  <WindowChrome.WindowChrome><WindowChrome CaptionHeight="0" ResizeBorderThickness="0" GlassFrameThickness="0" CornerRadius="0"/></WindowChrome.WindowChrome>
+  <Border x:Name="Case" Background="{StaticResource Steel}" BorderBrush="{StaticResource Ink}" BorderThickness="2" Padding="1">
+    <Border BorderThickness="1,1,1,1" BorderBrush="{StaticResource Ridge}" Padding="11,0,11,9">
+      <StackPanel>
+        <Grid Height="42" Background="{StaticResource Zero}" MouseLeftButtonDown="Drag">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <Path Data="M0,11 V16 M5,6 V21 M10,1 V26 M15,9 V18 M20,4 V23 M25,10 V17" Stroke="{StaticResource Mint}" StrokeThickness="3" Width="27" Height="26" Stretch="Fill" VerticalAlignment="Center"/>
+            <TextBlock Text="NIGHTWAVE" FontFamily="{StaticResource Face}" FontWeight="Bold" FontSize="20" VerticalAlignment="Center" Margin="10,1,8,0"/>
+          </StackPanel>
+          <StackPanel Grid.Column="1" Margin="6,0,12,0" VerticalAlignment="Center">
+            <Border BorderBrush="{StaticResource Ridge}" BorderThickness="0,0,0,1" Height="3" Background="{StaticResource Panel}"/>
+            <Border BorderBrush="{StaticResource Ridge}" BorderThickness="0,0,0,1" Height="3" Background="{StaticResource Panel}"/>
+            <Border BorderBrush="{StaticResource Ridge}" BorderThickness="0,0,0,1" Height="3" Background="{StaticResource Panel}"/>
+          </StackPanel>
+          <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button Style="{StaticResource Small}" x:Name="OptionsButton" Click="OptionsClick" ToolTip="Settings  (Ctrl+,)" AutomationProperties.Name="Settings">
+              <Path Data="M19,3 A7,7 0 0 0 10,12 L2,20 A2.1,2.1 0 1 0 5,23 L13,15 A7,7 0 0 0 22,6 L18,10 L15,9 L14,7 Z" Fill="{StaticResource Text}" Width="18" Height="18" Stretch="Uniform"/>
+            </Button>
+            <Button Style="{StaticResource Small}" Click="Minimize" ToolTip="Minimize" AutomationProperties.Name="Minimize">
+              <Path Data="M0,0 L13,0" Stroke="{StaticResource Soft}" StrokeThickness="2" Margin="0,9,0,0"/>
+            </Button>
+            <Button Style="{StaticResource Small}" Click="ExitClick" ToolTip="Close Nightwave" AutomationProperties.Name="Close Nightwave">
+              <Path Data="M0,0 L12,12 M12,0 L0,12" Stroke="{StaticResource Text}" StrokeThickness="2"/>
+            </Button>
+          </StackPanel>
+        </Grid>
+        <Border BorderThickness="1" BorderBrush="{StaticResource Ridge}">
+          <Border BorderThickness="3" BorderBrush="{StaticResource Ink}" Background="{StaticResource Glass}" Padding="12,10,12,8">
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="156"/><ColumnDefinition Width="25"/><ColumnDefinition/></Grid.ColumnDefinitions>
+              <Grid.RowDefinitions><RowDefinition Height="35"/><RowDefinition Height="29"/><RowDefinition Height="36"/></Grid.RowDefinitions>
+              <local:LedClock x:Name="Clock" Grid.RowSpan="2" Height="48" VerticalAlignment="Top" Margin="1,4,1,0"/>
+              <local:Spectrum x:Name="Bars" Grid.Row="2" Margin="1,0,0,3" AutomationProperties.Name="Live audio spectrum"/>
+              <Border Grid.RowSpan="3" Grid.Column="1" Width="1" Background="{StaticResource Off}"/>
+              <TextBlock x:Name="TitleLine" VerticalAlignment="Center" Grid.Column="2" FontSize="23" TextTrimming="CharacterEllipsis"
+                FontWeight="SemiBold" FontFamily="{StaticResource Face}" Foreground="{StaticResource Mint}"/>
+              <DockPanel Grid.Row="1" Grid.Column="2" VerticalAlignment="Center">
+                <TextBlock x:Name="Duration" DockPanel.Dock="Right" Foreground="{StaticResource Phosphor}" FontFamily="{StaticResource Digits}" FontSize="15"/>
+                <TextBlock x:Name="StyleName" FontWeight="SemiBold" Foreground="{StaticResource Amber}" FontSize="15" TextTrimming="CharacterEllipsis"/>
+              </DockPanel>
+              <Border Grid.Column="2" Grid.Row="2" BorderBrush="{StaticResource Off}" BorderThickness="0,1,0,0" Margin="0,5,0,0" Padding="0,5,0,0">
+                <DockPanel VerticalAlignment="Center">
+                  <TextBlock x:Name="FormatText" DockPanel.Dock="Right" Text="48 kHz   Stereo" Foreground="{StaticResource Phosphor}" FontSize="13"/>
+                  <TextBlock x:Name="PlayState" Foreground="{StaticResource Mint}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+              </Border>
+            </Grid>
+          </Border>
+        </Border>
+        <Slider x:Name="Position" Maximum="1000" LargeChange="50" SmallChange="10" ValueChanged="PositionChanged" ToolTip="Track position" AutomationProperties.Name="Track position"/>
+        <Grid Margin="0,0,0,6">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <Button Style="{StaticResource Control}" x:Name="Restart" Click="RestartClick" ToolTip="Restart track  (Home)" AutomationProperties.Name="Restart track">
+              <Path Data="M0,0 H3 V16 H0Z M17,0 V16 L5,8 Z" Fill="{StaticResource Ink}"/>
+            </Button>
+            <Button Style="{StaticResource Control}" x:Name="Play" Width="57" Background="{StaticResource Sun}" Click="PlayClick" ToolTip="Play  (Space)" AutomationProperties.Name="Play">
+              <Path Data="M0,0 L17,10 L0,20 Z" Fill="{StaticResource Ink}" Margin="3,0,0,0"/>
+            </Button>
+            <Button Style="{StaticResource Control}" x:Name="Pause" Click="PauseClick" ToolTip="Pause  (Space)" AutomationProperties.Name="Pause">
+              <Path Data="M0,0 H5 V16 H0Z M10,0 H15 V16 H10Z" Fill="{StaticResource Ink}"/>
+            </Button>
+            <Button Style="{StaticResource Control}" x:Name="Stop" Click="StopClick" ToolTip="Stop radio" AutomationProperties.Name="Stop radio">
+              <Rectangle Width="15" Height="15" Fill="{StaticResource Ink}"/>
+            </Button>
+            <Button Style="{StaticResource Control}" x:Name="Skip" Click="SkipClick" ToolTip="Next track  (N)" AutomationProperties.Name="Next track">
+              <Path Data="M0,0 V16 L12,8 Z M14,0 H17 V16 H14Z" Fill="{StaticResource Ink}"/>
+            </Button>
+          </StackPanel>
+          <DockPanel Grid.Column="1" Margin="10,0,7,0" VerticalAlignment="Center">
+            <Button Style="{StaticResource Small}" Click="MuteClick" ToolTip="Mute  (M)" AutomationProperties.Name="Toggle mute">
+              <Grid>
+                <Path Data="M0,5 L4,5 L10,0 L10,16 L4,11 L0,11 Z" Fill="{StaticResource Text}" Margin="0,0,10,0"/>
+                <Path x:Name="SoundIcon" Data="M13,5 Q16,8 13,11 M16,2 Q22,8 16,14" Stroke="{StaticResource Text}" StrokeThickness="1.6"/>
+              </Grid>
+            </Button>
+            <TextBlock DockPanel.Dock="Right" Width="41" TextAlignment="Right" VerticalAlignment="Center" x:Name="VolumeText" FontSize="14" FontFamily="{StaticResource Digits}"/>
+            <Slider x:Name="Volume" Maximum="100" ValueChanged="VolumeChanged" Foreground="{StaticResource Amber}" AutomationProperties.Name="Volume" SmallChange="2" LargeChange="10" IsSnapToTickEnabled="True"/>
+          </DockPanel>
+          <Button Style="{StaticResource Control}" Grid.Column="2" Click="OpenSongs" ToolTip="Open saved songs  (Ctrl+O)" AutomationProperties.Name="Open saved songs">
+            <Path Data="M0,3 V1 Q0,0 1,0 H8 L11,3 H20 V5 H3 L0,14 Z M4,7 H23 L20,16 H1 Z" Fill="{StaticResource Ink}"/>
+          </Button>
+        </Grid>
+        <Border Background="{StaticResource Ink}" BorderThickness="1,1,1,1" BorderBrush="{StaticResource Ridge}" Padding="11,7,11,8">
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="72"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Grid.RowDefinitions><RowDefinition Height="27"/><RowDefinition Height="27"/></Grid.RowDefinitions>
+            <TextBlock Text="Up next" VerticalAlignment="Center" Foreground="{StaticResource Soft}" FontSize="13"/>
+            <TextBlock Text="Narrator" Grid.Row="1" VerticalAlignment="Center" Foreground="{StaticResource Soft}" FontSize="13"/>
+            <TextBlock x:Name="NextName" Grid.Column="1" VerticalAlignment="Center" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,0,6,0"/>
+            <TextBlock x:Name="NextState" Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{StaticResource Mint}" FontSize="13" MaxWidth="192" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="NarratorState" Grid.Column="1" Grid.Row="1" VerticalAlignment="Center" Foreground="{StaticResource Text}" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="Pool" Grid.Column="2" Grid.Row="1" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource Soft}" FontSize="13"/>
+          </Grid>
+        </Border>
+      </StackPanel>
+    </Border>
+  </Border>
+</Window>

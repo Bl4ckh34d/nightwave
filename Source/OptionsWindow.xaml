@@ -1,0 +1,132 @@
+<Window x:Class="Nightwave.OptionsWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Nightwave Settings" Style="{StaticResource Surface}"
+ WindowStartupLocation="CenterOwner" Width="680" Height="685" MinWidth="635" MinHeight="460" ResizeMode="CanResize" ShowInTaskbar="False"
+ WindowStyle="None">
+  <WindowChrome.WindowChrome><WindowChrome CaptionHeight="0" ResizeBorderThickness="5" GlassFrameThickness="0" CornerRadius="0"/></WindowChrome.WindowChrome>
+  <Window.Resources>
+    <Style TargetType="ScrollBar">
+      <Setter Property="Width" Value="13"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ScrollBar">
+            <Border Background="{StaticResource Ink}" CornerRadius="2" Margin="1,2">
+              <Track x:Name="PART_Track" IsDirectionReversed="True" Orientation="Vertical">
+                <Track.DecreaseRepeatButton>
+                  <RepeatButton Command="ScrollBar.PageUpCommand" Focusable="False">
+                    <RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="{StaticResource Zero}"/></ControlTemplate></RepeatButton.Template>
+                  </RepeatButton>
+                </Track.DecreaseRepeatButton>
+                <Track.Thumb>
+                  <Thumb MinHeight="25" Background="{StaticResource Edge}" Cursor="Hand">
+                    <Thumb.Template><ControlTemplate TargetType="Thumb">
+                      <Border Background="{TemplateBinding Background}" CornerRadius="2" Margin="2"/>
+                      <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource Text}"/></Trigger>
+                        <Trigger Property="IsDragging" Value="True"><Setter Property="Background" Value="{StaticResource Mint}"/></Trigger>
+                      </ControlTemplate.Triggers>
+                    </ControlTemplate></Thumb.Template>
+                  </Thumb>
+                </Track.Thumb>
+                <Track.IncreaseRepeatButton>
+                  <RepeatButton Command="ScrollBar.PageDownCommand" Focusable="False">
+                    <RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="{StaticResource Zero}"/></ControlTemplate></RepeatButton.Template>
+                  </RepeatButton>
+                </Track.IncreaseRepeatButton>
+              </Track>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="RadioButton">
+      <Setter Property="Foreground" Value="{StaticResource Text}"/><Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Cursor" Value="Hand"/><Setter Property="Height" Value="36"/><Setter Property="FontSize" Value="13"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
+        <Border x:Name="focus" BorderThickness="2" BorderBrush="{StaticResource Zero}" CornerRadius="4">
+          <Border x:Name="base" Background="{StaticResource Ink}" BorderBrush="{StaticResource Ridge}" BorderThickness="1" CornerRadius="2" Padding="12,0">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsChecked" Value="True"><Setter Property="Foreground" Value="{StaticResource Mint}"/><Setter TargetName="base" Property="Background" Value="{StaticResource Off}"/><Setter TargetName="base" Property="BorderBrush" Value="{StaticResource Mint}"/></Trigger>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="base" Property="BorderBrush" Value="{StaticResource Text}"/></Trigger>
+          <Trigger Property="IsPressed" Value="True"><Setter TargetName="base" Property="Opacity" Value=".7"/></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="focus" Property="BorderBrush" Value="{StaticResource Focus}"/></Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".48"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+  </Window.Resources>
+  <Border x:Name="ShellBoard" Background="{StaticResource Shell}" BorderThickness="2" BorderBrush="{StaticResource Ridge}">
+    <DockPanel>
+      <DockPanel DockPanel.Dock="Top" Height="51" Background="{StaticResource Steel}" MouseLeftButtonDown="Drag">
+        <Button Style="{StaticResource Small}" DockPanel.Dock="Right" Click="CancelClick" ToolTip="Close without saving" AutomationProperties.Name="Close" Margin="0,0,10,0">
+          <Path Data="M0,0 L12,12 M12,0 L0,12" Stroke="{StaticResource Text}" StrokeThickness="2"/>
+        </Button>
+        <TextBlock Text="Settings" FontSize="21" FontFamily="{StaticResource Face}" FontWeight="Bold" VerticalAlignment="Center" Margin="20,0,26,0"/>
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <RadioButton x:Name="ProgramTab" Content="Station" GroupName="Pages" IsChecked="True" Checked="ShowPage"/>
+          <RadioButton x:Name="ModelsTab" Content="Local models" GroupName="Pages" Checked="ShowPage"/>
+        </StackPanel>
+      </DockPanel>
+      <Border DockPanel.Dock="Bottom" BorderThickness="0,1,0,0" BorderBrush="{StaticResource Ridge}" Padding="16,11" Background="{StaticResource Panel}">
+        <DockPanel>
+          <Button Style="{StaticResource Gold}" x:Name="SaveButton" DockPanel.Dock="Right" Width="112" Click="SaveClick" IsDefault="True" Content="Save settings"/>
+          <Button DockPanel.Dock="Right" Width="84" Click="CancelClick" IsCancel="True" Content="Cancel" Margin="2,0,6,0"/>
+          <TextBlock x:Name="Feedback" VerticalAlignment="Center" Foreground="{StaticResource Soft}" FontSize="13" TextWrapping="Wrap" Margin="2,0,6,0"/>
+        </DockPanel>
+      </Border>
+      <Grid>
+        <DockPanel x:Name="StationPage" Margin="18,10,18,0">
+          <Grid DockPanel.Dock="Top">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <CheckBox x:Name="EnableHost" Content="Enable narrator" VerticalAlignment="Center" FontWeight="SemiBold"/>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" IsEnabled="{Binding IsChecked, ElementName=EnableHost}">
+              <RadioButton x:Name="Female" Content="Female   /   Mara" GroupName="Host" MinWidth="140"/>
+              <RadioButton x:Name="Male" Content="Male   /   Miles" GroupName="Host" MinWidth="140"/>
+            </StackPanel>
+          </Grid>
+          <DockPanel DockPanel.Dock="Top" Margin="0,4,0,10">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+              <RadioButton x:Name="Short" GroupName="Duration" Content="2:00" Width="70"/>
+              <RadioButton x:Name="Normal" GroupName="Duration" Content="2:45" Width="70"/>
+              <RadioButton x:Name="Long" GroupName="Duration" Content="3:30" Width="70"/>
+              <RadioButton x:Name="Extended" GroupName="Duration" Content="4:30" Width="70"/>
+            </StackPanel>
+            <TextBlock Text="Target track length" VerticalAlignment="Center" Margin="6,0"/>
+          </DockPanel>
+          <Border DockPanel.Dock="Top" BorderThickness="0,1,0,0" BorderBrush="{StaticResource Line}" Padding="3,11,3,8">
+            <DockPanel>
+              <TextBlock x:Name="Count" DockPanel.Dock="Right" FontWeight="SemiBold" Foreground="{StaticResource Mint}" VerticalAlignment="Center"/>
+              <TextBlock Text="Random genre pool" FontSize="18" FontWeight="SemiBold" FontFamily="{StaticResource Face}"/>
+            </DockPanel>
+          </Border>
+          <DockPanel DockPanel.Dock="Top" Margin="2,0,0,9">
+            <Button Content="Clear all" DockPanel.Dock="Right" Click="NoneClick"/>
+            <Button Content="Select all" DockPanel.Dock="Right" Click="AllClick"/>
+            <Button Content="Original eight" DockPanel.Dock="Right" Click="DefaultsClick" Margin="6,0,1,0"/>
+            <Grid>
+              <TextBox x:Name="Search" TextChanged="Filter" AutomationProperties.Name="Search genres"/>
+              <TextBlock x:Name="Watermark" Text="Search genres" IsHitTestVisible="False" Margin="10,0" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/>
+            </Grid>
+          </DockPanel>
+          <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" CanContentScroll="False" Padding="0,0,8,12">
+            <StackPanel x:Name="Groups"/>
+          </ScrollViewer>
+        </DockPanel>
+        <ScrollViewer x:Name="ModelsPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Margin="23,15,18,4">
+          <StackPanel Margin="0,0,7,12">
+            <TextBlock FontFamily="{StaticResource Face}" FontSize="18" FontWeight="SemiBold" Text="Model locations"/>
+            <TextBlock Foreground="{StaticResource Soft}" TextWrapping="Wrap" Margin="0,6,0,10" Text="Choose local executables you trust. ACE Music uses the loopback service on port 23765. Gemma and VoxCPM2 run on the CPU."/>
+            <StackPanel x:Name="Fields"/>
+            <TextBlock Margin="0,12,0,4" Foreground="{StaticResource Soft}" TextWrapping="Wrap" Text="Music generation requires ACE Music V1 Flash. If speech is unavailable, the station crossfades without a voice break."/>
+            <StackPanel Orientation="Horizontal" Margin="0,4">
+              <Button Click="LogsClick" Content="Open local settings and logs"/>
+              <Button Click="NoticesClick" Content="Third-party notices"/>
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </Grid>
+    </DockPanel>
+  </Border>
+</Window>

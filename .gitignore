@@ -1,0 +1,25 @@
+# Music and per-machine state are private to each station.
+/Songs/
+*.wav
+!Source/Mara.wav
+!Source/Miles.wav
+*.part
+*.log
+**/models.json
+**/settings.json
+*.gguf
+*.safetensors
+*.pth
+
+# Local builds and editor state
+*.exe
+*.dll
+*.pdb
+[Bb]in/
+[Oo]bj/
+.vs/
+.vscode/
+*.user
+__pycache__/
+.hallmark/
+*.tmp
