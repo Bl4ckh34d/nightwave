@@ -4,12 +4,13 @@
     <TargetFramework>net8.0-windows</TargetFramework>
     <RootNamespace>Nightwave</RootNamespace>
     <Nullable>enable</Nullable>
+    <DefineConstants>$(DefineConstants);CHECKS</DefineConstants>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Compile Include="../Source/PhoneServer.cs" />
-    <Compile Include="../Source/VoiceArchive.cs" />
+    <Compile Include="../Source/Install.cs" />
     <Compile Include="../Source/Listeners.cs" />
     <Compile Include="../Source/Catalogue.cs" />
     <EmbeddedResource Include="../Source/Genres.txt" LogicalName="Nightwave.Genres.txt" />

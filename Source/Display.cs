@@ -43,6 +43,11 @@ public sealed class Spectrum : FrameworkElement
     const int Count = 31;
     readonly float[] bands = new float[Count], peaks = new float[Count], pcm = new float[2048];
     readonly Complex[] fft = new Complex[2048];
+    internal float[] Levels => bands;
+    internal void SampleWave(float[] wave)
+    {
+        for (int i = 0; i < wave.Length; i++) wave[i] = pcm[i * 8];
+    }
     internal void Show(Mixer bus, bool play)
     {
         if (!SystemParameters.ClientAreaAnimation) play = false;

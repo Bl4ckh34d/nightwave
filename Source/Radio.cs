@@ -2,7 +2,7 @@ namespace Nightwave;
 
 internal sealed class Radio
 {
-    public readonly Mixer Bus = new(recordHistory: true);
+    public readonly Mixer Bus = new();
     public readonly ListenerInbox Inbox = new();
     public volatile Settings Options;
     public volatile string Status = "Ready";
@@ -31,7 +31,7 @@ internal sealed class Radio
         life = new();
         Running = true;
         Fault = null;
-        Status = "Loading songs";
+        Status = "Starting station";
         broadcast = Task.Run(() => Produce(life.Token));
     }
     public async Task Stop()
@@ -46,7 +46,6 @@ internal sealed class Radio
         life.Dispose();
         life = null;
         Bus.Clear();
-        await Bus.FinishWrites();
         Upcoming = null;
         VoiceState = "";
         Status = "Ready";
@@ -63,28 +62,6 @@ internal sealed class Radio
     {
         used.Clear();
         recent.Clear();
-        try
-        {
-            var library = Song.Library().ToArray();
-            foreach (var song in library.Take(5).Reverse()) Remember(song.Track);
-            for (int index = 0; index < library.Length; index++)
-            {
-                ct.ThrowIfCancellationRequested();
-                var song = library[index];
-                if (!Options.Genres.Contains(song.Track.Genre)) continue;
-                try
-                {
-                    var warm = Song.Open(song.File, song.Track);
-                    if (!Options.Genres.Contains(warm.Track.Genre)) continue;
-                    Bus.SeedHistory(VoiceArchive.Earlier(library, index));
-                    Bus.Load(warm);
-                    used.Add(warm.Track.Genre);
-                    break;
-                }
-                catch (Exception e) { Paths.Log("Library " + e.Message); }
-            }
-        }
-        catch (Exception e) when (e is not OperationCanceledException) { Paths.Log(e.Message); }
         var missed = new HashSet<(int From, int To, string Speaker, bool Explicit)>();
         while (!ct.IsCancellationRequested)
         {
@@ -114,7 +91,6 @@ internal sealed class Radio
                 if (line == null) missed.Add(key);
                 else if (Options.Narrator && Options.Host == line.Host && Options.ExplicitBanter == line.ExplicitBanter)
                 {
-                    SaveVoice(line);
                     Bus.Narrate(line);
                 }
                 return true;
@@ -127,7 +103,7 @@ internal sealed class Radio
                 Status = "Reading request";
                 try
                 {
-                    idea = await Host.Interpret(note, selected.Host, selected.ExplicitBanter, ct);
+                    idea = await Host.Interpret(note, selected.Host, selected.ExplicitBanter, ct, selected.Mixed);
                     if (!idea.Music && !canSpeak)
                     {
                         Inbox.HoldForHost(note);
@@ -136,8 +112,15 @@ internal sealed class Radio
                 }
                 catch (Exception e) when (!ct.IsCancellationRequested)
                 {
-                    // Leave the message in the inbox for the next slot.
-                    Paths.Log("Studio message deferred: " + e.GetType().Name);
+                    // Preserve a direct genre request even if the host model is down.
+                    // Never send the raw message to ACE.
+                    if (Genre.DirectRequest(note.Text) is { } requested)
+                    {
+                        string address = note.Name == "" ? "You got it" : $"You got it, {note.Name}";
+                        idea = new(requested.Name, "", $"{address}! Let's hear some {requested.Name}.", note.Name)
+                        { Context = new(note.Text, selected.Host, selected.ExplicitBanter, "request", "", "") };
+                    }
+                    Paths.Log("Studio interpretation " + e.GetType().Name);
                 }
             }
             var draft = ListenerIdea.Prepare(idea, selected, current?.Track.Genre, used);
@@ -186,8 +169,7 @@ internal sealed class Radio
                     {
                         var audio = speech == null ? null : await speech;
                         speech = null;
-                        if (audio != null) SaveVoice(audio);
-                        else if (attempted != null && current != null)
+                        if (audio == null && attempted != null && current != null)
                             missed.Add((current.Track.Seed, rendered.Track.Seed, s.Host, s.ExplicitBanter));
                         if (Bus.Enqueue(current, rendered, audio))
                         {
@@ -224,11 +206,6 @@ internal sealed class Radio
             }
         }
     }
-    static void SaveVoice(Announcement audio)
-    {
-        try { VoiceArchive.Save(audio); }
-        catch (Exception e) { Paths.Log("Saving voice " + e.Message); }
-    }
     public string QueueStatus
     {
         get
@@ -255,6 +232,7 @@ internal sealed class Radio
         catch (Exception e) when (!token.IsCancellationRequested)
         {
             DesignFallback = true;
+            draft = draft with { Vocals = false, VocalLanguage = null, VocalStyle = null, Lyrics = null };
             Paths.Log("Local prompt fallback " + e.Message);
         }
         token.ThrowIfCancellationRequested();

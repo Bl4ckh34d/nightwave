@@ -2,7 +2,10 @@ using NAudio.Wave;
 
 namespace Nightwave;
 
-internal record Announcement(int From, int To, string Host, float[] Data, bool ExplicitBanter = true, int Cue = -1);
+internal record Announcement(int From, int To, string Host, float[] Data, bool ExplicitBanter = true)
+{
+    public const int MaxSeconds = 60;
+}
 internal record View(Song? Now, Song? Next, int Frame, bool Paused, bool Mixing, bool Waiting, bool Skip, string? Speaking, bool HasBreak);
 internal record PhoneBlock(byte[] Audio, Tune Track, int Frame, int Duration, string? Speaker);
 internal readonly record struct ProgramQueue(Song? Now, Song? Next, Song? Second, bool HasBreak, bool HasSecondBreak)
@@ -12,7 +15,7 @@ internal readonly record struct ProgramQueue(Song? Now, Song? Next, Song? Second
 }
 
 // One 48 kHz clock drives both decks and the mono voice. No model, file or UI work in Read.
-internal sealed class Mixer(bool recordHistory = false) : ISampleProvider
+internal sealed class Mixer : ISampleProvider
 {
     const int Hz = Song.Hz;
     readonly object gate = new();
@@ -70,123 +73,12 @@ internal sealed class Mixer(bool recordHistory = false) : ISampleProvider
     public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(Hz, 2);
     Song? now, next, retiring;
     Announcement? pending, live;
-    // The producer owns the live queue, even when the listener rewinds.
-    // The second slot never participates in replay until it moves to first.
     Song? second;
     Announcement? secondVoice;
-    // The rest of the history stores file references, never full PCM tracks.
-    readonly List<(string File, Tune Track)> playlist = [];
-    Song? anchor, reserved;
-    Announcement? reservedVoice;
     bool narrator = true, explicitBanter = true;
-    int cursor = -1;
-    readonly SemaphoreSlim navigation = new(1, 1);
-    Task archiveWork = Task.CompletedTask;
-    public bool Replaying { get { lock (gate) return anchor != null; } }
-    public bool CanGoBack { get { lock (gate) return cursor > 0; } }
-    public Task FinishWrites() { lock (gate) return archiveWork; }
     public ProgramQueue Production
     {
-        get
-        {
-            lock (gate) return anchor == null
-                ? new(now, next, second, pending != null, secondVoice != null)
-                : new(anchor, reserved, second, reservedVoice != null, secondVoice != null);
-        }
-    }
-    public void SeedHistory((string File, Tune Track)[] older)
-    {
-        lock (gate) if (now == null) playlist.AddRange(older);
-    }
-    public async Task<bool> Previous(Func<string, Tune, Song>? open = null)
-    {
-        await navigation.WaitAsync();
-        try
-        {
-            Song expected;
-            (string File, Tune Track) entry;
-            lock (gate)
-            {
-                if (now == null || cursor < 1) return false;
-                entry = playlist[cursor - 1];
-                expected = now;
-            }
-            await FinishWrites();
-            var prior = await Task.Run(() => (open ?? Song.Open)(entry.File, entry.Track));
-            var line = await Task.Run(() => VoiceArchive.Read(prior.Track.Seed, expected.Track.Seed));
-            lock (gate)
-            {
-                if (now != expected || cursor < 1) return false;
-                if (anchor == null) { anchor = now; reserved = next; reservedVoice = pending; }
-                else Release(ref pending);
-                Release(ref live);
-                cursor--;
-                next = retiring = now;
-                now = prior;
-                pending = line;
-                lastFrame = frame;
-                frame = elapsed = speechEnd = intro = 0;
-                fadeLength = bridge = Hz / 5;
-                skip = waiting = vocalFade = false;
-                return true;
-            }
-        }
-        catch (Exception e) { Paths.Log("Previous " + e.Message); return false; }
-        finally { navigation.Release(); }
-    }
-
-    // Called under the mixer lock on the first frame of the incoming song.
-    void AdvanceProgram(Song outgoing, Song incoming, Announcement? voice, int cue)
-    {
-        cursor++;
-        if (anchor == null)
-        {
-            next = second;
-            pending = secondVoice;
-            second = null;
-            secondVoice = null;
-            // Replays load the actual recording. Do not hold listener notes in history.
-            playlist.Add((incoming.FileName, incoming.Track with { Listener = null }));
-            if (recordHistory && incoming.FileName.Length > 0)
-            {
-                int from = outgoing.Track.Seed, to = incoming.Track.Seed;
-                string? name = voice?.Host;
-                bool banter = voice?.ExplicitBanter ?? false;
-                archiveWork = archiveWork.ContinueWith(_ =>
-                {
-                    try { VoiceArchive.Mark(from, to, name, banter, cue); }
-                    catch (Exception e) { Paths.Log("Cue " + e.Message); }
-                }, TaskScheduler.Default);
-            }
-            WakeProducer();
-            return;
-        }
-        if (incoming == anchor)
-        {
-            next = reserved;
-            pending = reservedVoice;
-            anchor = reserved = null;
-            reservedVoice = null;
-            return;
-        }
-        var following = playlist[cursor + 1];
-        var head = anchor;
-        archiveWork = archiveWork.ContinueWith(_ =>
-        {
-            try
-            {
-                var song = following.Track.Seed == head.Track.Seed ? head : Song.Open(following.File, following.Track);
-                var clip = VoiceArchive.Read(incoming.Track.Seed, song.Track.Seed);
-                lock (gate)
-                    if (now == incoming && anchor == head) { next = song; pending = clip; }
-            }
-            catch (Exception e)
-            {
-                Paths.Log("Replay " + e.Message);
-                lock (gate)
-                    if (now == incoming && anchor == head) { next = head; cursor = playlist.Count - 2; }
-            }
-        }, TaskScheduler.Default);
+        get { lock (gate) return new(now, next, second, pending != null, secondVoice != null); }
     }
     int frame, lastFrame, fadeLength, elapsed, bridge, speechEnd, intro;
     bool paused, skip, waiting;
@@ -250,8 +142,6 @@ internal sealed class Mixer(bool recordHistory = false) : ISampleProvider
             keepHistory = s.PhoneEnabled;
             if (!keepHistory) ForgetHistory();
             WakeProducer();
-            ref var coming = ref (anchor == null ? ref next : ref reserved);
-            ref var clip = ref (anchor == null ? ref pending : ref reservedVoice);
             bool Excluded(Song? song) => song != null && song.Track.Listener?.Music != true &&
                 !s.Genres.Contains(song.Track.Genre);
             if (Excluded(second))
@@ -259,15 +149,15 @@ internal sealed class Mixer(bool recordHistory = false) : ISampleProvider
                 second = null;
                 Release(ref secondVoice);
             }
-            if (Excluded(coming))
+            if (Excluded(next))
             {
                 // The old second intro referred to the removed song.
-                coming = second;
+                next = second;
                 second = null;
-                Release(ref clip);
+                Release(ref pending);
                 Release(ref secondVoice);
             }
-            if (!s.Narrator || clip?.Host != s.Host || clip.ExplicitBanter != s.ExplicitBanter) Release(ref clip);
+            if (!s.Narrator || pending?.Host != s.Host || pending.ExplicitBanter != s.ExplicitBanter) Release(ref pending);
             if (!s.Narrator || secondVoice?.Host != s.Host || secondVoice.ExplicitBanter != s.ExplicitBanter) Release(ref secondVoice);
             if (!s.Narrator && live != null)
             {
@@ -285,10 +175,6 @@ internal sealed class Mixer(bool recordHistory = false) : ISampleProvider
             Release(ref secondVoice);
             audience?.TrySetCanceled();
             audience = null;
-            playlist.Clear();
-            cursor = -1;
-            anchor = reserved = null;
-            Release(ref reservedVoice);
             Release(ref live);
             Release(ref pending);
             frame = lastFrame = elapsed = fadeLength = 0;
@@ -312,11 +198,8 @@ internal sealed class Mixer(bool recordHistory = false) : ISampleProvider
             if (now == null)
             {
                 now = song; intro = 1200; frame = 0;
-                cursor = playlist.Count;
-                playlist.Add((song.FileName, song.Track with { Listener = null }));
             }
             else if (queue.Next != null) second = song;
-            else if (anchor != null) reserved = song;
             else next = song;
             if (voice != null) Narrate(voice);
             return true;
@@ -330,9 +213,8 @@ internal sealed class Mixer(bool recordHistory = false) : ISampleProvider
             if (narrator && (explicitBanter || !speech.ExplicitBanter) &&
                 pair.Now?.Track.Seed == speech.From && pair.Next?.Track.Seed == speech.To)
             {
-                ref var clip = ref (anchor == null ? ref pending : ref reservedVoice);
-                Release(ref clip);
-                clip = speech;
+                Release(ref pending);
+                pending = speech;
                 return true;
             }
             if (narrator && (explicitBanter || !speech.ExplicitBanter) &&
@@ -378,7 +260,11 @@ internal sealed class Mixer(bool recordHistory = false) : ISampleProvider
             if (!narrator || (!explicitBanter && pending?.ExplicitBanter == true)) Release(ref pending);
             live = pending;
             pending = null;
-            AdvanceProgram(retiring, now, live, skip ? -1 : lastFrame);
+            next = second;
+            pending = secondVoice;
+            second = null;
+            secondVoice = null;
+            WakeProducer();
             fadeLength = Math.Max(1, Math.Min(retiring.Frames - lastFrame,
                 skip && live == null ? 2 * Hz : wanted));
             skip = waiting = false;
@@ -419,7 +305,6 @@ internal sealed class Mixer(bool recordHistory = false) : ISampleProvider
             int end = offset + count;
             var line = narrator && (explicitBanter || pending?.ExplicitBanter != true) ? pending : null;
             int wanted = AlignedSpan(now, line == null ? 6 * Hz : line.Data.Length + 2 * Hz);
-            if (line is { Cue: >= 0 } && line.Cue < now.Frames) wanted = now.Frames - line.Cue;
             int loopSpan = AlignedSpan(now, 4 * Hz);
             for (int i = offset; i + 1 < end; i += 2)
             {

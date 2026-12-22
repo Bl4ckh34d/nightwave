@@ -4,7 +4,7 @@
   ResizeMode="CanMinimize" WindowStyle="None" PreviewKeyDown="Shortcut" Closing="ClosingPlayer">
   <WindowChrome.WindowChrome><WindowChrome CaptionHeight="0" ResizeBorderThickness="0" GlassFrameThickness="0" CornerRadius="0"/></WindowChrome.WindowChrome>
   <Viewbox x:Name="Case" Stretch="Fill">
-  <Border Width="570" Height="386" UseLayoutRounding="False" Background="{StaticResource Steel}" BorderBrush="{StaticResource Ink}" BorderThickness="2" Padding="1">
+  <Border x:Name="Chassis" Width="570" Height="386" UseLayoutRounding="False" Background="{StaticResource Steel}" BorderBrush="{StaticResource Ink}" BorderThickness="2" Padding="1">
     <Border BorderThickness="1,1,1,1" BorderBrush="{StaticResource Ridge}" Padding="11,0,11,9">
       <StackPanel>
         <Grid Height="42" Background="{StaticResource Zero}" MouseLeftButtonDown="Drag">
@@ -36,7 +36,7 @@
               <Grid.ColumnDefinitions><ColumnDefinition Width="156"/><ColumnDefinition Width="25"/><ColumnDefinition/></Grid.ColumnDefinitions>
               <Grid.RowDefinitions><RowDefinition Height="35"/><RowDefinition Height="29"/><RowDefinition Height="36"/></Grid.RowDefinitions>
               <local:LedClock x:Name="Clock" Grid.RowSpan="2" Height="48" VerticalAlignment="Top" Margin="1,4,1,0"/>
-              <local:Spectrum x:Name="Bars" Grid.Row="2" Margin="1,0,0,3" AutomationProperties.Name="Live audio spectrum"/>
+              <local:Spectrum x:Name="Bars" Grid.Row="2" Cursor="Hand" ToolTip="Open visualizer  (V)" MouseLeftButtonUp="SpectrumClick" Margin="1,0,0,3" AutomationProperties.Name="Live audio spectrum"/>
               <Border Grid.RowSpan="3" Grid.Column="1" Width="1" Background="{StaticResource Off}"/>
               <TextBlock x:Name="TitleLine" VerticalAlignment="Center" Grid.Column="2" FontSize="23" TextTrimming="CharacterEllipsis"
                 FontWeight="SemiBold" FontFamily="{StaticResource Face}" Foreground="{StaticResource Mint}"/>
@@ -57,9 +57,6 @@
         <Grid Margin="0,0,0,6">
           <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
           <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-            <Button Style="{StaticResource Control}" x:Name="Previous" Click="PreviousClick" ToolTip="Previous song  (P)   /   Restart  (Home)" AutomationProperties.Name="Previous song">
-              <Path Data="M0,0 H3 V16 H0Z M17,0 V16 L5,8 Z" Fill="{StaticResource Ink}"/>
-            </Button>
             <Button Style="{StaticResource Control}" x:Name="Play" Width="57" Background="{StaticResource Sun}" Click="PlayClick" ToolTip="Play  (Space)" AutomationProperties.Name="Play">
               <Path Data="M0,0 L17,10 L0,20 Z" Fill="{StaticResource Ink}" Margin="3,0,0,0"/>
             </Button>
@@ -83,8 +80,8 @@
             <TextBlock DockPanel.Dock="Right" Width="41" TextAlignment="Right" VerticalAlignment="Center" x:Name="VolumeText" FontSize="14" FontFamily="{StaticResource Digits}"/>
             <Slider x:Name="Volume" Maximum="100" ValueChanged="VolumeChanged" Foreground="{StaticResource Amber}" AutomationProperties.Name="Volume" SmallChange="2" LargeChange="10" IsSnapToTickEnabled="True"/>
           </DockPanel>
-          <Button Style="{StaticResource Control}" Grid.Column="2" Click="OpenSongs" ToolTip="Open saved songs  (Ctrl+O)" AutomationProperties.Name="Open saved songs">
-            <Path Data="M0,3 V1 Q0,0 1,0 H8 L11,3 H20 V5 H3 L0,14 Z M4,7 H23 L20,16 H1 Z" Fill="{StaticResource Ink}"/>
+          <Button Style="{StaticResource Control}" Grid.Column="2" x:Name="VisualButton" Click="ToggleVisual" ToolTip="Open or close visualizer  (V)" AutomationProperties.Name="Visualizer">
+            <Path Data="M1 9V14 M6 4V19 M11 1V22 M16 6V17 M21 9V14" Stroke="{StaticResource Ink}" StrokeThickness="3" Width="23" Height="22" Stretch="Uniform"/>
           </Button>
         </Grid>
         <Border Background="{StaticResource Ink}" BorderThickness="1,1,1,1" BorderBrush="{StaticResource Ridge}" Padding="11,7,11,8">
@@ -116,6 +113,12 @@
           <Button Grid.Column="2" Style="{StaticResource Gold}" x:Name="SendNote" Width="96" Height="42"
                   Content="Send" AutomationProperties.Name="Send to studio" Click="SendClick"/>
         </Grid>
+        <Border x:Name="OnAirPost" Visibility="Collapsed" Margin="0,6,0,0" Background="{StaticResource LCD}" BorderBrush="{StaticResource Mint}" BorderThickness="3,0,0,0" Padding="10,6">
+          <StackPanel>
+            <TextBlock x:Name="OnAirName" Foreground="{StaticResource Mint}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+            <TextBlock x:Name="OnAirText" Foreground="{StaticResource Text}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+          </StackPanel>
+        </Border>
       </StackPanel>
     </Border>
   </Border>

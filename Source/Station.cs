@@ -128,8 +128,27 @@ internal partial record Genre(string Group, string Name, int Low, int High, stri
     }
 }
 
+internal static class VisualOptions
+{
+    // Stable indices shared with the two renderers in Visuals.js.
+    public static readonly string[] Names =
+    [
+        "Solar Bloom", "Event Horizon", "Vector Peaks", "Aurora",
+        "Hyperspace", "Prism Tunnel", "Jellyfish", "Double Helix",
+        "Crystal Garden", "Lava Lamp", "Arc Reactor", "Torus Knot",
+        "Spiral Galaxy", "Mirror Lake", "Plasma Globe", "Kaleidoscope",
+        "Neon City", "Silk Waves", "Gravity Well", "Photon Rain",
+        "Sea Urchin", "Vortex", "Beat Blocks", "Oscilloscope"
+    ];
+    public static readonly int[] Intervals = [0, 15, 30, 60, 120, 300];
+    public static bool Valid(int visual, int seconds) => visual >= 0 && visual < Names.Length && Intervals.Contains(seconds);
+}
+
 internal record Settings
 {
+    public int Visual { get; init; }
+    public int VisualSeconds { get; init; } = 30;
+    public bool Mixed { get; init; } = true;
     public string[] Genres { get; init; } = Genre.Defaults;
     public bool Narrator { get; init; } = true;
     public bool ExplicitBanter { get; init; } = true;
@@ -151,6 +170,8 @@ internal record Settings
                 return s with
                 {
                     Genres = valid.Length > 0 ? valid : Genre.Defaults,
+                    Visual = s.Visual >= 0 && s.Visual < VisualOptions.Names.Length ? s.Visual : 0,
+                    VisualSeconds = VisualOptions.Intervals.Contains(s.VisualSeconds) ? s.VisualSeconds : 30,
                     Volume = Math.Clamp(s.Volume, 0, 100),
                     Seconds = s.Seconds is 0 or 120 or 165 or 210 or 270 ? s.Seconds : 165
                 };
@@ -169,7 +190,9 @@ internal record Settings
 
 internal static class Paths
 {
+#if DEBUG || CHECKS
     public static string Songs = Path.Combine(AppContext.BaseDirectory, "Songs");
+#endif
     public static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     public static string Data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nightwave");
     public static string SettingsFile => Path.Combine(Data, "settings.json");
@@ -196,6 +219,9 @@ internal static class Paths
 
 internal record Models
 {
+    public string InstallFolder { get; init; } = "";
+    public string AceRoot { get; init; } = "";
+    public string Ffmpeg { get; init; } = "";
     public string Ace { get; init; } = Path.Combine(Paths.Home, ".local", "bin", "acemusic.exe");
     public string Vox { get; init; } = "";
     public string VoiceModel { get; init; } = FindVox();
@@ -232,7 +258,12 @@ internal record Tune(string Title, string Genre, int Bpm, string Color, string P
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public ListenerIdea? Listener { get; init; }
-    // Older WAVs have no grid. Their stored audio stays untouched.
+    // Lyric drafts are only needed while rendering.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? Lyrics { get; init; }
+    public bool Vocals { get; init; }
+    public string? VocalLanguage { get; init; }
+    public string? VocalStyle { get; init; }
     public int Bars { get; init; }
     public int BeatsPerBar { get; init; } = 4;
     public int FramesForBars(int bars) => (int)Math.Round(bars * (double)BeatsPerBar * 60 * Song.Hz / Bpm);

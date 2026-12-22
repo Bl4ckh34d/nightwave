@@ -4,6 +4,21 @@
  WindowStyle="None">
   <WindowChrome.WindowChrome><WindowChrome CaptionHeight="0" ResizeBorderThickness="5" GlassFrameThickness="0" CornerRadius="0"/></WindowChrome.WindowChrome>
   <Window.Resources>
+    <Style x:Key="SceneChoice" TargetType="RadioButton">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Foreground" Value="{StaticResource Text}"/>
+      <Setter Property="Height" Value="40"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
+        <Border x:Name="Row" BorderThickness="1" Padding="4,3" BorderBrush="{StaticResource Zero}" Background="{StaticResource Zero}">
+          <ContentPresenter VerticalAlignment="Center"/>
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="{StaticResource Panel}"/></Trigger>
+          <Trigger Property="IsChecked" Value="True"><Setter Property="Foreground" Value="{StaticResource Mint}"/><Setter TargetName="Row" Property="Background" Value="{StaticResource Off}"/></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Row" Property="BorderBrush" Value="{StaticResource Focus}"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
     <Style TargetType="ScrollBar">
       <Setter Property="Width" Value="13"/>
       <Setter Property="Template">
@@ -66,6 +81,7 @@
         <TextBlock Text="Settings" FontSize="21" FontFamily="{StaticResource Face}" FontWeight="Bold" VerticalAlignment="Center" Margin="20,0,26,0"/>
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
           <RadioButton x:Name="ProgramTab" Content="Station" GroupName="Pages" IsChecked="True" Checked="ShowPage"/>
+          <RadioButton x:Name="VisualTab" Content="Visuals" GroupName="Pages" Checked="ShowPage"/>
           <RadioButton x:Name="ModelsTab" Content="Local models" GroupName="Pages" Checked="ShowPage"/>
           <RadioButton x:Name="PhoneTab" Content="Phone" GroupName="Pages" Checked="ShowPage"/>
         </StackPanel>
@@ -91,6 +107,13 @@
               <RadioButton x:Name="Male" Content="Male   /   Miles" GroupName="Host" MinWidth="140"/>
             </StackPanel>
           </Grid>
+          <DockPanel DockPanel.Dock="Top" Margin="0,4,0,0">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+              <RadioButton x:Name="Mixed" GroupName="Vocal" Content="Mixed" MinWidth="140" ToolTip="Songs with and without singing. Requests can ask for a language, voice or instrumental."/>
+              <RadioButton x:Name="Instrumental" GroupName="Vocal" Content="Instrumental only" MinWidth="140"/>
+            </StackPanel>
+            <TextBlock Text="Song vocals" VerticalAlignment="Center" Margin="6,0"/>
+          </DockPanel>
           <DockPanel DockPanel.Dock="Top" Margin="0,4,0,10">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
               <RadioButton x:Name="Short" GroupName="Duration" Content="2:00" Width="70"/>
@@ -129,6 +152,24 @@
             <StackPanel x:Name="Groups"/>
           </ScrollViewer>
         </DockPanel>
+        <ScrollViewer x:Name="VisualPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Margin="21,16,18,8">
+          <StackPanel Margin="0,0,8,12">
+            <TextBlock FontFamily="{StaticResource Face}" FontSize="18" FontWeight="SemiBold" Text="Music visuals"/>
+            <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Soft}" Margin="0,6,0,12"
+                       Text="Press V or click the spectrum to open the visualizer. Double-click the animation for full screen. Esc returns to the window."/>
+            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+              <CheckBox x:Name="Shuffle" Content="Shuffle" Width="132" VerticalAlignment="Center" Click="ShuffleChanged"/>
+              <StackPanel x:Name="Speed" Orientation="Horizontal">
+                <Button x:Name="Faster" Content="−" Width="38" Click="Shorter" AutomationProperties.Name="Shorter shuffle interval"/>
+                <TextBlock x:Name="Interval" VerticalAlignment="Center" TextAlignment="Center" Foreground="{StaticResource Mint}" Width="76"/>
+                <Button x:Name="Slower" Content="+" Width="38" Click="Longer" AutomationProperties.Name="Longer shuffle interval"/>
+              </StackPanel>
+            </StackPanel>
+            <TextBlock FontWeight="SemiBold" Text="Preset" Foreground="{StaticResource Amber}" Margin="0,16,0,6"/>
+            <UniformGrid x:Name="Presets" Columns="3"/>
+            <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Soft}" Margin="0,8,0,0" Text="Turn off Shuffle to keep one preset."/>
+          </StackPanel>
+        </ScrollViewer>
         <ScrollViewer x:Name="PhonePage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Margin="23,18,18,4">
           <StackPanel Margin="0,0,8,12">
             <TextBlock FontFamily="{StaticResource Face}" FontSize="18" FontWeight="SemiBold" Text="Listen on your phone"/>
@@ -154,6 +195,7 @@
             <StackPanel x:Name="Fields"/>
             <TextBlock Margin="0,12,0,4" Foreground="{StaticResource Soft}" TextWrapping="Wrap" Text="Music generation requires ACE Music V1 Flash. If speech is unavailable, the station crossfades without a voice break."/>
             <StackPanel Orientation="Horizontal" Margin="0,4">
+              <Button Style="{StaticResource Gold}" Click="RunSetup" Content="Run setup"/>
               <Button Click="LogsClick" Content="Open local settings and logs"/>
               <Button Click="NoticesClick" Content="Third-party notices"/>
             </StackPanel>

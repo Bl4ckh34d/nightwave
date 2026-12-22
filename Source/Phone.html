@@ -7,15 +7,16 @@
 <meta name="description" content="Listen to your private Nightwave station and see the current track, host and next song.">
 <title>Nightwave</title>
 <style>
-/* Hallmark · genre: atmospheric · theme: Nightwave (existing) · shape: app screen · signature: seven-segment elapsed time and amber transport */
+/* Hallmark · genre: atmospheric · theme: Nightwave (existing) · shape: app screen · signature: live canvas, segmented spectrum and clock */
 /* Hallmark · pre-emit critique: P5 H4 E5 S4 R5 V4 · weakest: H, put the one transport directly below the track and keep setup out of the player */
 :root {
     color-scheme: dark;
     --ink: #0d1520; --panel: #252d3b; --steel: #46556a; --ridge: #556575;
     --text: #f1f5f8; --soft: #bdcada; --mint: #83ffc2; --phosphor: #abdbc6;
-    --glass: #091715; --off: #17372d; --amber: #ffcb6c; --focus: #ffe4a2;
+    --glass: #091715; --off: #17372d; --sweep: #3ba37f; --amber: #ffcb6c; --focus: #ffe4a2;
+    --screen: #03080f; --shade: #03080fc9;
     --key-hi: #fff0b0; --key-mid: #ffb746; --key-edge: #da862f;
-    --gap: clamp(12px, 4vw, 20px); --face: "Bahnschrift", "Segoe UI", system-ui, sans-serif;
+    --gap: clamp(12px, 3vw, 16px); --face: "Bahnschrift", "Segoe UI", system-ui, sans-serif;
     --digits: "Consolas", monospace;
     font-family: var(--face);
     background: var(--ink);
@@ -28,10 +29,10 @@ body {
     place-items: center;
     min-height: 100svh;
     margin: 0;
-    padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
+    padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
 }
 main {
-    width: min(100%, 420px);
+    width: min(100%, 480px);
     min-width: 0;
     border: 1px solid var(--ridge);
     outline: 2px solid var(--ink);
@@ -39,7 +40,7 @@ main {
     background: linear-gradient(var(--steel), var(--panel) 68%);
 }
 header, .row, button { display: flex; align-items: center; gap: 12px }
-header { min-height: 58px; font-weight: 750; font-size: 20px }
+header { min-height: 48px; font-weight: 750; font-size: 20px }
 header > svg { color: var(--mint); width: 26px }
 header::after {
     content: "";
@@ -56,10 +57,19 @@ header::after {
 }
 .row { justify-content: space-between; font-size: 14px; flex-wrap: wrap }
 #status { color: var(--mint); font-weight: 650 }
-h1 { font-size: clamp(22px, 6.2vw, 28px); line-height: 1.14; margin: 24px 0 8px; color: var(--mint); overflow-wrap: anywhere; text-wrap: balance }
-#style { color: var(--amber); font-size: 16px; font-weight: 600 }
-.time { margin: 24px 0 16px; align-items: end; font: 17px var(--digits); flex-wrap: nowrap }
-#clock { width: 58%; max-width: 176px; aspect-ratio: 150/48; min-width: 0 }
+h1 { font-size: clamp(22px, 6.2vw, 28px); line-height: 1.14; margin: 12px 0 4px; color: var(--mint); overflow-wrap: anywhere; text-wrap: balance }
+#style { color: var(--amber); font-size: 15px; font-weight: 600; overflow-wrap: anywhere }
+.time { margin: 16px 0 12px; align-items: end; font: 16px var(--digits); flex-wrap: nowrap }
+#clock { width: 48%; max-width: 156px; aspect-ratio: 150/48; min-width: 0 }
+#spectrum { width: 100%; display: block; height: clamp(36px,6svh,56px); image-rendering: pixelated; margin-bottom: 12px }
+#stage { position: relative; overflow: clip; background: var(--screen); height: clamp(128px,24svh,248px); margin: calc(-1 * var(--gap)) calc(-1 * var(--gap)) var(--gap) }
+#scene { display: block; height: 100%; width: 100% }
+#expand { position: absolute; inset: 0; height: 100%; margin: 0; border: 0; background: transparent; box-shadow: none; padding: 0; justify-content: end; align-items: end; color: var(--text); transform: none }
+#expand:focus-visible { outline-offset: -4px }
+#expand svg { width: 44px; padding: 12px; background: var(--shade); fill: none; stroke: currentColor; stroke-width: 2 }
+#stage.expanded, #stage:fullscreen { position: fixed; inset: 0; margin: 0; height: 100dvh; width: 100%; z-index: 5 }
+body:has(#stage.expanded) { overflow-y: clip }
+#stage.expanded #expand { padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) 0 }
 .track { height: 6px; background: var(--off) }
 #head { height: 100%; width: 0; background: var(--mint) }
 button {
@@ -74,16 +84,16 @@ button:hover { filter: brightness(1.07) }
 button:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px }
 button:active { filter: brightness(.88); transform: translateY(1px) }
 button svg { width: 21px; fill: currentColor }
-dl { background: var(--panel); border: 1px solid var(--ridge); margin: 0; padding: 0 var(--gap) }
-dl div { display: grid; grid-template-columns: 5em 1fr; gap: 8px; padding: 12px 0; font-size: 15px }
-dl div + div { border-top: 1px solid var(--ridge) }
+dl { margin: 0; padding: 0 4px }
+dl div { display: grid; grid-template-columns: 5em minmax(0,1fr); gap: 8px; padding: 4px 0; font-size: 15px }
+dl div + div { margin-top: 4px }
 dt { color: var(--soft) }
 dd { margin: 0; overflow-wrap: anywhere; font-weight: 600 }
 #detail { display: block; color: var(--phosphor); font-size: 14px; font-weight: 400; margin-top: 4px }
 #detail:empty { margin: 0 }
 #notice { color: var(--focus); line-height: 1.4; margin: 0 0 var(--gap) }
 #notice:empty { display: none }
-.transport { display: grid; grid-template-columns: 52px minmax(0,1fr) 52px; gap: 8px; align-items: center }
+.transport { display: grid; grid-template-columns: minmax(0,1fr) 56px; gap: 8px; align-items: center }
 .transport .key { min-height: 52px; color: var(--text); background: var(--steel) }
 .transport .key:disabled { background: var(--panel); color: var(--soft); box-shadow: none; cursor: default }
 #settings { order: 1; width: 44px; flex-shrink: 0; margin: 0 }
@@ -112,6 +122,8 @@ dialog::backdrop { background: var(--ink); opacity: .85 }
 #submitNote:disabled { background: var(--steel); color: var(--soft); cursor: default }
 #inbox { margin: 8px 0 0; font-size: 14px; color: var(--phosphor) }
 #inbox:empty { display: none }
+#post { margin: var(--gap) 0 0; padding: 8px 12px; border: 1px solid var(--off); background: var(--glass); overflow-wrap: anywhere; line-height: 1.4; font-size: 15px }
+#sender { color: var(--mint); margin-right: 8px }
 .bar, .actions { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--steel) }
 h2 { font-size: 21px; margin: 0 auto 0 0 }
 #close { width: 44px }
@@ -128,7 +140,19 @@ input[type=checkbox],input[type=radio] { width: 18px; height: 18px; margin: 0; f
     border-radius: 3px; min-height: 44px; color: var(--text);
 }
 .voice label:has(:checked) { border-color: var(--mint); color: var(--mint) }
-.length { margin: 12px 0; justify-content: space-between }
+.length { margin: 4px 0; justify-content: space-between }
+details { border-top: 1px solid var(--ridge); margin-top: 8px }
+summary { cursor: pointer; color: var(--mint); line-height: 48px; font-weight: 650 }
+summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px }
+details .length { margin: 0 }
+.shuffle-row, #speed { display:flex; align-items:center; justify-content:space-between; gap:8px }
+#speed[hidden] { display:none }
+#speed button { min-width:44px; font-size:18px; border:0; box-shadow:none }
+#interval { width:60px; text-align:center; color:var(--mint) }
+#shuffle { appearance:none; border:1px solid var(--ridge); width:36px; height:20px; border-radius:12px; background:var(--ink); cursor:pointer }
+#shuffle::before { content:""; display:block; width:14px; height:14px; margin:2px; border-radius:50%; background:var(--soft) }
+#shuffle:checked { border-color:var(--sweep); background:var(--off) }
+#shuffle:checked::before { transform:translateX(16px); background:var(--mint) }
 select { font: inherit; width: min(66%,208px) }
 input[type=search] { width: 100%; font: 16px var(--face); margin: 8px 0 }
 input[type=search]::placeholder { color: var(--soft) }
@@ -152,6 +176,33 @@ input[type=search]::placeholder { color: var(--soft) }
 #message { flex: 1 0 100%; font-size: 14px; color: var(--focus); margin: 0 }
 #message:empty { display: none }
 @media (max-height: 560px) { .pool { position: static } }
+@media (max-height: 730px) {
+    #stage { height: clamp(104px,20svh,144px) }
+    .time { margin: 8px 0 }
+    #clock { max-width: 124px }
+    h1 { font-size: 21px; margin: 8px 0 4px }
+    #spectrum { margin-bottom: 8px; height: 32px }
+}
+@media (max-width: 480px) {
+    body { padding-inline: max(4px,env(safe-area-inset-left)) max(4px,env(safe-area-inset-right)) }
+    main:has(#post:not([hidden])) #stage:not(.expanded) { height: clamp(100px,19svh,192px) }
+    .time { margin: 12px 0 8px }
+}
+@media (max-height: 655px) and (max-width: 480px) {
+    #listenerName { grid-column: auto }
+    #submitNote { padding: 0 8px }
+    #stage, main:has(#post:not([hidden])) #stage:not(.expanded) { height: 100px }
+    .time { margin: 8px 0 }
+    #post { margin-top: 8px; padding: 4px 8px; font-size: 14px }
+}
+@media (orientation: landscape) and (min-width: 600px) and (max-height: 540px) {
+    main { width: min(100%,840px); display: grid; grid-template-columns: minmax(0,1.2fr) minmax(0,1fr); column-gap: 12px; align-items: center }
+    header { grid-column: 1/-1 }
+    .display { grid-column: 1; grid-row: 2/7; align-self: start }
+    #stage { height: clamp(84px,25svh,165px) }
+    #post { padding: 4px 8px; font-size: 14px }
+    #submitNote { padding: 0 8px }
+}
 @media (max-width: 360px) { .choices { grid-template-columns: 1fr } label, .pool-buttons button { font-size: 14px } }
 @media (prefers-reduced-motion: reduce) { button:active { transform: none } }
 </style>
@@ -166,6 +217,12 @@ input[type=search]::placeholder { color: var(--soft) }
     </button>
   </header>
   <section class="display" aria-labelledby="title">
+    <div id="stage">
+      <canvas id="scene" aria-hidden="true"></canvas>
+      <button type="button" id="expand" aria-label="Expand visualizer" aria-expanded="false" title="Expand visualizer">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path id="corners" d="M7 2H2V7 M13 2H18V7 M2 13V18H7 M18 13V18H13"/></svg>
+      </button>
+    </div>
     <div class="row"><span id="status" role="status">Ready</span><span>192 kbps stereo</span></div>
     <h1 id="title">Nightwave Radio</h1>
     <div id="style">Private radio</div>
@@ -173,12 +230,10 @@ input[type=search]::placeholder { color: var(--soft) }
       <canvas width="600" height="192" id="clock" role="img" aria-label="00:00"></canvas>
       <span id="duration"></span>
     </div>
+    <canvas id="spectrum" width="154" height="32" role="img" aria-label="Live audio spectrum"></canvas>
     <div class="track" aria-hidden="true"><div id="head"></div></div>
   </section>
   <div class="transport">
-  <button class="key" type="button" id="previous" aria-label="Previous song" title="Previous song" disabled>
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 3H5V21H2Z M21 3V21L7 12Z"/></svg>
-  </button>
   <button id="toggle" type="button">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path id="symbol" d="M4 2L22 12L4 22Z"/></svg>
     <span id="label">Play</span>
@@ -200,6 +255,7 @@ input[type=search]::placeholder { color: var(--soft) }
     <button id="submitNote" type="submit" disabled>Send</button>
   </form>
   <p id="inbox" role="status"></p>
+  <p id="post" hidden aria-live="polite"><strong id="sender"></strong><span id="originalNote"></span></p>
   <audio id="radio" preload="none"></audio>
 </main>
 <dialog id="options" aria-labelledby="dialogTitle">
@@ -220,6 +276,9 @@ input[type=search]::placeholder { color: var(--soft) }
           <label><input type="radio" name="voice" id="mara">Female / Mara</label>
           <label><input type="radio" name="voice" id="miles">Male / Miles</label>
         </fieldset>
+        <label class="length">Song vocals
+          <select id="mixed"><option value="yes">Mixed</option><option value="no">Instrumental only</option></select>
+        </label>
         <label class="length">Track length
           <select id="seconds">
             <option value="120">2:00</option><option value="165">2:45</option>
@@ -227,6 +286,18 @@ input[type=search]::placeholder { color: var(--soft) }
             <option value="0">Random 2:00 to 10:00</option>
           </select>
         </label>
+        <details id="visualOptions">
+          <summary>Visuals</summary>
+          <label class="length">Preset<select id="preset"></select></label>
+          <div class="shuffle-row">
+            <label><input id="shuffle" role="switch" type="checkbox">Shuffle</label>
+            <div id="speed">
+              <button type="button" aria-label="Shorter shuffle interval" id="faster">−</button>
+              <output id="interval" aria-live="polite"></output>
+              <button type="button" aria-label="Longer shuffle interval" id="slower">+</button>
+            </div>
+          </div>
+        </details>
         <div class="pool">
           <div class="row"><strong>Random genre pool</strong><span id="count" aria-live="polite"></span></div>
           <input id="filter" type="search" aria-label="Search genres" placeholder="Search genres" enterkeyhint="search">
@@ -254,6 +325,7 @@ input[type=search]::placeholder { color: var(--soft) }
     </div>
   </form>
 </dialog>
+<script src="Visuals.js"></script>
 <script>
 'use strict';
 const byId = id => document.getElementById(id);
@@ -333,6 +405,17 @@ function selectMatches(add) {
     search(false);
     count();
 }
+const rates = [15,30,60,120,300];
+let rate = 1;
+function showRate() {
+    byId('speed').hidden = !byId('shuffle').checked;
+    byId('faster').disabled = rate === 0;
+    byId('slower').disabled = rate === rates.length-1;
+    byId('interval').value = rates[rate]<60 ? rates[rate]+' sec' : rates[rate]/60+' min';
+}
+byId('shuffle').onchange = showRate;
+byId('faster').onclick = () => { rate--; showRate(); };
+byId('slower').onclick = () => { rate++; showRate(); };
 function fill(data) {
     original = data.current;
     all = data.genres;
@@ -341,12 +424,19 @@ function fill(data) {
     byId('banter').checked = original.explicitBanter;
     byId(original.male ? 'miles' : 'mara').checked = true;
     byId('seconds').value = original.seconds;
+    byId('mixed').value = original.mixed ? 'yes' : 'no';
+    byId('preset').replaceChildren(...data.visuals.map((name,i) => new Option(name,i)));
+    byId('preset').value = original.visual;
+    byId('shuffle').checked = original.visualSeconds > 0;
+    rate = Math.max(0,rates.indexOf(original.visualSeconds || 30));
+    showRate();
     editor.disabled = false;
     select(original.genres);
     byId('scroll').scrollTop = 0;
 }
 async function loadOptions() {
     if (!options.open) options.showModal();
+    haltMeter();
     editor.disabled = byId('save').disabled = byId('reload').hidden = true;
     byId('message').textContent = 'Loading settings…';
     try {
@@ -373,6 +463,7 @@ byId('program').onsubmit = async event => {
     event.preventDefault();
     if (byId('save').disabled || saving) return;
     const after = {genres:selected(),narrator:byId('narrator').checked,male:byId('miles').checked,
+        mixed:byId('mixed').value === 'yes',visual:Number(byId('preset').value),visualSeconds:byId('shuffle').checked ? rates[rate] : 0,
         explicitBanter:byId('banter').checked,seconds:Number(byId('seconds').value)};
     saving = editor.disabled = byId('save').disabled = true;
     byId('message').textContent = 'Saving…';
@@ -385,6 +476,7 @@ byId('program').onsubmit = async event => {
         }
         if (!response.ok) throw new Error();
         options.close();
+        scene?.configure(after.visual,after.visualSeconds);
         byId('notice').textContent = 'Station settings saved.';
         setTimeout(() => { if (byId('notice').textContent === 'Station settings saved.') byId('notice').textContent = ''; },2500);
         update();
@@ -455,6 +547,154 @@ function tick(seconds) {
 }
 tick(0);
 let active = false, attempt = 0, lastTitle = '', pending = false;
+// Anchor each track to the media clock. It stops during a rebuffer and keeps
+// time in the background without requiring more snapshots from the PC.
+let anchor = 0, trackLength = 0, clockTitle, shown = 0, clockTimer;
+function localTime() {
+    if (document.hidden || !audible || player.paused) return;
+    drawTime(player.currentTime + anchor);
+}
+function drawTime(value) {
+    const position = Math.min(trackLength,Math.max(0,value));
+    if (Math.floor(position) !== shown) tick(shown = Math.floor(position));
+    byId('head').style.width = (trackLength ? 100 * position / trackLength : 0) + '%';
+}
+function syncTime(s) {
+    if (active && !audible) return;
+    const seconds = s.seconds || 0;
+    const offset = seconds - player.currentTime;
+    // Correct on a change of track, a seek, or substantial drift. Leave
+    // subsecond network jitter out of the display between those events.
+    if (!active || clockTitle !== s.title || trackLength !== s.length || Math.abs(offset-anchor) > 1.5)
+        anchor = offset;
+    clockTitle = s.title;
+    trackLength = s.length || 0;
+    drawTime(active ? player.currentTime + anchor : seconds);
+}
+const stage = byId('stage'), expand = byId('expand'), corners = byId('corners');
+const wideIcon = corners.getAttribute('d');
+let scene;
+try { scene = new NightwaveVisuals(byId('scene')); }
+catch { stage.hidden = true; } // Audio and the spectrum work independently.
+function expanded(on) {
+    stage.classList.toggle('expanded',on);
+    expand.setAttribute('aria-expanded',String(on));
+    expand.title = on ? 'Exit full screen' : 'Expand visualizer';
+    expand.setAttribute('aria-label',expand.title);
+    corners.setAttribute('d',on ? 'M7 2V7H2 M13 2V7H18 M2 13H7V18 M18 13H13V18' : wideIcon);
+}
+expand.onclick = async () => {
+    const on = !stage.classList.contains('expanded');
+    expanded(on);
+    try {
+        if (on) await stage.requestFullscreen?.();
+        else if (document.fullscreenElement === stage) await document.exitFullscreen();
+    } catch { /* The fixed overlay also works without native fullscreen. */ }
+};
+document.addEventListener('fullscreenchange', () => expanded(document.fullscreenElement === stage));
+document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && stage.classList.contains('expanded')) expand.click();
+});
+
+// The same 31 logarithmic bands, cell sizes and falling peaks as Display.cs.
+// Analyse the decoded MP3, not the PC's clock six seconds ahead of the stream.
+const meter = byId('spectrum').getContext('2d');
+const inks = ['--off','--sweep','--mint','--amber'].map(key => palette.getPropertyValue(key).trim());
+const bands = new Float32Array(31), peaks = new Float32Array(31), binEnds = new Uint16Array(31);
+const db = new Float32Array(1024), pcm = new Float32Array(2048), wave = new Float32Array(96);
+const motion = matchMedia('(prefers-reduced-motion: reduce)');
+let audio, analyser, streamTap, elementTap, frame, lastFrame = 0, due = 0, audible = false;
+function drawBars() {
+    meter.clearRect(0,0,154,32);
+    for (let i=0; i<31; i++) {
+        for (let j=0; j<10; j++) {
+            meter.fillStyle = inks[j >= Math.floor(bands[i]) ? 0 : j<4 ? 1 : j<8 ? 2 : 3];
+            meter.fillRect(i*5,30-j*3,4,2);
+        }
+        if (peaks[i]>=1) {
+            meter.fillStyle = inks[3];
+            meter.fillRect(i*5,30-Math.floor(peaks[i])*3,4,2);
+        }
+    }
+}
+drawBars();
+function animate(now) {
+    frame = requestAnimationFrame(animate);
+    if (now < due) return;
+    due = Math.max(now, due + 41);
+    const dt = lastFrame ? Math.min(6,(now-lastFrame)/41) : 1;
+    lastFrame = now;
+    analyser.getFloatFrequencyData(db);
+    let start=1;
+    for (let i=0; i<31; i++) {
+        let power=0;
+        while (start < binEnds[i]) power += 10**(db[start++]/10);
+        // Compensate the MP3 headroom and the analyser's Blackman window.
+        const value = Math.max(0,Math.min(10,(10*Math.log10(power+1e-10)+68.4)/4.5));
+        bands[i] = Math.max(value,bands[i]-.76*dt);
+        peaks[i] = Math.max(bands[i],peaks[i]-.3*dt);
+    }
+    drawBars();
+    if (scene) {
+        analyser.getFloatTimeDomainData(pcm);
+        for (let i=0;i<wave.length;i++) wave[i] = pcm[i*8];
+        scene.frame(bands,wave,now);
+    }
+}
+function haltMeter() {
+    if (frame) cancelAnimationFrame(frame);
+    frame = lastFrame = due = 0;
+    if (streamTap) {
+        streamTap.disconnect();
+        for (const track of streamTap.mediaStream.getTracks()) track.stop();
+        streamTap = null;
+    }
+    bands.fill(0); peaks.fill(0);
+    drawBars();
+    scene?.stop();
+}
+function startMeter() {
+    if (!audible || !active || player.paused || motion.matches || document.hidden || options.open) return haltMeter();
+    if (frame || audio?.state !== 'running') return;
+    try {
+        // Capture a read-only copy where supported. Keep the native stream
+        // playing on the lock screen and never play the tap through speakers.
+        if (player.captureStream && !elementTap) {
+            try {
+                streamTap = audio.createMediaStreamSource(player.captureStream());
+                streamTap.connect(analyser);
+            } catch { streamTap = null; }
+        }
+        if (!streamTap && !elementTap) {
+            elementTap = audio.createMediaElementSource(player);
+            elementTap.connect(audio.destination);
+            elementTap.connect(analyser);
+        }
+        frame = requestAnimationFrame(animate);
+    } catch { haltMeter(); }
+}
+function enableMeter() {
+    const Context = window.AudioContext || window.webkitAudioContext;
+    if (!Context || (motion.matches && !elementTap)) return;
+    try {
+        if (!audio) {
+            audio = new Context();
+            analyser = audio.createAnalyser();
+            analyser.fftSize = 2048;
+            analyser.smoothingTimeConstant = 0;
+            let end=1;
+            for (let i=0;i<31;i++) {
+                end = Math.min(1024,Math.max(end+1,Math.round(740**((i+1)/31)*48000/audio.sampleRate)));
+                binEnds[i] = end;
+            }
+            audio.onstatechange = () => audio.state === 'running' ? startMeter() : haltMeter();
+        }
+        audio.resume().then(startMeter).catch(haltMeter);
+    } catch { haltMeter(); }
+}
+motion.addEventListener('change', () => active && !motion.matches ? enableMeter() : haltMeter());
+document.addEventListener('visibilitychange', () => active && !document.hidden ? enableMeter() : haltMeter());
+options.addEventListener('close', startMeter);
 function paint(status) {
     byId('status').textContent = status;
     byId('label').textContent = active ? 'Pause' : 'Play';
@@ -464,7 +704,13 @@ function paint(status) {
 function stop(error = '') {
     if (!active) return;
     active = false;
+    byId('post').hidden = true;
+    clearInterval(clockTimer);
+    clockTitle = undefined;
     attempt++;
+    audible = false;
+    haltMeter();
+    if (audio?.state === 'running') audio.suspend().catch(() => {});
     player.pause();
     // Abandon the HTTP request too. A paused media element can keep buffering.
     player.removeAttribute('src');
@@ -476,8 +722,11 @@ async function play() {
     if (active) return;
     const mine = ++attempt;
     active = true;
+    clockTitle = undefined;
+    clockTimer = setInterval(localTime,100);
     byId('notice').textContent = '';
     paint('Connecting…');
+    enableMeter();
     player.src = '/live.mp3?t=' + Date.now();
     try {
         await player.play();
@@ -489,26 +738,24 @@ async function play() {
 byId('toggle').onclick = () => active ? stop() : play();
 let moving = false, state = {};
 function controls() {
-    byId('previous').disabled = moving || !state.canGoBack;
     byId('nextSong').disabled = moving || !state.canSkip;
 }
-async function move(direction) {
+async function move() {
     if (moving) return;
     moving = true;
     controls();
     try {
-        const response = await send('/track',{direction});
+        const response = await send('/track',{direction:'next'});
         if (!response.ok) throw new Error();
-        byId('notice').textContent = direction === 'previous' ? 'Previous song queued.' : 'Next song queued.';
+        byId('notice').textContent = 'Next song queued.';
         setTimeout(() => { if (byId('notice').textContent.endsWith('song queued.')) byId('notice').textContent = ''; },6000);
         await update();
     } catch { byId('notice').textContent = 'Track unavailable. Check the station and try again.'; }
     finally { moving = false; controls(); }
 }
-byId('previous').onclick = () => move('previous');
-byId('nextSong').onclick = () => move('next');
-player.onplaying = () => { if (active) paint('On air'); };
-player.onwaiting = () => { if (active) paint('Buffering…'); };
+byId('nextSong').onclick = () => move();
+player.onplaying = () => { if (active) { audible = true; paint('On air'); startMeter(); } };
+player.onwaiting = () => { if (active) { audible = false; haltMeter(); paint('Buffering…'); } };
 player.onpause = () => { if (player.paused) stop(); };
 player.onended = () => stop('Stream ended. Tap Play to reconnect.');
 player.onerror = () => { if (player.error) stop('Cannot reach the stream. Check the PC and Tailscale, then tap Play.'); };
@@ -517,8 +764,7 @@ if (session) {
     session.setActionHandler('play', play);
     session.setActionHandler('pause', () => stop());
     session.setActionHandler('stop', () => stop());
-    session.setActionHandler('previoustrack', () => { if (state.canGoBack) move('previous'); });
-    session.setActionHandler('nexttrack', () => { if (state.canSkip) move('next'); });
+    session.setActionHandler('nexttrack', () => { if (state.canSkip) move(); });
 }
 async function update() {
     if (pending) return;
@@ -528,15 +774,21 @@ async function update() {
         if (!response.ok) throw new Error();
         const s = await response.json();
         state = s;
+        const message = active && s.studioPost;
+        if (message && (byId('originalNote').textContent !== message.text || byId('sender').textContent !== message.name)) {
+            byId('sender').textContent = message.name;
+            byId('originalNote').textContent = message.text;
+        }
+        byId('post').hidden = !message;
+        if (Number.isInteger(s.visual)) scene?.configure(s.visual,s.visualSeconds);
         queued = s.messages || 0;
         inboxStatus();
         controls();
         const title = s.title || (active ? 'Writing the first track' : 'Nightwave Radio');
         byId('title').textContent = title;
-        byId('style').textContent = s.genre ? s.genre + '   /   ' + s.bpm + ' BPM' : s.status;
+        byId('style').textContent = s.genre ? s.genre + '   /   ' + s.bpm + ' BPM' + (s.vocals ? '   /   Vocals' : '') : s.status;
         byId('duration').textContent = s.length ? '/ ' + time(s.length) : '';
-        byId('head').style.width = (s.length ? Math.min(100,100 * s.seconds / s.length) : 0) + '%';
-        tick(s.seconds);
+        syncTime(s);
         byId('next').textContent = s.next || (s.live ? 'Choosing a track' : 'Waiting for playback');
         byId('detail').textContent = s.next ? [s.nextGenre,s.status].filter(Boolean).join(' / ') : '';
         byId('host').textContent = s.host ? s.host + (s.speaking ? ' on air' : '') : 'Off';

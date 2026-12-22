@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Automation;
 using Microsoft.Win32;
 
@@ -26,6 +27,11 @@ public partial class OptionsWindow : Window
         Banter.IsChecked = current.ExplicitBanter;
         (current.Male ? Male : Female).IsChecked = true;
         (current.Seconds switch { 0 => RandomLength, 120 => Short, 210 => Long, 270 => Extended, _ => Normal }).IsChecked = true;
+        (current.Mixed ? Mixed : Instrumental).IsChecked = true;
+        BuildPresets(current.Visual);
+        Shuffle.IsChecked = current.VisualSeconds > 0;
+        rate = Array.IndexOf(VisualOptions.Intervals, current.VisualSeconds > 0 ? current.VisualSeconds : 30);
+        ShowInterval();
         BuildGroups();
         var m = Paths.Models;
         FileField("ACE Music executable", m.Ace);
@@ -35,6 +41,35 @@ public partial class OptionsWindow : Window
         FileField("VoxCPM2 model folder", m.VoiceModel, "folder");
         if (models) ModelsTab.IsChecked = true;
         RefreshCount();
+    }
+    void BuildPresets(int active)
+    {
+        using var stream = new MemoryStream(Local.Resource("visuals.jpg"));
+        var sheet = BitmapFrame.Create(stream,BitmapCreateOptions.None,BitmapCacheOption.OnLoad);
+        for (int i = 0; i < VisualOptions.Names.Length; i++)
+        {
+            var tile = new CroppedBitmap(sheet,new Int32Rect(i % 4 * 320 + 1, i / 4 * 180 + 1,318,178));
+            var content = new StackPanel { Orientation = Orientation.Horizontal };
+            content.Children.Add(new Image { Source = tile, Width = 56, Height = 31, Stretch = Stretch.UniformToFill });
+            content.Children.Add(new TextBlock { Text = VisualOptions.Names[i], FontSize = 13,
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8,0,0,0) });
+            var option = new RadioButton { GroupName = "Preset", Content = content, IsChecked = i == active,
+                Style = (Style)FindResource("SceneChoice") };
+            AutomationProperties.SetName(option,VisualOptions.Names[i]);
+            Presets.Children.Add(option);
+        }
+    }
+    int rate;
+    void ShuffleChanged(object sender, RoutedEventArgs e) => ShowInterval();
+    void Shorter(object sender, RoutedEventArgs e) { rate--; ShowInterval(); }
+    void Longer(object sender, RoutedEventArgs e) { rate++; ShowInterval(); }
+    void ShowInterval()
+    {
+        Speed.Visibility = Shuffle.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        Faster.IsEnabled = rate > 1;
+        Slower.IsEnabled = rate < VisualOptions.Intervals.Length - 1;
+        int seconds = VisualOptions.Intervals[rate];
+        Interval.Text = seconds < 60 ? $"{seconds} sec" : $"{seconds/60} min";
     }
     void FileField(string title, string value, string filter = "exe")
     {
@@ -133,6 +168,7 @@ public partial class OptionsWindow : Window
         Count.Text = $"{n} of {Genre.All.Length} selected";
         SaveButton.IsEnabled = n > 0;
         Feedback.Text = n == 0 ? "Select at least one genre." :
+            VisualTab.IsChecked == true ? "Visual settings apply to the PC and phone." :
             ModelsTab.IsChecked == true ? "Paths are stored on this computer." :
             PhoneTab.IsChecked == true ? "The phone player uses 127.0.0.1 on port 17864." : "Changes apply to upcoming tracks.";
         Feedback.Foreground = (Brush)FindResource(n > 0 ? "Soft" : "Alert");
@@ -154,7 +190,9 @@ public partial class OptionsWindow : Window
         if (StationPage == null) return;
         bool models = ModelsTab.IsChecked == true;
         bool phone = PhoneTab.IsChecked == true;
-        StationPage.Visibility = models || phone ? Visibility.Collapsed : Visibility.Visible;
+        bool visuals = VisualTab.IsChecked == true;
+        VisualPage.Visibility = visuals ? Visibility.Visible : Visibility.Collapsed;
+        StationPage.Visibility = models || phone || visuals ? Visibility.Collapsed : Visibility.Visible;
         ModelsPage.Visibility = models ? Visibility.Visible : Visibility.Collapsed;
         PhonePage.Visibility = phone ? Visibility.Visible : Visibility.Collapsed;
         RefreshCount();
@@ -173,7 +211,8 @@ public partial class OptionsWindow : Window
     {
         if (Pool.Length == 0) return;
         var paths = fields.Select(x => x.Text.Trim().Trim('"')).ToArray();
-        var updated = new Models { Ace = paths[0], Llama = paths[1], Gemma = paths[2], Vox = paths[3], VoiceModel = paths[4] };
+        var updated = Paths.Models with { Ace = paths[0], Llama = paths[1], Gemma = paths[2], Vox = paths[3], VoiceModel = paths[4],
+            AceRoot = Paths.Ace == paths[0] ? Paths.Models.AceRoot : "" };
         if (updated != Paths.Models)
         {
             string[] old = [Paths.Ace, Paths.Llama, Paths.Gemma, Paths.Vox, Paths.VoiceModel];
@@ -193,6 +232,9 @@ public partial class OptionsWindow : Window
         var result = Result with
         {
             Genres = Pool,
+            Mixed = Mixed.IsChecked == true,
+            Visual = Presets.Children.OfType<RadioButton>().TakeWhile(r => r.IsChecked != true).Count(),
+            VisualSeconds = Shuffle.IsChecked == true ? VisualOptions.Intervals[rate] : 0,
             Narrator = EnableHost.IsChecked == true,
             PhoneEnabled = EnablePhone.IsChecked == true,
             ExplicitBanter = Banter.IsChecked == true,
@@ -210,6 +252,15 @@ public partial class OptionsWindow : Window
         catch (Exception err) { Feedback.Text = err.Message; }
     }
     void LogsClick(object sender, RoutedEventArgs e) => App.Folder(Paths.Data);
+    void RunSetup(object sender, RoutedEventArgs e)
+    {
+        var setup = new SetupWindow(Paths.Models) { Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        if (setup.ShowDialog() != true) return;
+        var m = setup.Result;
+        string[] paths = [m.Ace, m.Llama, m.Gemma, m.Vox, m.VoiceModel];
+        for (int i = 0; i < paths.Length; i++) fields[i].Text = paths[i];
+        Feedback.Text = "Installed and checked.";
+    }
     void NoticesClick(object sender, RoutedEventArgs e)
     {
         var text = new TextBox

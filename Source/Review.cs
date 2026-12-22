@@ -35,6 +35,13 @@ static class Review
         {
             Paths.Data = destination;
             new Settings().Save();
+            var wizard = new SetupWindow(new Models { Ace = "", VoiceModel = "" });
+            Open(wizard);
+            wizard.LocationBox.Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nightwave", "Engines");
+            await Task.Delay(650);
+            if (!wizard.Go.IsEnabled || wizard.Space.Text.Length == 0) throw new Exception("First-run folder");
+            Capture(wizard.SetupBoard, Path.Combine(destination,"setup.png"));
+            wizard.Close();
             var player = new Player();
             Open(player);
             await Task.Delay(150);
@@ -82,6 +89,22 @@ static class Review
                     player.RaiseEvent(args);
                     if (!args.Handled) throw new Exception("Unhandled " + key);
                 }
+                var visual = new VisualWindow();
+                Open(visual);
+                for (int step = 0; step < 100 && !visual.Ready; step++) await Task.Delay(100);
+                if (!visual.Ready) throw new Exception("WebView2 initialization");
+                for (int i = 0; i < 17; i++)
+                {
+                    radio.Bus.Read(pcm, 0, pcm.Length);
+                    player.Bars.Show(radio.Bus, true);
+                    visual.Push(radio.Options with { Visual = 5, VisualSeconds = 0 }, player.Bars, true);
+                    await Task.Delay(43);
+                }
+                var view = JsonNode.Parse(await visual.Inspect())!.AsArray();
+                if (view[0]!.GetValue<int>() != 5 || view[1]!.GetValue<int>() != 0 ||
+                    view[2]!.GetValue<double>() <= 0 || !view[3]!.GetValue<bool>()) throw new Exception("Native visual " + view.ToJsonString());
+                using (var target = File.Create(Path.Combine(destination, "native-visual.png"))) await visual.Capture(target);
+                visual.Close();
                 KeyPress(Key.Home);
                 if (radio.Bus.State.Frame != 0) throw new Exception("Restart");
                 KeyPress(Key.M);
@@ -108,6 +131,18 @@ static class Review
                 radio.Bus.Pause(false);
                 radio.Running = false;
                 radio.Bus.Clear();
+                var message = new ListenerIdea("", "", "Chocolate, Alex!", "Alex")
+                    { Context = new("Chocolate or vanilla? And why?", "Mara", true, "choice", "Chocolate", "Vanilla") };
+                radio.Bus.Load(new Song(one.Track with { Listener = message }, one.Pcm, ""));
+                player.RefreshUI();
+                await Task.Delay(70);
+                if (!player.OnAirPost.IsVisible || player.OnAirName.Text != "Alex" || player.ActualHeight <= 193)
+                    throw new Exception("Listener post");
+                Capture(player.Case, Path.Combine(destination, "post.png"));
+                radio.Bus.Clear();
+                player.RefreshUI();
+                await Task.Delay(70);
+                VerifySize(285, 193);
             }
             var dialog = new OptionsWindow(radio.Options);
             Open(dialog);
@@ -147,6 +182,11 @@ static class Review
             dialog.EnableHost.IsChecked = true;
             dialog.Male.IsChecked = true;
             if (dialog.Female.IsChecked == true) throw new Exception("Voice group");
+            dialog.VisualTab.IsChecked = true;
+            await Task.Delay(90);
+            if (!dialog.VisualPage.IsVisible || dialog.Presets.Children.Count != 24 || dialog.Shuffle.IsChecked != true || dialog.Interval.Text != "30 sec")
+                throw new Exception("Visual settings");
+            Capture(dialog.ShellBoard, Path.Combine(destination, "visual-settings.png"));
             dialog.ModelsTab.IsChecked = true;
             await Task.Delay(70);
             Capture(dialog.ShellBoard, Path.Combine(destination, "models.png"));
@@ -159,13 +199,16 @@ static class Review
             saveTest.ContentRendered += (_, _) =>
             {
                 saveTest.Male.IsChecked = true;
+                saveTest.Instrumental.IsChecked = true;
+                ((RadioButton)saveTest.Presets.Children[23]).IsChecked = true;
+                saveTest.Shuffle.IsChecked = false;
                 saveTest.Banter.IsChecked = false;
                 saveTest.EnableHost.IsChecked = false;
                 saveTest.RandomLength.IsChecked = true;
                 saveTest.EnablePhone.IsChecked = true;
                 saveTest.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             };
-            if (saveTest.ShowDialog() != true || Settings.Load() is not { Male: true, Narrator: false, ExplicitBanter: false, Seconds: 0, Compact: true, PhoneEnabled: true })
+            if (saveTest.ShowDialog() != true || Settings.Load() is not { Visual: 23, VisualSeconds: 0, Mixed: false, Male: true, Narrator: false, ExplicitBanter: false, Seconds: 0, Compact: true, PhoneEnabled: true })
                 throw new Exception("Settings roundtrip");
             File.WriteAllText(Path.Combine(destination, "review.log"), "OK");
             Application.Current.Shutdown(0);

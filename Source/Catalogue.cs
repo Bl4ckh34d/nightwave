@@ -69,6 +69,7 @@ internal partial record Genre
         foreach (var g in All)
         {
             string search = g.Search.Trim();
+            folded.TryAdd(Key(g.Name).Replace(" ", ""), g);
             g.Search = search + " " + Key(g.Name).Replace(" ", "") +
                 (g.Group.Length > 1 ? " " + Key(g.Group) : "");
         }
@@ -100,6 +101,21 @@ internal partial record Genre
         return string.Join(", ", folded.Where(pair => words.Contains(" " + pair.Key + " ", StringComparison.Ordinal))
             .OrderByDescending(pair => pair.Key.Length).Select(pair => pair.Value.Name)
             .Concat(Defaults).Distinct().Take(16));
+    }
+
+    // A direct request can be phrased as a question. Preserve the longest
+    // explicit style, leaving taste questions and ambiguous choices to Gemma.
+    internal static Genre? DirectRequest(string text)
+    {
+        string line = Key(text);
+        if (Regex.IsMatch(line, @"\b(no|not|never|don t|dont|kein\w*|nicht|statt|ohne|except|or|oder)\b")) return null;
+        var bare = Regex.Replace(line, @"^(?:hey |hi )?(?:mara |miles )?(?:please |bitte )?| (?:please|bitte|next)$", "").Trim();
+        if (Resolve(bare) is { } solo) return solo;
+        var request = Regex.Match(line, @"\b(?:play|spin|drop|put on|generate|make me|request|wunsch|wunsche mir|spiel|spiele|spielst du|spielen wir|leg mal|mach mir|generiere)\s+");
+        if (!request.Success && !Regex.IsMatch(line, @"\b(?:spielen|auflegen|generieren|horen|bitte)$")) return null;
+        string words = " " + (request.Success ? line[(request.Index + request.Length)..] : line) + " ";
+        return folded.Where(p => words.Contains(" " + p.Key + " ", StringComparison.Ordinal))
+            .OrderByDescending(p => p.Key.Length).Select(p => p.Value).FirstOrDefault();
     }
 
     // These ranges are creative starting points for the instrumental arranger.

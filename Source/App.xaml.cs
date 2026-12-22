@@ -33,7 +33,15 @@ public partial class App : Application
         {
             Directory.CreateDirectory(Paths.Data);
             Paths.Models = Models.Load();
-            Directory.CreateDirectory(Paths.Songs);
+            if (!Install.Ready(Paths.Models) || !Install.HasVcRuntime || SetupWindow.NeedsWebView() ||
+                (!File.Exists(Paths.ModelsFile) && PhoneServer.FindEncoder(Paths.Models.Ffmpeg) == null))
+            {
+                ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                var setup = new SetupWindow(Paths.Models);
+                if (setup.ShowDialog() != true && setup.ManualRequested)
+                    new OptionsWindow(Settings.Load(), models: true).ShowDialog();
+                ShutdownMode = ShutdownMode.OnLastWindowClose;
+            }
             MainWindow = new Player();
             MainWindow.Show();
         }

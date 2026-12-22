@@ -21,7 +21,7 @@ def render(job):
     profile = io.BytesIO(base64.b64decode(job["profile"]))
     cache = model.build_prompt_cache(reference_wav_path=profile)
     # Let Vox finish the utterance naturally. A hit on the decoder's stop
-    # guard is an incomplete take and must never be aired or archived.
+    # guard is an incomplete take and must never be aired.
     max_seconds = job.get("max_seconds", 60)
     frame_samples = model.patch_size * model._decode_chunk_size
     budget = int(max_seconds * model.sample_rate / frame_samples)

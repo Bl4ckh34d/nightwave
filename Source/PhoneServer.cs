@@ -13,9 +13,11 @@ internal record TrackCommand(string Direction);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal record PhoneOptions([property: JsonRequired] string[] Genres, [property: JsonRequired] bool Narrator,
-    [property: JsonRequired] bool Male, [property: JsonRequired] bool ExplicitBanter, [property: JsonRequired] int Seconds)
+    [property: JsonRequired] bool Male, [property: JsonRequired] bool ExplicitBanter, [property: JsonRequired] int Seconds,
+    [property: JsonRequired] bool Mixed, [property: JsonRequired] int Visual, [property: JsonRequired] int VisualSeconds)
 {
-    public static PhoneOptions From(Settings s) => new(s.Genres, s.Narrator, s.Male, s.ExplicitBanter, s.Seconds);
+    public static PhoneOptions From(Settings s) => new(s.Genres, s.Narrator, s.Male, s.ExplicitBanter, s.Seconds,
+        s.Mixed, s.Visual, s.VisualSeconds);
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -26,6 +28,7 @@ internal record PhoneChange(PhoneOptions Before, PhoneOptions After)
         updated = current;
         if (Before?.Genres == null || After?.Genres == null ||
             After.Genres.Length == 0 || After.Genres.Length > Genre.All.Length ||
+            !VisualOptions.Valid(After.Visual, After.VisualSeconds) ||
             After.Seconds is not (0 or 120 or 165 or 210 or 270)) return 400;
         var valid = Genre.Valid(After.Genres);
         if (valid.Length != After.Genres.Length) return 400;
@@ -34,7 +37,8 @@ internal record PhoneChange(PhoneOptions Before, PhoneOptions After)
         updated = current with
         {
             Genres = valid, Narrator = After.Narrator, Male = After.Male,
-            ExplicitBanter = After.ExplicitBanter, Seconds = After.Seconds
+            ExplicitBanter = After.ExplicitBanter, Seconds = After.Seconds,
+            Mixed = After.Mixed, Visual = After.Visual, VisualSeconds = After.VisualSeconds
         };
         return 200;
     }
@@ -42,7 +46,7 @@ internal record PhoneChange(PhoneOptions Before, PhoneOptions After)
 
 // Only Tailscale Serve (configured separately) publishes the loopback player.
 // The browser can edit the station program. Model paths and PC settings stay local.
-internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn, Func<Tune?> preview,
+internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
     Func<PhoneChange, Task<int>> edit)
 {
     // /settings carries both snapshots, including every genre if "Select all" was used.
@@ -50,13 +54,15 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn, Func<Tun
     const int Port = 17864;
     public const string Address = "http://127.0.0.1:17864";
     readonly byte[] page = Local.Resource("Phone.html");
+    readonly byte[] visuals = Local.Resource("Visuals.js");
     readonly SemaphoreSlim slots = new(4, 4);
     readonly SemaphoreSlim changing = new(1, 1);
     WebApplication? web;
     CancellationTokenSource listeners = new();
     string? encoder;
 
-    static string? FindEncoder() => (Environment.GetEnvironmentVariable("PATH") ?? "")
+    internal static string? FindEncoder(string configured) => File.Exists(configured) ? configured :
+        (Environment.GetEnvironmentVariable("PATH") ?? "")
         .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
         .Select(p => p.Trim('"')).Where(p => Path.IsPathFullyQualified(p) && !p.StartsWith(@"\\"))
         .Select(p => Path.Combine(p, "ffmpeg.exe")).FirstOrDefault(File.Exists);
@@ -75,7 +81,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn, Func<Tun
                 await old.DisposeAsync();
             }
             if (!enabled || web != null) return;
-            encoder = FindEncoder() ?? throw new FileNotFoundException("Add FFmpeg to PATH and restart Nightwave.");
+            encoder = FindEncoder(Paths.Models.Ffmpeg) ?? throw new FileNotFoundException("Run setup in Local models to install FFmpeg.");
             var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [], ContentRootPath = Paths.Data });
             builder.Configuration.Sources.Clear();
             builder.Logging.ClearProviders();
@@ -107,15 +113,17 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn, Func<Tun
                 var headers = ctx.Response.Headers;
                 headers.CacheControl = "no-store";
                 headers["Cross-Origin-Resource-Policy"] = "same-origin";
-                headers["Content-Security-Policy"] = "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'";
+                headers["Content-Security-Policy"] = "default-src 'self'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'";
                 headers["X-Content-Type-Options"] = "nosniff";
                 await next(ctx);
             });
             app.MapGet("/", () => Results.Bytes(page, "text/html; charset=utf-8"));
+            app.MapGet("/Visuals.js", () => Results.Bytes(visuals, "text/javascript; charset=utf-8"));
             app.MapGet("/state", Snapshot);
             app.MapGet("/settings", () => Results.Json(new
             {
                 current = PhoneOptions.From(radio.Options),
+                visuals = VisualOptions.Names,
                 genres = Genre.All.Select(g => new { g.Group, g.Name, g.Search }),
                 defaults = Genre.Defaults
             }));
@@ -137,11 +145,9 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn, Func<Tun
         previous.Dispose();
     }
 
-    async Task<IResult> Move(TrackCommand command)
+    IResult Move(TrackCommand command)
     {
         if (!radio.Running || radio.Stopping || !radio.Options.PhoneEnabled) return Results.Conflict();
-        if (command.Direction == "previous")
-            return await radio.Bus.Previous() ? Results.Ok() : Results.Conflict();
         if (command.Direction != "next") return Results.BadRequest();
         var state = radio.Bus.State;
         if (state.Now == null || state.Mixing || state.Skip) return Results.Conflict();
@@ -153,19 +159,20 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn, Func<Tun
     {
         var bus = radio.Bus.State;
         var head = radio.Bus.PhoneHead;
-        var t = head?.Track ?? bus.Now?.Track ?? preview();
+        var t = head?.Track ?? bus.Now?.Track;
         bool delayed = head != null && head.Track != bus.Now?.Track;
-        bool replay = radio.Bus.Replaying;
         string? speaker = head == null ? bus.Speaking : head.Speaker;
-        var next = delayed ? bus.Now?.Track : bus.Next?.Track ?? (replay ? null : radio.Upcoming);
+        var next = delayed ? bus.Now?.Track : bus.Next?.Track ?? radio.Upcoming;
         return Results.Json(new
         {
             title = t?.Title, genre = t?.Genre, bpm = t?.Bpm,
-            seconds = (head?.Frame ?? bus.Frame) / Song.Hz, length = head?.Duration ?? (int)(bus.Now?.Length ?? 0),
+            visual = radio.Options.Visual, visualSeconds = radio.Options.VisualSeconds, vocals = t?.Vocals == true,
+            seconds = Math.Round((head?.Frame ?? bus.Frame) / (double)Song.Hz, 3),
+            length = head?.Duration ?? (int)(bus.Now?.Length ?? 0),
             next = next?.Title, nextGenre = next?.Genre,
             host = speaker ?? (radio.Options.Narrator ? radio.Options.Host : null),
-            speaking = speaker != null, status = delayed ? "Ready" : replay ? "Replay" : radio.Fault ?? radio.QueueStatus,
-            canGoBack = radio.Running && !radio.Stopping && radio.Bus.CanGoBack,
+            speaking = speaker != null, status = delayed ? "Ready" : radio.Fault ?? radio.QueueStatus,
+            studioPost = t?.Listener?.OnAir,
             messages = radio.Inbox.Count,
             canSkip = radio.Running && !radio.Stopping && bus.Now != null && !bus.Mixing && !bus.Skip,
             live = radio.Bus.PhoneListening || (radio.Running && !bus.Paused && !radio.Bus.Muted)

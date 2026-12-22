@@ -4,6 +4,8 @@
 !Source/Mara.wav
 !Source/Miles.wav
 *.part
+*.nightwave-part
+/.nightwave-setup.lock
 *.log
 **/models.json
 **/settings.json

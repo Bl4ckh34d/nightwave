@@ -86,37 +86,15 @@ internal sealed class Song
         }
     }
 
-    public static Song Archive(byte[] wave, Tune tune)
+    public static Song FromWave(byte[] wave, Tune tune)
     {
         if (tune.Bars > 0) FinishBar(ref wave, ref tune);
-        string path = Path.Combine(Paths.Songs, $"{DateTime.Now:yyyy-MM-dd HH.mm.ss} - {tune.Title} ({tune.Genre}).wav");
-        if (File.Exists(path)) path = Path.ChangeExtension(path, tune.Seed + ".wav");
         using var mem = new MemoryStream(wave, false);
-        var song = Decode(mem, tune, path);
-        var meta = JsonSerializer.SerializeToUtf8Bytes(tune);
-        string temp = path + "." + Guid.NewGuid().ToString("N") + ".part";
-        try
-        {
-            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            using (var writer = new BinaryWriter(stream))
-            {
-                writer.Write(wave);
-                if ((wave.Length & 1) != 0) writer.Write((byte)0);
-                writer.Write("nwav"u8);
-                writer.Write(meta.Length);
-                writer.Write(meta);
-                if ((meta.Length & 1) != 0) writer.Write((byte)0);
-                stream.Position = 4;
-                writer.Write(checked((int)(stream.Length - 8)));
-                stream.Flush(true);
-            }
-            if (Info(temp)?.Seed != tune.Seed) throw new IOException("Could not verify the song.");
-            File.Move(temp, path);
-            return song;
-        }
-        finally { if (File.Exists(temp)) File.Delete(temp); }
+        return Decode(mem, tune, "");
     }
 
+    // Only the offscreen review and test harness read legacy WAV fixtures.
+#if DEBUG || CHECKS
     public static Tune? Info(string path)
     {
         using var s = File.OpenRead(path);
@@ -155,6 +133,7 @@ internal sealed class Song
         return Decode(input, track, path);
     }
 
+#endif
     static Song Decode(Stream stream, Tune track, string path)
     {
         using var reader = new WaveFileReader(stream);

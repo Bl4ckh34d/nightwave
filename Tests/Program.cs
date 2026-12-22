@@ -8,6 +8,38 @@ static void Check(bool condition, string label)
     Console.WriteLine("PASS " + label);
 }
 
+if (args is ["--compare-hosts", _, ..])
+{
+    // Override the model for this check only. Use the normal station prompt,
+    // timeout, context size and CPU settings. Leave the real inbox alone.
+    var configured = Models.Load();
+    foreach (string file in args.Skip(1))
+    {
+        Paths.Models = configured with { Gemma = Path.GetFullPath(file) };
+        Console.WriteLine(Path.GetFileName(file));
+        if (!File.Exists(file)) { Console.WriteLine("Missing GGUF file"); continue; }
+        foreach (string text in new[]
+        {
+            "Mara, chocolate or vanilla? Pick one and tell me why.",
+            "Spiel Bossa Nova mit rauer Frauenstimme auf Französisch über den letzten Zug nach Paris."
+        })
+        {
+            var watch = Stopwatch.StartNew();
+            try
+            {
+                var idea = await Host.Interpret(new StudioMessage(text, "Alex"), "Mara", true, CancellationToken.None);
+                Console.WriteLine($"{watch.Elapsed.TotalSeconds:F1}s {idea.Context?.Mode} {JsonSerializer.Serialize(idea)}");
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine($"{watch.Elapsed.TotalSeconds:F1}s {e.GetType().Name} {e.Message.Split('\n')[0]}");
+                break;
+            }
+        }
+    }
+    return;
+}
+
 if (args is ["--reply", var presenter, var questionText, ..])
 {
     Paths.Models = Models.Load();
@@ -40,6 +72,7 @@ if (args is ["--listener", var hostName, var listenerText, ..] && args.Length <=
     Console.WriteLine(JsonSerializer.Serialize(idea));
     Console.WriteLine($"{song.Title} / {song.Genre} / {song.Bpm} BPM / {song.Bars} bars");
     Console.WriteLine(song.Prompt);
+    if (song.Vocals) Console.WriteLine($"{song.VocalLanguage} / {song.VocalStyle} / {song.Lyrics?.Length} lyric characters\n{song.Lyrics}");
     Console.WriteLine(await Host.Write(start, song, hostName, true, CancellationToken.None));
     return;
 }
@@ -61,16 +94,44 @@ if (args is ["--audition", var host] && host is "Mara" or "Miles")
     return;
 }
 
-if (args is ["--broadcast", var destination, var voice])
+if (args is ["--setup-check"])
+{
+    var installed = Models.Load();
+    if (!Install.Ready(installed) || !File.Exists(Paths.ModelsFile) || PhoneServer.FindEncoder(installed.Ffmpeg) == null)
+        throw new Exception("This check needs a complete local installation.");
+    Console.WriteLine(await Install.Hardware(CancellationToken.None));
+    var local = await Install.Prepare(installed,Paths.Data,new Progress<string>(Console.WriteLine),CancellationToken.None);
+    Check(local.Ace == installed.Ace && local.Llama == installed.Llama && local.Gemma == installed.Gemma &&
+        local.Vox == installed.Vox && local.VoiceModel == installed.VoiceModel && File.Exists(local.Ffmpeg),
+        "setup verified and reused the existing local engines");
+    return;
+}
+if (args is ["--vocal-check"])
+{
+    Paths.Models = Models.Load();
+    var wish = new ListenerIdea("Bossa Nova", "A train ride through a rainy city", "Enjoy the ride!", "")
+        { Singing = true, Language = "French", Voice = "smoky female alto, intimate delivery" };
+    var draft = ListenerIdea.Prepare(wish, new Settings { Genres = ["Techno"], Seconds = 120 }, null, []);
+    var plan = await Host.Design(draft, [], CancellationToken.None);
+    Check(plan.Genre == "Bossa Nova" && plan.Vocals && plan.Lyrics?.Contains("[Chorus]") == true &&
+        Ace.Caption(plan).Length + Ace.Lyrics(plan).Length <= 4096, "local vocal brief and sectioned lyrics");
+    string stage = "";
+    var track = await Ace.Create(plan, msg =>
+    {
+        string label = msg.Split(' ')[0];
+        if (stage != label) Console.WriteLine(stage = label);
+    }, _ => {}, CancellationToken.None);
+    Check(track.Length >= 120 && track.Track.Lyrics == null && track.Track.Vocals && track.FileName == "",
+        "live vocal request returned aligned audio in memory");
+    Console.WriteLine($"{track.Track.Genre} / {track.Track.VocalLanguage} / {track.Length:F2}s / {track.Track.Bpm} BPM");
+    return;
+}
+
+if (args is ["--broadcast", var voice])
 {
     Directory.CreateDirectory(Paths.Data);
     Paths.Models = Models.Load();
-    Paths.Songs = Path.GetFullPath(destination);
-    Directory.CreateDirectory(Paths.Songs);
     var settings = new Settings { Male = voice == "Miles", Narrator = voice != "off", Volume = 45, Seconds = 120 };
-    // Include a warm start and a genre change when possible.
-    var warm = Song.Library().FirstOrDefault().Track;
-    if (warm != null) settings = settings with { Genres = [warm.Genre, warm.Genre == "Techno" ? "Goa Trance" : "Techno"] };
     var station = new Radio(settings);
     var timer = Stopwatch.StartNew();
     using var device = new WaveOutEvent { DesiredLatency = 160, NumberOfBuffers = 4 };
@@ -443,6 +504,8 @@ Check(packets[0] >= 144000 && packets.Skip(1).All(n => n <= 6000), "six seconds 
 Check(received.SequenceEqual(encoded), "MP3 byte order and final partial block preserved");
 var onPc = initial with { Volume = 71, PhoneEnabled = true, Compact = false };
 var original = PhoneOptions.From(onPc);
+Check(VisualOptions.Names.Length >= 24 && VisualOptions.Names.Distinct().Count() == VisualOptions.Names.Length,
+    "distinct visual presets");
 var edit = original with { Genres = ["Psychill", "Acid Techno"], Male = true, ExplicitBanter = false, Seconds = 0 };
 int ApplyRemote(PhoneOptions options, Settings local, out Settings changed) =>
     new PhoneChange(original, options).Apply(local, out changed);
@@ -451,6 +514,12 @@ Check(ApplyRemote(edit, onPc, out var remoteSettings) == 200 && remoteSettings.M
       remoteSettings.Genres.SequenceEqual(new[] { "Acid Techno", "Psychill" }), "phone edits the shared rotation, host and length");
 Check(!remoteSettings.Compact && remoteSettings.Volume == 71 && remoteSettings.PhoneEnabled,
     "phone leaves desktop preferences and server alone");
+Check(ApplyRemote(original with { Visual = 23, VisualSeconds = 0 }, onPc, out var fixedScene) == 200 &&
+    fixedScene.Visual == 23 && fixedScene.VisualSeconds == 0 && fixedScene.Genres.SequenceEqual(onPc.Genres) &&
+    ApplyRemote(original with { Visual = -1 }, onPc, out _) == 400 &&
+    ApplyRemote(original with { Visual = VisualOptions.Names.Length }, onPc, out _) == 400 &&
+    ApplyRemote(original with { VisualSeconds = 1 }, onPc, out _) == 400 &&
+    ApplyRemote(original, onPc with { Visual = 1 }, out _) == 409, "fixed scene, timing and remote validation");
 Check(ApplyRemote(edit with { Genres = [] }, onPc, out _) == 400 &&
       ApplyRemote(edit with { Genres = ["Unknown"] }, onPc, out _) == 400 &&
       ApplyRemote(edit with { Genres = ["Techno", "Techno"] }, onPc, out _) == 400 &&
@@ -471,6 +540,30 @@ var temp = Directory.CreateTempSubdirectory("Nightwave-Checks-");
 try
 {
     Paths.Data = temp.FullName;
+    var artifacts = new[] { Install.Ace, Install.Llama, Install.Uv, Install.Ffmpeg, Install.Gemma,
+        Install.VcRuntime, Install.WebRuntime }.Concat(Install.VoxFiles).ToArray();
+    Check(artifacts.Length == 14 && artifacts.All(f => new Uri(f.Url).Scheme == "https" && f.Size > 0 &&
+        Convert.FromHexString(f.Hash).Length == 32 && Path.GetFileName(f.Name) == f.Name), "pinned installer assets and SHA-256 digests");
+    var example = new Download("fixture.bin","https://example.invalid/tiny",6,
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData("abcdef"u8)));
+    string partial = Path.Combine(temp.FullName,example.Name+".nightwave-part");
+    using (var network = new HttpClient(new DownloadFixture()))
+    {
+        await File.WriteAllBytesAsync(partial,"abc"u8.ToArray());
+        var progress = new Progress<string>();
+        try
+        {
+            await Install.Fetch(network,example,temp.FullName,progress,new CancellationToken(true));
+            throw new Exception("cancel should interrupt setup");
+        }
+        catch (OperationCanceledException) { }
+        Check(new FileInfo(partial).Length == 3 && !File.Exists(Path.Combine(temp.FullName,example.Name)),
+            "cancelled transfer stays private and resumable");
+        var file = await Install.Fetch(network,example,temp.FullName,progress,CancellationToken.None);
+        Check(File.ReadAllText(file) == "abcdef" && !File.Exists(partial) &&
+            !await Install.Verified(file,example with { Hash = new string('0',64) },CancellationToken.None),
+            "resume with a byte range and check the complete hash");
+    }
     var inbox = new ListenerInbox();
     Check(!inbox.TryAdd("  ") && !inbox.TryAdd(new string('x', 241)), "reject empty and overlong studio messages");
     Check(inbox.TryAdd("  Deep   House ") && inbox.TryAdd("Hallo Mara!") && inbox.Count == 2, "station accepts two messages");
@@ -514,6 +607,28 @@ try
         "both hosts address a named listener even in short introductions");
     var requestIdea = new ListenerIdea("Drum & Bass", "a comet breaking up over Tokyo", "Tokyo, hold on tight!", "Tokyo");
     var requested = ListenerIdea.Prepare(requestIdea, solo, null, []);
+    var vocalRequest = Host.ParseNote("""{"kind":"music","genre":"Bossa Nova","singing":"yes","language":"French","voice":"raspy alto","reply":"Here's one for you."}""");
+    var sung = ListenerIdea.Prepare(vocalRequest, solo, null, []);
+    var noSinging = ListenerIdea.Prepare(vocalRequest, solo with { Mixed = false }, null, []);
+    Check(initial.Mixed && sung.Vocals && sung.VocalLanguage == "French" && sung.VocalStyle == "raspy alto" &&
+        !noSinging.Vocals && !ListenerIdea.Prepare(vocalRequest with { Singing = false }, solo, null, []).Vocals &&
+        Ace.Lyrics(noSinging) == "[Instrumental]", "mixed respects listener vocals and the instrumental switch");
+    var words = Host.CleanLyrics("Title\n[Verse]\nUne lumiere\nUn regard\nUn feu\n[Chorus]\nEncore\n" + new string('x',4100), 4096 - Ace.Caption(sung).Length);
+    Check(words.StartsWith("[Verse]") && words.EndsWith("Encore") && Ace.Lyrics(sung with { Lyrics = words }) == words &&
+        !JsonSerializer.Serialize(sung with { Lyrics = words }).Contains("Encore"), "structured lyrics stay in the ACE budget and out of WAV metadata");
+    Check(Genre.DirectRequest("Mara, kannst du bitte mal Goa spielen?")?.Name == "Goa Trance" &&
+        Genre.DirectRequest("Play some liquid drum and bass about a comet")?.Name == "Liquid DnB" &&
+        Genre.DirectRequest("Bossa Nova bitte!")?.Name == "Bossa Nova" &&
+        Genre.DirectRequest("Could you play K-Pop next?")?.Name == "K-Pop" &&
+        Genre.DirectRequest("Do you like trance?") == null && Genre.DirectRequest("Don't play Techno!") == null,
+        "explicit genre wishes survive a question-shaped request without hijacking studio questions");
+    var wishMixer = new Mixer();
+    wishMixer.Load(one);
+    var chosenSong = new Song(requested, two.Pcm, "wish.wav");
+    wishMixer.Load(chosenSong);
+    wishMixer.Apply(solo with { Visual = 4 });
+    Check(wishMixer.Production.Next == chosenSong && ListenerIdea.Prepare(null, solo, null, []).Genre == "Space Ambient",
+        "an off-pool wish survives settings changes and the next random song stays in rotation");
     Check(requested.Genre == "Drum & Bass" && requested.Bpm is >= 168 and <= 176 && requested.Bars > 0 &&
         !solo.Genres.Contains(requested.Genre), "one-off request picks appropriate genre and tempo outside rotation");
     var greeting = new ListenerIdea("", "", "Hey Robin, sending love back!", "Robin");
@@ -570,16 +685,9 @@ try
     Check(read.Male && !read.Narrator && read.Genres.SequenceEqual(solo.Genres), "settings persisted");
     Check(read.Seconds==0 && !read.Compact && !read.ExplicitBanter && read.PhoneEnabled, "random length, size, phone and banter persisted");
     Paths.Songs = temp.FullName;
-    var replay = new Mixer(recordHistory: true);
-    replay.Apply(initial);
     var a = new Song(one.Track, one.Pcm, "a.wav");
-    var b = new Song(two.Track, two.Pcm, "b.wav");
-    var c = new Song(two.Track with { Seed = 3 }, two.Pcm, "c.wav");
     var d = new Song(one.Track with { Seed = 4 }, one.Pcm, "d.wav");
-    var originalPcm = Enumerable.Repeat(.234567f, hz * 6).ToArray();
     var extended = new Announcement(4, 5, "Miles", Enumerable.Repeat(.16f, hz * 24).ToArray());
-    VoiceArchive.Save(extended);
-    Check(VoiceArchive.Read(4, 5)?.Data.SequenceEqual(extended.Data) == true, "long voice breaks survive archiving");
     var longerMix = new Mixer();
     longerMix.Load(a);
     longerMix.Load(d);
@@ -588,67 +696,43 @@ try
     Check(longerMix.State.Speaking == "Miles" && longerMix.State.Now == d, "speech still on air after 20 seconds");
     for (int s = 0; s < 4; s++) longerMix.Read(audio, 0, audio.Length);
     Check(!longerMix.State.Mixing && longerMix.State.Speaking == null, "extended speech ends with clean handoff");
-    var clip = new Announcement(1, 2, "Mara", originalPcm.ToArray());
-    VoiceArchive.Save(clip);
-    replay.Load(a); replay.Load(b); replay.Narrate(clip);
-    void Advance(int seconds)
-    {
-        for (int n = 0; n < seconds; n++) replay.Read(audio, 0, audio.Length);
-    }
-    Advance(41);
-    await replay.FinishWrites();
-    var savedClip = VoiceArchive.Read(1, 2);
-    Check(savedClip != null && savedClip.Data.SequenceEqual(originalPcm) && savedClip.Cue == 32 * hz,
-        "lossless voice, song pair and automatic cue survive playback");
-    Check(VoiceArchive.Read(2, 1) == null, "no narration for a reversed or unrelated pair");
-    replay.Load(c);
-    Advance(40);
-    await replay.FinishWrites();
-    replay.Load(d);
-    var e = new Song(one.Track with { Seed = 5 }, one.Pcm, "e.wav");
-    replay.Load(e);
-    replay.Narrate(new(4, 5, "Mara", new float[hz * 5]));
-    Check(replay.State.Now == c && replay.CanGoBack, "live program has history");
-    Check(await replay.Previous((f,t) => b) && await replay.Previous((f,t) => a) && !replay.CanGoBack,
-        "two previous jumps reach the first song");
-    Check(replay.State.Now == a && replay.State.Next == b && replay.Production.Now == c &&
-        replay.Production.Next == d && replay.Production.Second == e && replay.Production.HasSecondBreak &&
-        replay.State.HasBreak, "rewind parks both live slots and the second intro");
-    Advance(32);
-    Check(replay.State.Now == a && replay.State.Speaking == null,"replay waits for the original sample");
-    Advance(1);
-    Check(replay.State.Now == b && replay.State.Speaking == "Mara", "same announcement at the same transition");
-    await replay.FinishWrites();
-    Advance(45);
-    Check(replay.State.Now == c && replay.State.Next == d && replay.Production.Second == e &&
-        replay.Production.HasSecondBreak && !replay.Replaying, "replay rejoins the complete live queue");
-    Check(await replay.Previous((f,t) => b) && await replay.Previous((f,t) => a) &&
-        replay.State.HasBreak, "a second rewind keeps the same clip");
-    replay.Clear();
-    await replay.FinishWrites();
-    var fresh = new Mixer();
-    fresh.Apply(initial with { Male = true });
-    fresh.SeedHistory(VoiceArchive.Earlier([(c.FileName, c.Track), ("unused.wav", d.Track),
-        (b.FileName, b.Track), (a.FileName, a.Track)], 0));
-    fresh.Load(c);
-    Check(await fresh.Previous((f, t) => t == b.Track ? b : throw new Exception()) &&
-          await fresh.Previous((f, t) => t == a.Track ? a : throw new Exception()) && fresh.State.HasBreak,
-          "startup follows the aired order across unused songs and reloads the recorded voice");
-    for (int n = 0; n < 33; n++) fresh.Read(audio, 0, audio.Length);
-    Check(fresh.State.Speaking == "Mara", "replay uses the recorded speaker even after changing hosts");
-    fresh.Clear();
-    await fresh.FinishWrites();
+    Check(extended.Data.All(sample => sample == 0), "completed narration cleared from memory");
+    Check(!Directory.EnumerateFiles(temp.FullName, "*.wav").Any() && !Directory.Exists(Path.Combine(temp.FullName, "Announcements")),
+        "no music or announcements archived after playback");
+    var inMemory = new Mixer();
+    inMemory.Apply(initial with { PhoneEnabled = true });
+    inMemory.Load(a);
+    inMemory.Load(new Song(personalSlot, d.Pcm, ""));
+    Check(inMemory.State.Now?.Track.Listener?.OnAir == null, "pending studio message is not shown prematurely");
+    inMemory.Skip();
+    for (int s = 0; s < 8; s++) inMemory.Read(audio, 0, audio.Length);
+    Check(inMemory.State.Now?.Track.Listener?.OnAir == new StudioMessage("private studio note", "Alex") &&
+        inMemory.PhoneHead?.Track.Listener?.OnAir == inMemory.State.Now.Track.Listener?.OnAir, "on-air name and message travel with the phone mix");
+    inMemory.Clear();
+    Check(inMemory.State.Now == null && inMemory.Production.Count == 0 && inMemory.PhoneHead == null, "stopping drops audio and on-air post");
 }
 finally
 {
-    var clips = Path.Combine(temp.FullName, "Announcements");
-    if (Directory.Exists(clips))
-    {
-        foreach (var file in Directory.GetFiles(clips)) File.Delete(file);
-        Directory.Delete(clips, false);
-    }
     if (File.Exists(Paths.SettingsFile)) File.Delete(Paths.SettingsFile);
     var inboxPath = Path.Combine(temp.FullName, "inbox.json");
     if (File.Exists(inboxPath)) File.Delete(inboxPath);
+    foreach (string leaf in new[] {"fixture.bin","fixture.bin.nightwave-part"})
+    {
+        var path = Path.Combine(temp.FullName,leaf);
+        if (File.Exists(path)) File.Delete(path);
+    }
     temp.Delete(false);
+}
+
+sealed class DownloadFixture : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (request.Headers.Range?.Ranges.First().From != 3) throw new Exception("Expected resume from byte 3");
+        var data = new ByteArrayContent("def"u8.ToArray());
+        data.Headers.ContentRange = new(3,5,6);
+        return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.PartialContent)
+            { RequestMessage = request, Content = data });
+    }
 }

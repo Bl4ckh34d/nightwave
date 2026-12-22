@@ -97,6 +97,11 @@ internal record ListenerIdea(string Genre, string Theme, string Reply, string Na
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public ReplyContext? Context { get; init; }
+    public bool? Singing { get; init; }
+    public string Language { get; init; } = "";
+    public string Voice { get; init; } = "";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public StudioMessage? OnAir => Context == null ? null : new(Context.Text, Name.Length == 0 ? "Listener" : Name);
     public bool Music => Genre != "" || Theme != "";
     public static Tune Prepare(ListenerIdea? idea, Settings settings, string? previous, HashSet<string> used)
     {
@@ -106,6 +111,14 @@ internal record ListenerIdea(string Genre, string Theme, string Reply, string Na
         if (!string.IsNullOrEmpty(idea?.Theme))
             t = t with { Prompt = $"Instrumental {t.Genre}, {t.Bpm} BPM. Central theme: {idea.Theme}. " +
                 Nightwave.Genre.All.First(g => g.Name == t.Genre).Sound + ". Develop this idea, resolve with a clean outro. No vocals." };
-        return t with { Listener = idea };
+        // The listener can choose the format of this song in Mixed. The
+        // station's instrumental-only switch takes precedence over requests.
+        bool sing = settings.Mixed && (idea?.Singing ?? (t.Seed % 2 == 0));
+        return t with
+        {
+            Listener = idea, Vocals = sing,
+            VocalLanguage = sing && !string.IsNullOrEmpty(idea?.Language) ? idea.Language : null,
+            VocalStyle = sing && !string.IsNullOrEmpty(idea?.Voice) ? idea.Voice : null
+        };
     }
 }
