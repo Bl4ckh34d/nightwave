@@ -186,7 +186,7 @@ public partial class Player : Window
         var bus = Station.Bus.State;
         var song = bus.Now;
         var t = song?.Track;
-        var current = t?.Listener?.OnAir;
+        var current = bus.Comment ?? t?.Listener?.OnAir;
         if (post != current)
         {
             post = current;

@@ -26,6 +26,49 @@ if (args is ["--text-check"])
     return;
 }
 
+if (args is ["--comment-check"])
+{
+    // A real short voice over a silent test track. No station, saved messages or audio files.
+    Paths.Models = Models.Load();
+    var scratch = Directory.CreateTempSubdirectory("Nightwave-Comment-");
+    Paths.Data = scratch.FullName;
+    try
+    {
+        var testRadio = new Radio(new Settings());
+        var playing = new Song(new Tune("Night Bus", "Techno", 132, "", "", 901), new float[Song.Hz*2*150],"");
+        testRadio.Bus.Load(playing);
+        testRadio.Bus.Load(new Song(playing.Track with { Seed = 902 }, playing.Pcm, ""));
+        testRadio.Bus.Seek(.25);
+        testRadio.Inbox.Chat.Add(new("That bass just rattled the lid off my grandma's biscuit tin.", "Alex"),false);
+        testRadio.Inbox.Chat.Add(new("Grandma's at the decks. She says she can get the windows next.", "Sam"),false);
+        var slot = testRadio.Bus.CommentWindow(playing,55) ?? throw new Exception("No room to speak");
+        var watch = Stopwatch.StartNew();
+        await testRadio.JoinChat(playing, slot, testRadio.Options, testRadio.Inbox.Chat.Recent(), CancellationToken.None);
+        if (File.Exists(Path.Combine(scratch.FullName,"station.log")))
+            Console.WriteLine(File.ReadAllText(Path.Combine(scratch.FullName,"station.log")));
+        var said = testRadio.Inbox.Chat.Read(false).Last();
+        Check(said.Host == "Mara" && !string.IsNullOrEmpty(said.Reply) && testRadio.Inbox.Chat.Recent().Json == null,
+            "Gemma and VoxCPM2 joined an active discussion");
+        Console.WriteLine(said.Reply);
+        var packet = new float[Song.Hz / 5];
+        int n = 0;
+        double peak = 0;
+        while (testRadio.Bus.State.Speaking != null && ++n < 140)
+        {
+            testRadio.Bus.Read(packet,0,packet.Length);
+            peak = Math.Max(peak, packet.Max(x => Math.Abs(x)));
+        }
+        Check(peak > .01 && n < 140 && testRadio.Bus.State.Now == playing, $"Comment and fades {n/10d:F1}s, prepared in {watch.Elapsed.TotalSeconds:F1}s");
+    }
+    finally
+    {
+        string log = Path.Combine(scratch.FullName,"station.log");
+        if (File.Exists(log)) File.Delete(log);
+        scratch.Delete(false);
+    }
+    return;
+}
+
 if (args is ["--room-check"])
 {
     Paths.Models = Models.Load();
@@ -424,6 +467,74 @@ var one = Tone(1, .18f, .14f);
 var two = Tone(2, .10f, .22f);
 var third = Tone(3, .12f, .19f);
 var fourth = Tone(4, .13f, .2f);
+{
+    Check(Host.CheckComment("(Laughing) That biscuit tin never stood a chance!", "Mara", false) == "That biscuit tin never stood a chance!" &&
+        Host.CheckComment("SKIP.", "Mara", true) == null && Host.CheckComment("One. Two. Three.", "Miles", true) == null &&
+        Host.CheckComment("That fucking rocked!", "Miles", false) == null &&
+        Host.CheckComment(string.Join(" ",Enumerable.Repeat("word",29))+".","Miles",true) == null,
+        "mid-song scripts are brief, optional and respect language settings");
+    var studio = new StudioChat();
+    studio.Add(new("The bass is shaking the biscuit tin.","Sam"),false);
+    var thread = studio.Recent();
+    var bed = new Song(one.Track, Enumerable.Repeat(.20f,hz*2*138).ToArray(),"");
+    var mix = new Mixer();
+    var config = new Settings { Genres = ["Techno"], Volume = 100, PhoneEnabled = true };
+    mix.Apply(config);
+    mix.Load(bed);
+    mix.Seek(.25);
+    Check(mix.CommentWindow(bed,55) == null, "reserve the next song before recording a chat comment");
+    var transition = new Announcement(1,2,"Mara",Enumerable.Repeat(.12f,hz*2).ToArray());
+    mix.Enqueue(bed,two,transition);
+    long slot = mix.CommentWindow(bed,55)!.Value;
+    mix.Seek(.9);
+    Check(mix.CommentWindow(bed,0) == null, "leave the upcoming voice break clear");
+    mix.Seek(.01);
+    Check(mix.CommentWindow(bed,0) == null, "no chatter over the opening bars");
+    mix.Seek(.25);
+    var speech = new Announcement(1,1,"Mara",Enumerable.Repeat(.04f,hz).ToArray(),true,"That tin's a subwoofer!");
+    Check(!mix.Comment(bed,slot,speech,thread.Last!), "seek invalidates a pending recording");
+    mix.Pause(true);
+    Check(mix.CommentWindow(bed,55) == null, "do not start recording in hibernation");
+    mix.Pause(false);
+    var secondAudio = new float[hz*2];
+    mix.Read(secondAudio,0,secondAudio.Length);
+    slot = mix.CommentWindow(bed,55)!.Value;
+    Check(!mix.Comment(bed,slot,speech with { Data = new float[hz*12+1] },thread.Last!),
+        "discard an overlong take without cutting off speech");
+    int origin = mix.State.Frame;
+    Check(mix.Comment(bed,slot,speech,thread.Last!) && mix.State.Comment?.Name == "Sam" && mix.State.Speaking == "Mara" &&
+          studio.Read(false)[0].Reply == speech.Script && studio.Read(true)[0].Reply == null,
+          "desktop shows the live comment before the buffered phone");
+    var chunk = new float[hz];
+    mix.Read(chunk,0,chunk.Length);
+    Check(Math.Abs(chunk[0]-.2f) < .001f && Math.Abs(chunk[^1]-.084f) < .001f && chunk[0] > chunk[hz/2] &&
+          chunk[hz/2] > chunk[^1], "music dips smoothly for half a second");
+    mix.Pause(true);
+    mix.Read(chunk,0,chunk.Length);
+    Check(chunk.All(v=>v==0) && mix.State.Frame == origin + hz/2, "pausing freezes the comment with the song");
+    mix.Pause(false);
+    mix.Read(secondAudio,0,secondAudio.Length);
+    Check(secondAudio.All(v=>Math.Abs(v-.124f)<.001), "voice mixes into both channels over continuous music");
+    mix.Read(secondAudio,0,secondAudio.Length);
+    Check(Math.Abs(secondAudio[0]-.084f)<.001f && Math.Abs(secondAudio[^1]-.2f)<.001f && mix.State.Speaking == null &&
+          mix.State.Frame == origin + hz*5/2 && mix.State.Now == bed && mix.State.Next == two && mix.State.HasBreak &&
+          speech.Data.All(v=>v==0) && mix.CommentWindow(bed,0) == null,
+          "one-second recovery keeps the clock, frees speech, preserves next intro and prevents repeats");
+    for (int i=0;i<8 && studio.Read(true)[0].Reply==null;i++) mix.Read(chunk,0,chunk.Length);
+    Check(studio.Read(true)[0].Reply == speech.Script && mix.PhoneHead?.Speaker == "Mara",
+          "phone chat catches up when the comment reaches the stream");
+    mix.Clear();
+    mix.Load(bed);
+    mix.Load(two);
+    mix.Seek(.32);
+    var secondTake = speech with { Data = Enumerable.Repeat(.04f,hz).ToArray() };
+    mix.Comment(bed,mix.CommentWindow(bed,0)!.Value,secondTake,thread.Last!);
+    mix.Skip(false);
+    mix.Read(chunk,0,chunk.Length);
+    Check(mix.State.Now == two && mix.State.Speaking == null && secondTake.Data.All(v=>v==0),
+          "a skip cannot carry commentary onto the next song");
+    mix.Clear();
+}
 var supply = new Mixer();
 var firstLine = new Announcement(1, 2, "Mara", Enumerable.Repeat(.1f, hz*4).ToArray());
 var secondLine = new Announcement(2, 3, "Mara", Enumerable.Repeat(.2f, hz*7).ToArray());

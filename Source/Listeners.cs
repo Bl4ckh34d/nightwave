@@ -90,7 +90,7 @@ internal sealed class StudioChat
     }
     // Only collect fresh conversation at voice-writing time. A cancelled render
     // leaves its discussion available. Later posts wait for the following break.
-    internal readonly record struct Discussion(long Through, string? Json);
+    internal readonly record struct Discussion(long Through, string? Json, Post? Last);
     long covered;
     static readonly JsonSerializerOptions compact = new()
     {
@@ -120,7 +120,7 @@ internal sealed class StudioChat
             if (room < 0) break;
             selected.Push(item);
         }
-        return new(fresh[^1].Id, "[" + string.Join(',', selected) + "]");
+        return new(fresh[^1].Id, "[" + string.Join(',', selected) + "]", fresh[^1]);
     }
     internal void Covered(long through)
     {

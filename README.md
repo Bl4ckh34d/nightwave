@@ -53,7 +53,8 @@ The switches apply when each recording finishes. Turning one off preserves exist
 
 Enter an optional **Name** and a message on either player. Press **Enter** or **Send**. Everyone with access to the station, including guests, can read the chat.
 
-- **Chat with other listeners.** Mara and Miles can pick up a shared joke or conversation when they write the next voice break. The host gets up to ten fresh messages at once. Ordinary chat stays out of music generation and leaves the request queue free.
+- **Chat with other listeners.** Mara and Miles can pick up a shared joke or conversation when they write a voice break. The host gets up to ten fresh messages at once. Ordinary chat stays out of music generation and leaves the request queue free.
+- **Listen for a reply during a song.** With narration on and another track ready, the host can briefly join the conversation. The music dips for up to two sentences, then returns smoothly. Each song can have one such comment, with up to 12 seconds of speech. The host can pass on routine chatter. Nightwave skips late recordings to protect the next transition. The comment appears with the discussion when it airs. Song downloads stay music-only.
 - **Address the host.** Tap **@** to add the current host's name, or type “@Mara, chocolate or vanilla? Tell me why.” Clear requests such as “Play liquid DnB” also go directly to the studio. Use **@** for an unusual theme, a message in another language or a question you want answered individually. For example, “@Miles Bitte Bossa Nova mit rauer Frauenstimme auf Französisch über den letzten Zug nach Paris.”
 - **To studio** marks a direct request. The current host handles it, even if the host setting changes later. These messages are also visible to everyone.
 
@@ -166,6 +167,7 @@ The optional audio test needs NumPy. The browser tests use FFmpeg, Python Playwr
 dotnet run --project Tests/Checks.csproj -- --setup-check
 dotnet run --project Tests/Checks.csproj -- --text-check
 dotnet run --project Tests/Checks.csproj -- --room-check
+dotnet run --project Tests/Checks.csproj -- --comment-check
 dotnet run --project Tests/Checks.csproj -- --listener Mara "Play liquid DnB about a comet" Alex
 dotnet run --project Tests/Checks.csproj -- --compare-hosts "C:\Models\candidate.gguf"
 dotnet run --project Tests/Checks.csproj -- --vocal-check

@@ -39,7 +39,7 @@ static class Review
     }
     static void Open(Window w)
     {
-        w.ShowInTaskbar = false; w.WindowStartupLocation = WindowStartupLocation.Manual;
+        w.ShowInTaskbar = false; w.ShowActivated = false; w.WindowStartupLocation = WindowStartupLocation.Manual;
         w.Left = -15000; w.Top = -15000;
         w.Show();
         w.UpdateLayout();
@@ -113,10 +113,13 @@ static class Review
                     throw new Exception("Resizing changed the music");
                 void KeyPress(Key key)
                 {
+                    // These are unmodified shortcuts. WPF reads modifier state from
+                    // the physical keyboard even for a synthetic routed event.
+                    for (int retry = 0; retry < 80 && Keyboard.Modifiers != ModifierKeys.None; retry++) Thread.Sleep(25);
                     var args = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(player), 0, key)
                     { RoutedEvent = Keyboard.PreviewKeyDownEvent };
                     player.RaiseEvent(args);
-                    if (!args.Handled) throw new Exception("Unhandled " + key);
+                    if (!args.Handled) throw new Exception($"Unhandled {key}, modifiers {Keyboard.Modifiers}, focus {Keyboard.FocusedElement}");
                 }
                 if (!player.DownloadButton.IsEnabled || player.DownloadButton.Tag is not Guid id || id != one.Download.Id)
                     throw new Exception("Missing current track download");

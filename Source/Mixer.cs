@@ -4,9 +4,10 @@ namespace Nightwave;
 
 internal record Announcement(int From, int To, string Host, float[] Data, bool ExplicitBanter = true, string? Script = null, long ChatThrough = 0)
 {
-    public const int MaxSeconds = 60;
+    public const int MaxSeconds = 60, MaxCommentSeconds = 12;
 }
-internal record View(Song? Now, Song? Next, int Frame, bool Paused, bool Mixing, bool Waiting, bool Skip, string? Speaking, bool HasBreak);
+internal record View(Song? Now, Song? Next, int Frame, bool Paused, bool Mixing, bool Waiting, bool Skip, string? Speaking, bool HasBreak,
+    StudioMessage? Comment = null);
 internal record PhoneBlock(byte[] Audio, Tune Track, int Frame, int Duration, string? Speaker, int Scene, TrackFile Download, StudioChat.Post? ChatPost);
 internal readonly record struct ProgramQueue(Song? Now, Song? Next, Song? Second, bool HasBreak, bool HasSecondBreak)
 {
@@ -92,7 +93,7 @@ internal sealed class Mixer : ISampleProvider
         TrimRecent();
     }
     readonly SemaphoreSlim changed = new(0, 1);
-    public Task WaitForChange(CancellationToken ct) => changed.WaitAsync(ct);
+    public Task WaitForChange(CancellationToken ct, int timeout = Timeout.Infinite) => changed.WaitAsync(timeout, ct);
     // Called under gate. Keep a pending signal if the producer hasn't parked yet.
     void WakeProducer()
     {
@@ -100,7 +101,12 @@ internal sealed class Mixer : ISampleProvider
     }
     public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(Hz, 2);
     Song? now, next, retiring;
-    Announcement? pending, live;
+    Announcement? pending, live, comment;
+    StudioChat.Post? commentPost;
+    bool commented;
+    int commentFrame;
+    long timeline;
+    string? Speaker => live?.Host ?? comment?.Host;
     Song? second;
     const int RecentLimit = 10;
     readonly List<TrackFile> recent = new(RecentLimit + PhoneLeadSeconds + 2);
@@ -163,7 +169,7 @@ internal sealed class Mixer : ISampleProvider
 
     public View State
     {
-        get { lock (gate) return new(now, next, frame, paused, retiring != null, waiting, skip, live?.Host, pending != null); }
+        get { lock (gate) return new(now, next, frame, paused, retiring != null, waiting, skip, Speaker, pending != null, commentPost?.Note); }
     }
     public void Capture(float[] dst)
     {
@@ -187,7 +193,12 @@ internal sealed class Mixer : ISampleProvider
     {
         lock (gate)
         {
-            if (now != null && retiring == null) { skip = true; if (resumeDesktop && !PhoneListening) Pause(false); }
+            if (now != null && retiring == null)
+            {
+                skip = true;
+                EndComment();
+                if (resumeDesktop && !PhoneListening) Pause(false);
+            }
         }
     }
 
@@ -196,6 +207,7 @@ internal sealed class Mixer : ISampleProvider
         lock (gate)
         {
             if (now == null || retiring != null || !double.IsFinite(portion)) return;
+            EndComment();
             frame = (int)(Math.Clamp(portion, 0, 1) * (now.Frames - Hz));
             ForgetHistory();
             waiting = skip = false;
@@ -234,6 +246,8 @@ internal sealed class Mixer : ISampleProvider
             }
             if (!s.Narrator || pending?.Host != s.Host || pending.ExplicitBanter != s.ExplicitBanter) Release(ref pending);
             if (!s.Narrator || secondVoice?.Host != s.Host || secondVoice.ExplicitBanter != s.ExplicitBanter) Release(ref secondVoice);
+            if (!s.Narrator || comment != null && (comment.Host != s.Host || comment.ExplicitBanter != s.ExplicitBanter))
+                EndComment();
             if (!s.Narrator && live != null)
             {
                 Release(ref live);
@@ -246,6 +260,8 @@ internal sealed class Mixer : ISampleProvider
     {
         lock (gate)
         {
+            EndComment();
+            commented = false;
             now = next = retiring = second = null;
             recent.Clear();
             Release(ref secondVoice);
@@ -306,6 +322,56 @@ internal sealed class Mixer : ISampleProvider
         }
     }
 
+    // Speech between transitions uses the current music clock, never a third deck.
+    // Only spend time on an aside once the next song is safely in the queue.
+    public long? CommentWindow(Song track, int reserveSeconds)
+    {
+        lock (gate)
+        {
+            if (!Listening || !narrator || now != track || next == null || retiring != null ||
+                commented || skip || waiting || frame < 22 * Hz) return null;
+            int introSpan = AlignedSpan(track, pending == null ? 6 * Hz : pending.Data.Length + 2 * Hz);
+            int space = track.Frames - frame - introSpan;
+            return space >= (reserveSeconds + Announcement.MaxCommentSeconds + 10) * Hz ? timeline : null;
+        }
+    }
+
+    public bool Comment(Song track, long window, Announcement line, StudioChat.Post post)
+    {
+        lock (gate)
+        {
+            if (CommentWindow(track, 0) != window || post.Direct || line.From != track.Track.Seed ||
+                line.To != line.From || line.Data.Length is < 1 or > Announcement.MaxCommentSeconds * Hz ||
+                line.ExplicitBanter != explicitBanter) return false;
+            comment = line;
+            commentPost = post;
+            commentFrame = 0;
+            commented = true;
+            post.Broadcast(track.Track.Title, line);
+            if (!keepHistory) post.Heard();
+            return true;
+        }
+    }
+    void EndComment()
+    {
+        timeline++;
+        Release(ref comment);
+        commentPost = null;
+    }
+    void MixComment(ref float left, ref float right, float[] samples)
+    {
+        const int attack = Hz / 2, release = Hz;
+        int index = commentFrame++ - attack;
+        float amount = index < 0 ? (index + attack) / (float)attack :
+            index < samples.Length ? 1 : 1 - (index - samples.Length) / (float)release;
+        // A smooth half-second dip followed by a slower return to the original level.
+        float volume = 1 - .58f * amount * amount * (3 - 2 * amount);
+        float voice = (uint)index < samples.Length ? samples[index] : 0;
+        left = left * volume + voice;
+        right = right * volume + voice;
+        if (index + 1 >= samples.Length + release) EndComment();
+    }
+
     // Measure from the endpoint, calculating each boundary from the original
     // downbeat. Fractional frames do not accumulate over a long song.
     internal static int AlignedSpan(Song song, int minimum)
@@ -326,6 +392,7 @@ internal sealed class Mixer : ISampleProvider
 
     void StartFade(bool loop, int wanted)
     {
+        EndComment();
         retiring = now!;
         lastFrame = frame;
         elapsed = 0;
@@ -340,6 +407,7 @@ internal sealed class Mixer : ISampleProvider
         {
             recent.Insert(0, retiring.Download);
             TrimRecent();
+            commented = false;
             now = next!;
             now.Scene = NextScene();
             next = null;
@@ -383,7 +451,7 @@ internal sealed class Mixer : ISampleProvider
             var block = phone == null && !keepHistory ? null : new byte[count * sizeof(float)];
             if (keepHistory)
             {
-                history.Enqueue(new(block!, now.Track, frame, (int)now.Length, live?.Host, now.Scene, now.Download, now.ChatPost));
+                history.Enqueue(new(block!, now.Track, frame, (int)now.Length, Speaker, now.Scene, now.Download, commentPost ?? now.ChatPost));
                 heldBytes += block!.Length;
                 const int budget = Hz * PhoneLeadSeconds * 2 * sizeof(float);
                 while (history.Count > 1 && heldBytes - history.Peek().Audio.Length >= budget)
@@ -442,6 +510,7 @@ internal sealed class Mixer : ISampleProvider
                         loopSpan = AlignedSpan(now, 4 * Hz);
                     }
                 }
+                else if (comment != null) MixComment(ref left, ref right, comment.Data);
                 gain += (target - gain) * .0025f;
                 float volume = desktop ? gain : 0;
                 float start = intro > 0 ? 1f - intro-- / 1200f : 1f;

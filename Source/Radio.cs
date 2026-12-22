@@ -69,6 +69,7 @@ internal sealed class Radio
         used.Clear();
         recent.Clear();
         var missed = new HashSet<(int From, int To, string Speaker, bool Explicit)>();
+        long lastTopic = 0, nextCheck = 0;
         while (!ct.IsCancellationRequested)
         {
             // An in-flight job may finish during a pause. Starting a new one
@@ -81,10 +82,23 @@ internal sealed class Radio
             // Rebuild only the missing transitions after a host or pool change.
             if (selected.Narrator && (await Repair(queue.Now, queue.Next, queue.HasBreak) ||
                                       await Repair(queue.Next, queue.Second, queue.HasSecondBreak))) continue;
+            // Run between production jobs so a comment never loads a second
+            // copy of either model. Protect the next song and its intro first.
+            if (selected.Narrator && queue.Now is { } playing && Environment.TickCount64 >= nextCheck &&
+                Bus.CommentWindow(playing, 55) is long window &&
+                Inbox.Chat.Recent() is { Json: not null, Last: not null } room && room.Through > lastTopic)
+            {
+                lastTopic = room.Through;
+                nextCheck = Environment.TickCount64 + 45000;
+                await JoinChat(playing, window, selected, room, ct);
+                continue;
+            }
             if (queue.Second != null)
             {
                 Status = "Ready";
-                await Bus.WaitForChange(ct);
+                // With the queue full the normal producer sleeps until a handoff.
+                // Recheck chat only while a host and a listener are present.
+                await Bus.WaitForChange(ct, selected.Narrator ? 3000 : Timeout.Infinite);
                 continue;
             }
             var current = queue.Tail;
@@ -225,6 +239,43 @@ internal sealed class Radio
             }
         }
     }
+    internal async Task JoinChat(Song song, long window, Settings host, StudioChat.Discussion room, CancellationToken stop)
+    {
+        using var job = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        job.CancelAfter(TimeSpan.FromSeconds(65));
+        bool Current() => !job.IsCancellationRequested && Options.Narrator && Options.Host == host.Host &&
+            Options.ExplicitBanter == host.ExplicitBanter && Bus.CommentWindow(song, 0) == window;
+        async Task Record()
+        {
+            VoiceState = "Reading chat";
+            string? script = await Host.Comment(room.Json!, host.Host, host.ExplicitBanter, job.Token);
+            if (script == null || !Current()) return;
+            VoiceState = "Recording";
+            var audio = await Host.Speak(script, host.Host, host.ExplicitBanter, song.Track,
+                job.Token, Announcement.MaxCommentSeconds);
+            var line = new Announcement(song.Track.Seed, song.Track.Seed, host.Host, audio,
+                host.ExplicitBanter, script, room.Through);
+            var copy = Options.KeepNarrator ? audio.ToArray() : null;
+            if (Current() && Bus.Comment(song, window, line, room.Last!))
+            {
+                Inbox.Chat.Covered(room.Through);
+                if (copy != null) VoiceSaveError = Recordings.Export(Options, song.Track, speech: copy, host: host.Host);
+            }
+            else Array.Clear(audio);
+        }
+        try
+        {
+            var work = Record();
+            while (!work.IsCompleted && Current())
+                await Task.WhenAny(work, Task.Delay(500, job.Token));
+            if (!work.IsCompleted) job.Cancel();
+            await work;
+        }
+        catch (Exception) when (job.IsCancellationRequested) { }
+        catch (Exception e) { Paths.Log("Chat comment " + e.GetType().Name); }
+        finally { VoiceState = ""; }
+    }
+
     public PlaylistRow[] Playlist(TrackFile? audible = null)
     {
         var rows = Bus.Playlist(Upcoming, audible);
