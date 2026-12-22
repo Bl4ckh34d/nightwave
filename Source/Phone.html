@@ -104,9 +104,40 @@ dd { margin: 0; overflow-wrap: anywhere; font-weight: 600 }
 .transport { display: grid; grid-template-columns: minmax(0,1fr) repeat(3,52px); gap: 8px; align-items: center }
 .transport .key { min-height: 52px; color: var(--text); background: var(--steel) }
 .transport .key:disabled { background: var(--panel); color: var(--soft); box-shadow: none; cursor: default }
-body[data-guest] #settings, body[data-guest] #nextSong {
+body[data-guest] #settings, body[data-guest] #nextSong:disabled {
     color: var(--soft); background: var(--panel); opacity: .54; box-shadow: none; cursor: not-allowed;
 }
+body[data-guest] #nextSong:enabled { background: var(--mint); color: var(--ink); box-shadow: inset 0 -3px var(--sweep) }
+#creditPanel { margin: -8px 4px 4px; border: 0; font-size: 14px; font-variant-numeric: tabular-nums }
+#creditPanel summary { list-style: none; cursor: pointer; line-height: 1.3; padding: 4px 0 8px }
+#creditPanel summary::-webkit-details-marker { display: none }
+#creditPanel summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px }
+#creditPanel p { margin: 0 0 8px; line-height: 1.45; color: var(--soft) }
+.creditLine { display: flex; align-items: center; gap: 8px; min-height: 24px; color: var(--soft) }
+.creditLine::after { content: ""; width: 6px; height: 6px; border: solid var(--soft); border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); margin-right: 4px }
+#creditPanel[open] .creditLine::after { transform: translateY(2px) rotate(225deg) }
+#creditBalance { color: var(--amber); display: flex; align-items: center; gap: 4px; white-space: nowrap }
+#creditBalance svg { fill: currentColor; height: 16px; width: 14px }
+#creditTime { color: var(--phosphor); font-family: var(--digits); font-size: 13px }
+#skipHint { flex: 1; text-align: right }
+#creditPanel.ready #skipHint, #studioQueue .priority { color: var(--mint) }
+#creditTrack { display: block; height: 5px; margin-top: 4px; overflow: hidden; background: var(--ink);
+    mask-image: repeating-linear-gradient(to right, var(--ink) 0 calc(5% - 2px), transparent calc(5% - 2px) 5%) }
+#creditFill { display: block; height: 100%; transform-origin: left; transform: scaleX(0); background: var(--amber) }
+#creditPanel.earned #creditFill { background: var(--mint) }
+#creditPanel.earned #creditBalance { color: var(--mint) }
+@media (prefers-reduced-motion: no-preference) {
+    #creditFill { transition: transform .1s linear }
+    #creditPanel.earned #creditBalance { animation: payout .48s ease-out }
+    @keyframes payout { 40% { transform: translateY(-3px) } }
+}
+@media (max-width: 359px) {
+    .creditLine { font-size: 13px; gap: 4px }
+    #creditTime { font-size: 12px }
+}
+#studioQueue .priority, #studioQueue .boost { float: right; margin: 0 0 0 8px; font-size: 14px }
+#studioQueue .boost { color: var(--amber); padding: 0 8px }
+#studioQueue .boost:disabled { color: var(--soft); cursor: default; background: var(--panel); box-shadow: none }
 #stationHold { font-size: 14px; color: var(--phosphor); background: transparent; height: 44px; margin: 0 auto }
 #stationHold[hidden] { display:none }
 #settings { order: 1; width: 44px; flex-shrink: 0; margin: 0 }
@@ -139,7 +170,7 @@ dialog::backdrop { background: var(--ink); opacity: .85 }
 #post { margin: var(--gap) 0 0; padding: 8px 12px; border: 1px solid var(--off); background: var(--glass); overflow-wrap: anywhere; line-height: 1.4; font-size: 15px }
 #sender { display: block; color: var(--mint); margin-bottom: 4px }
 #studioQueue { list-style: none; margin: 0; padding: 0; max-height: 8em; overflow-y: auto; overscroll-behavior: contain; scrollbar-color: var(--soft) var(--ink) }
-#studioQueue li { border-top: 1px solid var(--off); padding: 4px 0; color: var(--soft) }
+#studioQueue li { display: flow-root; border-top: 1px solid var(--off); padding: 4px 0; color: var(--soft) }
 #studioQueue b { margin-right: 8px; color: var(--amber) }
 #originalNote { display: block; color: var(--mint); max-height: 7em; overflow-y: auto; overscroll-behavior: contain; scrollbar-color: var(--soft) var(--ink) }
 #originalNote:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
@@ -435,6 +466,18 @@ button[aria-busy="true"] { cursor: progress }
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2H14V12H19L12 19 5 12H10Z M2 16H5V20H19V16H22V23H2Z"/></svg>
   </button>
   </div>
+  <details id="creditPanel" hidden>
+    <summary title="Guest credits and rewards">
+      <span class="creditLine">
+        <strong id="creditBalance" aria-live="polite"><svg viewBox="0 0 14 16" aria-hidden="true"><path d="M5 0h8L8 6h5L3 16l2-7H1Z"/></svg><span id="creditCount"></span></strong>
+        <span id="creditTime"></span><span id="skipHint"></span>
+      </span>
+      <span id="creditTrack" role="progressbar" aria-label="Listening time toward next credit" aria-valuemin="0" aria-valuemax="60"><span id="creditFill"></span></span>
+    </summary>
+    <p>Earn 1 credit per minute of listening. Chat and a new emoji reaction each earn 1 extra credit every 3 listening minutes. Your balance stays in this browser, up to 90 credits.</p>
+    <p>Skip changes the song for everyone and costs 30 credits. Guests share a 60-second cooldown.</p>
+    <p>Send a music request like “Play Goa”. If it can move ahead, tap Shortlist beside it for 10 credits. Ready songs keep their order.</p>
+  </details>
   <button type="button" id="stationHold" hidden>Pause station</button>
   <p id="notice" role="alert"></p>
   <dl>
@@ -570,10 +613,10 @@ const panelNodes = new Map([...document.querySelectorAll('.side, .side [id], #co
 const byId = id => document.getElementById(id) || panelNodes.get(id);
 const guest = document.body.hasAttribute('data-guest');
 if (guest) {
-    for (const id of ['settings','nextSong']) {
-        byId(id).disabled=true;
-        byId(id).title='Station controls are private';
-    }
+    byId('settings').disabled = true;
+    byId('settings').title = 'Station settings are private';
+    byId('nextSong').title = 'Earn credits to skip for everyone';
+    byId('nextSong').setAttribute('aria-describedby','skipHint');
     byId('toggle').title='Play or pause on this device only';
     byId('note').title='Name and message are visible in chat and may appear on air';
 }
@@ -889,6 +932,7 @@ let tempo = 120, anchor = 0, trackLength = 0, clockTitle, shown = 0, clockTimer;
 function localTime() {
     if (document.hidden || !audible || player.paused || state.stationPaused) return;
     drawTime(player.currentTime + anchor);
+    if (guest && state.credits?.active) drawCredit();
 }
 function drawTime(value) {
     const position = Math.min(trackLength,Math.max(0,value));
@@ -1038,6 +1082,7 @@ function paint(status) {
     byId('status').textContent = status;
     byId('label').textContent = active ? 'Pause' : 'Play';
     byId('symbol').setAttribute('d',active ? 'M4 2H10V22H4Z M14 2H20V22H14Z' : 'M4 2L22 12L4 22Z');
+    if (guest) controls();
     if (session) session.playbackState = active ? 'playing' : 'paused';
 }
 // "active" records listener intent. A network interruption leaves Pause available.
@@ -1085,7 +1130,7 @@ async function connect() {
     retryAt = 0;
     paint(failures ? 'Reconnecting…' : 'Connecting…');
     enableMeter();
-    player.src = 'live.mp3?t=' + Date.now() + (failures ? '&resume=1' : '');
+    player.src = 'live.mp3?t=' + Date.now() + (guest ? '&session=' + playerSession : '') + (failures ? '&resume=1' : '');
     try {
         await player.play();
         if (mine === attempt) update();
@@ -1486,7 +1531,7 @@ function closePicker() {
 async function react(row,emoji,active) {
     closePicker();
     try {
-        const result = await send('/reaction',{id:Number(row.dataset.id),emoji,active},voterHeader);
+        const result = await send('/reaction',{id:Number(row.dataset.id),emoji,active},{...voterHeader,...sessionHeader});
         if (!result.ok) throw new Error();
         await update();
     } catch {
@@ -1714,14 +1759,113 @@ async function saveSong(id,button) {
         },4000);
     }
 }
+let creditAnchor = 0, creditAward, creditNotice, lastBalance, lastCreditSync = 0;
+const creditPanel = byId('creditPanel');
+function earning() {
+    return active && audible && !player.paused && state.credits?.active && !state.stationPaused && !retryAt;
+}
+function drawCredit() {
+    const c = state.credits;
+    if (!c) return;
+    const capped = c.balance >= c.max;
+    const progress = capped ? 60 : Math.max(0,Math.min(60,earning() ?
+        creditAnchor + player.currentTime : c.progressMs/1000));
+    const seconds = Math.floor(progress);
+    byId('creditFill').style.transform = 'scaleX(' + (progress / 60) + ')';
+    if (byId('creditTrack').getAttribute('aria-valuenow') !== String(seconds))
+        byId('creditTrack').setAttribute('aria-valuenow',String(seconds));
+    const remaining = Math.max(0, c.cooldown - Math.floor((performance.now()-lastCreditSync)/1000));
+    const hint = c.cooldown ? 'Skip in ' + remaining + 's' : state.canSkip && earning() ? 'Skip for all · ' + c.skipCost :
+        c.balance >= c.skipCost && earning() ? 'Next not ready' : 'Skip · ' + c.skipCost;
+    if (byId('skipHint').textContent !== hint) byId('skipHint').textContent = hint;
+    const clock = capped ? 'MAX' : !active ? 'Paused' : '+1 in ' + (60-seconds) + 's';
+    if (byId('creditTime').textContent !== clock) byId('creditTime').textContent = clock;
+}
+function syncCredit(c) {
+    creditPanel.hidden = !c;
+    if (!c) return;
+    lastCreditSync = performance.now();
+    const at = c.progressMs/1000 - player.currentTime;
+    if (!earning() || lastBalance == null || Math.abs(creditAnchor-at) > .55) creditAnchor = at;
+    if (lastBalance !== c.balance) {
+        byId('creditCount').textContent = c.balance + (c.balance === 1 ? ' credit' : ' credits');
+        if (c.balance > lastBalance) {
+            creditPanel.classList.add('earned');
+            clearTimeout(creditAward);
+            creditAward = setTimeout(() => creditPanel.classList.remove('earned'),520);
+        }
+        lastBalance = c.balance;
+    }
+    drawCredit();
+}
+function guestControls() {
+    const c = state.credits;
+    const ready = c && earning() && !moving;
+    const skip = byId('nextSong');
+    skip.disabled = !ready || !state.canSkip || !state.trackId || c.cooldown > 0 || c.balance < c.skipCost;
+    creditPanel.classList.toggle('ready',!skip.disabled);
+    if (c) {
+        skip.title = !earning() ? 'Listen to earn credits' : c.cooldown ? 'Guest skip is cooling down' :
+            c.balance < c.skipCost ? 'Earn ' + (c.skipCost-c.balance) + ' more credits to skip' :
+            !state.canSkip ? 'Waiting for the next song to be ready' : 'Skip for everyone · ' + c.skipCost + ' credits';
+        skip.setAttribute('aria-label',skip.disabled ? 'Skip. ' + skip.title : skip.title);
+    }
+    for (const button of byId('studioQueue').querySelectorAll('.boost'))
+        button.disabled = !ready || c.balance < c.shortlistCost;
+}
 function controls() {
     downloadButtons();
-    byId('nextSong').disabled = guest || moving || !state.canSkip;
+    if (guest) guestControls();
+    else {
+        byId('nextSong').disabled = moving || !state.canSkip;
+        for (const button of byId('studioQueue').querySelectorAll('.boost')) button.disabled = moving;
+    }
     byId('stationHold').hidden = guest || !(state.shared || state.stationPaused);
     byId('stationHold').textContent = state.stationPaused ? 'Resume station' : 'Pause station';
 }
+function offerShortlist(li,note) {
+    if (note.shortlisted) {
+        const status = document.createElement('span');
+        status.className = 'priority';
+        status.textContent = 'Shortlisted';
+        li.append(status);
+    } else if (note.shortlistId && (!guest || state.credits)) {
+        const button = document.createElement('button');
+        button.className = 'key boost';
+        button.type = 'button';
+        button.textContent = guest ? 'Shortlist · ' + state.credits.shortlistCost : 'Shortlist';
+        button.title = 'Move your request up for the next generation';
+        button.setAttribute('aria-label',(guest ? 'Shortlist for ' + state.credits.shortlistCost + ' credits. ' : 'Shortlist. ') + note.text);
+        button.disabled = guest || moving;
+        button.onclick = () => { if (!button.disabled) spend('/shortlist',{requestId:note.shortlistId}); };
+        li.append(button);
+    }
+}
+async function spend(path,body) {
+    if (moving || (guest && !earning())) return;
+    moving = true;
+    controls();
+    const notice = byId('notice');
+    try {
+        const result = await send(path,body,sessionHeader);
+        if (result.ok) {
+            if (path === '/skip') state.canSkip = false;
+            notice.textContent = path === '/skip' ? 'Skipping for everyone. Your stream will catch up shortly.' :
+                'Shortlisted for the next available song.';
+        } else notice.textContent = guest ? 'The queue or balance changed. No credits spent.' : 'That request is no longer waiting.';
+    } catch { notice.textContent = 'Connection lost. Check the queue after reconnecting.'; }
+    finally {
+        clearTimeout(creditNotice);
+        const text = notice.textContent;
+        creditNotice = setTimeout(() => { if (notice.textContent === text) notice.textContent = ''; },6000);
+        await update();
+        moving = false;
+        controls();
+    }
+}
 async function move() {
-    if (guest || moving) return;
+    if (moving || byId('nextSong').disabled) return;
+    if (guest) return spend('/skip',{trackId:state.trackId});
     moving = true;
     controls();
     try {
@@ -1786,6 +1930,7 @@ async function update() {
         if (!response.ok) throw new Error();
         const s = await response.json();
         state = s;
+        if (guest) syncCredit(s.credits);
         if (restoreName) {
             restoreName = false;
             if (s.myName && !listenerName.value) displayName('',s.myName);
@@ -1817,6 +1962,7 @@ async function update() {
                 const li = document.createElement('li');
                 const author = document.createElement('b');
                 author.textContent = note.name;
+                offerShortlist(li,note);
                 li.append(author,document.createTextNode(note.text));
                 return li;
             }));
@@ -1846,6 +1992,7 @@ async function update() {
         }
     } catch {
         byId('listeners').textContent = '';
+        if (guest) { state.canSkip = false; if (state.credits) state.credits.active = false; guestControls(); }
         if (!active) paint('Offline');
         else if (retryAt) paint('Reconnecting…');
         else if (stalledAt && Date.now() - stalledAt > 16000) reconnect();

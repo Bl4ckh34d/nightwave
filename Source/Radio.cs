@@ -50,6 +50,7 @@ internal sealed partial class Radio
         life.Dispose();
         life = null;
         Bus.Clear();
+        Inbox.EndProduction();
         Inbox.Chat.EndSession();
         Upcoming = null;
         VoiceState = "";
@@ -113,6 +114,7 @@ internal sealed partial class Radio
                 midSpeech = Task.CompletedTask;
                 if (Bus.State.Speaking != null) nextText = Math.Max(nextText,Environment.TickCount64+18000);
             }
+            Inbox.EndProduction();
             reserved = null;
             // Starting a new job always requires an audience.
             await Bus.WaitForAudience(ct);
@@ -158,7 +160,7 @@ internal sealed partial class Radio
                 return true;
             }
             bool canSpeak = current != null && selected.Narrator;
-            var note = Inbox.Peek(canSpeak,reserved);
+            var note = Inbox.BeginProduction(canSpeak,reserved);
             ListenerIdea? idea = null;
             if (note != null)
             {
@@ -387,19 +389,19 @@ internal sealed partial class Radio
         return true;
     }
 
-    public StudioMessage[] StudioQueue(TrackFile? audible = null)
+    public QueueRow[] StudioQueue(TrackFile? audible = null, Guid? browser = null)
     {
         // The phone can still be playing the previous deck after a handoff.
         var decks = Bus.Production;
-        var rows = new List<StudioMessage>();
+        var rows = new List<QueueRow>();
         void Add(Song? song)
         {
-            if (song?.Track.Listener?.OnAir is { } note) rows.Add(note);
+            if (song?.Track.Listener?.OnAir is { } note) rows.Add(new(note.Text,note.Name));
         }
         if (audible != null && audible != decks.Now?.Download) Add(decks.Now);
         Add(decks.Next);
         Add(decks.Second);
-        rows.AddRange(Inbox.Pending().Select(m => m.Name.Length == 0 ? m with { Name = "Listener" } : m));
+        rows.AddRange(Inbox.Queue(browser));
         return rows.ToArray();
     }
 

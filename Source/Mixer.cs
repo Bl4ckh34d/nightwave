@@ -56,6 +56,7 @@ internal sealed class Mixer(StudioChat? chat = null) : ISampleProvider
         remove { lock (gate) listeners -= value; }
     }
     public bool PhoneListening { get { lock (gate) return listeners != null; } }
+    public bool StreamingMusic { get { lock (gate) return listeners != null && !held && now != null; } }
     // Count actual MP3 subscriptions rather than HTTP polls, chat or pop-out windows.
     public int Audience(bool running)
     {
@@ -201,6 +202,32 @@ internal sealed class Mixer(StudioChat? chat = null) : ISampleProvider
                 if (resumeDesktop && !PhoneListening) Pause(false);
             }
         }
+    }
+
+    // The phone can still be hearing the previous track. A guest must
+    // authorize the exact live deck, with its successor already available.
+    internal bool CanGuestSkip(Guid track)
+    {
+        lock (gate) return !held && listeners != null && now?.Download.Id == track &&
+            (!history.TryPeek(out var heard) || heard.Download.Id == track) &&
+            next != null && retiring == null && !skip && comment == null;
+    }
+
+    internal bool TryGuestSkip(Guid track)
+    {
+        lock (gate)
+        {
+            if (!CanGuestSkip(track)) return false;
+            skip = true;
+            Advance();
+            return true;
+        }
+    }
+
+    void Advance()
+    {
+        var introLine = narrator && (explicitBanter || pending?.ExplicitBanter != true) ? pending : null;
+        StartFade(false,AlignedSpan(now!, introLine == null ? 6 * Hz : introLine.Data.Length + 2 * Hz));
     }
 
     public void Seek(double portion)
@@ -473,11 +500,7 @@ internal sealed class Mixer(StudioChat? chat = null) : ISampleProvider
             }
             // Next changes decks at sample zero of this block. Stamp its audio,
             // song and transcript together, even when no later Read follows.
-            if (skip && retiring == null && next != null)
-            {
-                var introLine = narrator && (explicitBanter || pending?.ExplicitBanter != true) ? pending : null;
-                StartFade(false,AlignedSpan(now, introLine == null ? 6 * Hz : introLine.Data.Length + 2 * Hz));
-            }
+            if (skip && retiring == null && next != null) Advance();
             var block = phone == null && !keepHistory ? null : new byte[count * sizeof(float)];
             if (keepHistory)
             {

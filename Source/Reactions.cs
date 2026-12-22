@@ -20,8 +20,12 @@ internal sealed partial class StudioChat
 
     // Voters stay on the station. A client sees only totals, its own choices
     // and the names of hosts who joined in. Votes expire with the post.
-    internal int React(ReactionTap tap, string voter, bool phone = false)
+    internal int React(ReactionTap tap, string voter, bool phone = false) =>
+        React(tap,voter,phone,out _);
+
+    internal int React(ReactionTap tap, string voter, bool phone, out bool added)
     {
+        added = false;
         if (tap.Id < 1 || tap.Emoji == null || !Emojis.ContainsKey(tap.Emoji)) return 400;
         lock (gate)
         {
@@ -34,7 +38,7 @@ internal sealed partial class StudioChat
                 if (voter is "Mara" or "Miles" && votes.Values.Count(group => group.Contains(voter)) >= 2) return 200;
                 if (!votes.TryGetValue(tap.Emoji, out var voters)) votes[tap.Emoji] = voters = new();
                 if (voters.Count >= 64 && !voters.Contains(voter)) return 429;
-                if (voters.Add(voter)) Changed();
+                if (voters.Add(voter)) { added = true; Changed(); }
             }
             else if (post.Votes?.TryGetValue(tap.Emoji, out var existing) == true && existing.Remove(voter))
             {

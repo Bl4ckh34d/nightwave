@@ -5,6 +5,68 @@ import subprocess
 from playwright.sync_api import sync_playwright
 
 
+def credit_stream(browser, url):
+    # Real audio GET and cookie over loopback. Status polls alone never earn.
+    page = browser.new_page(viewport={"width":375,"height":812},is_mobile=True,has_touch=True)
+    page.goto(url)
+    page.locator("#creditPanel").wait_for(timeout=4000)
+    assert page.locator("#creditCount").inner_text()=="0 credits"
+    assert page.evaluate("!document.cookie.includes('nightwave-guest')")
+    page.locator("#toggle").tap()
+    def until(expression,timeout):
+        # Playwright's string-based wait_for_function uses eval, blocked by the player CSP.
+        for _ in range(timeout//200):
+            if page.evaluate(expression):
+                return
+            page.wait_for_timeout(200)
+        raise AssertionError((expression,page.evaluate("state.credits"),page.locator("#status").inner_text()))
+    until("state.credits.active && state.credits.progressMs > 500 && !player.paused",16000)
+    page.locator("#listenerName").fill("Reed")
+    page.locator("#note").fill("Love the bass line!")
+    page.locator("#submitNote").tap()
+    until("state.credits.balance===1",4500)
+    if os.environ.get("NIGHTWAVE_FULL_MINUTE"):
+        until("state.credits.balance===2",68000)
+    amount = page.locator("#creditCount").inner_text()
+    page.locator("#toggle").tap()
+    until("!state.credits.active",8000)
+    at = page.evaluate("state.credits.progressMs")
+    page.reload()
+    page.locator("#creditPanel").wait_for()
+    assert page.evaluate("state.credits.progressMs")==at
+    assert page.locator("#creditCount").inner_text()==amount
+    assert page.locator("#nextSong").is_disabled()
+    # Reopen an invite from outside the station, as a friend would in a messenger.
+    page.route("https://messenger.example/**", lambda r:r.fulfill(content_type="text/html",body=f'<a href="{url}">Radio</a>'))
+    page.goto("https://messenger.example/")
+    page.get_by_role("link").click()
+    page.locator("#creditPanel").wait_for()
+    assert page.locator("#creditCount").inner_text()==amount
+    page.close()
+    print("PASS real guest stream, credits, pause and persistent cookie after reload",amount)
+
+
+def owner_shortlist(browser,urls):
+    page = browser.new_page(viewport={"width":375,"height":812},is_mobile=True,has_touch=True)
+    page.goto(urls[0])
+    assert not page.locator("#creditPanel").is_visible()
+    for text in ("Play synthwave","Play Goa"):
+        page.locator("#note").fill(text)
+        page.locator("#submitNote").tap()
+        page.locator("#studioQueue li",has_text=text).wait_for(timeout=4000)
+    visitor = browser.new_page()
+    visitor.goto(urls[1])
+    item = visitor.locator("#studioQueue li",has_text="Play Goa")
+    item.wait_for(timeout=3500)
+    assert not item.locator("button").count()
+    page.locator("#studioQueue li",has_text="Play Goa").get_by_role("button").tap()
+    page.locator("#studioQueue li",has_text="Play Goa").get_by_text("Shortlisted").wait_for(timeout=4500)
+    item.get_by_text("Shortlisted").wait_for(timeout=4500)
+    visitor.close()
+    page.close()
+    print("PASS private shortlist and shared queue order")
+
+
 def check(browser, url, guest):
     page = browser.new_page(viewport={"width": 375, "height": 760}, is_mobile=True, has_touch=True)
     errors, queries = [], []
@@ -457,6 +519,8 @@ if __name__ == "__main__":
                 magnets(chrome, urls[0])
                 unique_names(chrome, urls)
                 reconnect(chrome, urls[1])
+                credit_stream(chrome, urls[1])
+                owner_shortlist(chrome, urls)
                 chrome.close()
         finally:
             if server.poll() is None:

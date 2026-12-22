@@ -272,12 +272,21 @@
                           HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Studio queue">
               <ScrollViewer.Resources><Style TargetType="ScrollBar" BasedOn="{StaticResource ListScrollBar}"><Setter Property="Width" Value="21"/></Style></ScrollViewer.Resources>
               <ItemsControl x:Name="QueueRows">
+                <ItemsControl.Resources><BooleanToVisibilityConverter x:Key="ShowRowAction"/></ItemsControl.Resources>
                 <ItemsControl.ItemTemplate>
                   <DataTemplate>
                     <Border Padding="0,5" BorderThickness="0,1,0,0" BorderBrush="{StaticResource Off}">
-                      <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Soft}">
-                        <Run Text="{Binding Name,Mode=OneWay}" Foreground="{StaticResource Amber}" FontWeight="SemiBold"/><Run Text="  "/><Run Text="{Binding Text,Mode=OneWay}"/>
-                      </TextBlock>
+                      <DockPanel>
+                        <Button x:Name="ShortlistButton" DockPanel.Dock="Right" Content="Shortlist" Click="ShortlistClick"
+                                ToolTip="Move this request up for the next generation" Padding="8,0" Margin="8,0,0,0" Height="Auto" MinHeight="30"
+                                FontSize="{Binding FontSize,RelativeSource={RelativeSource AncestorType=ItemsControl}}" Foreground="{StaticResource Amber}"
+                                Visibility="{Binding CanShortlist,Converter={StaticResource ShowRowAction}}"/>
+                        <TextBlock DockPanel.Dock="Right" Text="Shortlisted" Margin="8,0,0,0" Foreground="{StaticResource Mint}"
+                                   Visibility="{Binding Shortlisted,Converter={StaticResource ShowRowAction}}"/>
+                        <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Soft}" VerticalAlignment="Center">
+                          <Run Text="{Binding Name,Mode=OneWay}" Foreground="{StaticResource Amber}" FontWeight="SemiBold"/><Run Text="  "/><Run Text="{Binding Text,Mode=OneWay}"/>
+                        </TextBlock>
+                      </DockPanel>
                     </Border>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>

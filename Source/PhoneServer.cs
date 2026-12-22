@@ -11,6 +11,8 @@ namespace Nightwave;
 
 internal record TrackCommand(string Direction);
 internal record NameClaim(string? Name);
+internal record GuestSkip(Guid TrackId);
+internal record Shortlist(Guid RequestId);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal record PhoneOptions([property: JsonRequired] string[] Genres, [property: JsonRequired] bool Narrator,
@@ -51,7 +53,7 @@ internal record PhoneChange(PhoneOptions Before, PhoneOptions After)
 // Tailscale Serve publishes the private player. Funnel only points to the optional guest listener.
 // The browser can edit the station program. Model paths and PC settings stay local.
 internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
-    Func<PhoneChange, Task<int>> edit)
+    Func<PhoneChange, Task<int>> edit, GuestCredits? ledger = null)
 {
     // /settings carries both snapshots, including every genre if "Select all" was used.
     internal const int BodyLimit = 256 * 1024;
@@ -66,6 +68,18 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
     CancellationTokenSource listeners = new();
     readonly string instance = Guid.NewGuid().ToString("N");
     string? encoder;
+    readonly GuestCredits credits = ledger ?? new();
+    const string CreditCookie = "nightwave-guest";
+
+    // Store only a derived, private key on the PC. Neither a display name
+    // nor the reaction viewer ID is a credential for spending credits.
+    internal static Guid BrowserId(string? cookie)
+    {
+        if (!Guid.TryParseExact(cookie,"N",out var id) || id == Guid.Empty) return Guid.Empty;
+        return new Guid(System.Security.Cryptography.SHA256.HashData(id.ToByteArray()).AsSpan(0,16));
+    }
+    static Guid Browser(HttpRequest req) => BrowserId(req.Cookies[CreditCookie]);
+    bool Playing => radio.Running && !radio.Stopping && radio.Bus.StreamingMusic;
 
     internal static string? FindEncoder(string configured) => File.Exists(configured) ? configured :
         (Environment.GetEnvironmentVariable("PATH") ?? "")
@@ -165,15 +179,38 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
             headers["X-Content-Type-Options"] = "nosniff";
             await next(ctx);
         });
-        app.MapGet(prefix + "/", () => Results.Bytes(visitor ? guestPage : page, "text/html; charset=utf-8"));
+        app.MapGet(prefix + "/", (HttpContext ctx) =>
+        {
+            // Reopening a shared invite from a messaging site is a top-level
+            // GET. Keep the existing cookie there. Writes still require same-origin.
+            if (visitor && Browser(ctx.Request) == Guid.Empty)
+                ctx.Response.Cookies.Append(CreditCookie,Guid.NewGuid().ToString("N"),new CookieOptions
+                {
+                    HttpOnly = true, SameSite = SameSiteMode.Lax, Path = "/listen/", MaxAge = TimeSpan.FromDays(365),
+                    Secure = ctx.Request.IsHttps || ctx.Request.Host.Host.EndsWith(".ts.net",StringComparison.OrdinalIgnoreCase)
+                });
+            return Results.Bytes(visitor ? guestPage : page, "text/html; charset=utf-8");
+        });
         app.MapGet(prefix + "/Visuals.js", () => Results.Bytes(visuals, "text/javascript; charset=utf-8"));
-        app.MapGet(prefix + "/state", (HttpRequest req) => Snapshot(visitor, req.Query, Viewer(req), Session(req)));
-        app.MapPost(prefix + "/reaction", (HttpRequest req, ReactionTap tap) => React(tap, Viewer(req), visitor));
+        app.MapGet(prefix + "/state", (HttpRequest req) => Snapshot(visitor, req.Query, Viewer(req), Session(req), visitor ? Browser(req) : Guid.Empty));
+        app.MapPost(prefix + "/reaction", (HttpRequest req, ReactionTap tap) => React(tap, req, visitor));
         app.MapGet(prefix + "/download/{id:guid}", Download);
-        app.MapGet(prefix + "/live.mp3", StreamAudio);
+        app.MapGet(prefix + "/live.mp3", (HttpContext ctx) => StreamAudio(ctx,visitor));
         app.MapPost(prefix + "/name", (HttpRequest req, NameClaim claim) => Reserve(Session(req),claim));
-        app.MapPost(prefix + "/studio", (HttpRequest req, StudioMessage note) => Submit(note,visitor,Session(req)));
-        if (!visitor)
+        app.MapPost(prefix + "/studio", (HttpRequest req, StudioMessage note) => Submit(note,visitor,Session(req),visitor ? Browser(req) : Guid.Empty));
+        if (visitor)
+        {
+            app.MapPost(prefix + "/skip", (HttpRequest req, GuestSkip skip) =>
+                credits.Skip(Browser(req),Session(req),() => Playing && radio.Bus.TryGuestSkip(skip.TrackId))
+                    ? Results.Ok() : Results.Conflict());
+            app.MapPost(prefix + "/shortlist", (HttpRequest req, Shortlist item) =>
+            {
+                var browser = Browser(req);
+                return credits.Shortlist(browser,Session(req),() => Playing && radio.Inbox.Promote(browser,item.RequestId))
+                    ? Results.Ok() : Results.Conflict();
+            });
+        }
+        else
         {
             app.MapGet("/settings", () => Results.Json(new
             {
@@ -184,6 +221,8 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
             }));
             app.MapPost("/settings", async (PhoneChange change) => Results.StatusCode(await edit(change)));
             app.MapPost("/track", Move);
+            app.MapPost("/shortlist", (Shortlist item) =>
+                radio.Inbox.Promote(null,item.RequestId) ? Results.Ok() : Results.Conflict());
             app.MapPost("/station", (TrackCommand c) =>
             {
                 if (c.Direction is not ("pause" or "resume")) return Results.BadRequest();
@@ -198,8 +237,9 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
     static string Viewer(HttpRequest req) =>
         Guid.TryParseExact(req.Headers["X-Nightwave-Viewer"].ToString(), "N", out var id) && id != Guid.Empty ? id.ToString("N") : "";
 
-    IResult React(ReactionTap tap, string viewer, bool visitor)
+    IResult React(ReactionTap tap, HttpRequest req, bool visitor)
     {
+        string viewer = Viewer(req);
         if (viewer == "") return Results.BadRequest();
         if (visitor) lock (guestPost)
         {
@@ -208,7 +248,9 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
             if (reactionTimes.Count >= 24) return Results.StatusCode(429);
             reactionTimes.Enqueue(now);
         }
-        return Results.StatusCode(radio.Inbox.Chat.React(tap, viewer, phone:true));
+        int status = radio.Inbox.Chat.React(tap,viewer,phone:true,out bool added);
+        if (visitor && added && Playing) credits.Reaction(Browser(req),Session(req),tap.Id);
+        return Results.StatusCode(status);
     }
 
     static string Session(HttpRequest req) =>
@@ -226,7 +268,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         return name == null ? Results.StatusCode(429) : Results.Json(new {name});
     }
 
-    IResult Submit(StudioMessage note, bool visitor, string session)
+    IResult Submit(StudioMessage note, bool visitor, string session, Guid browser)
     {
         var message = StudioMessage.Create(note.Text, note.Name);
         if (message == null || session == "") return Results.BadRequest();
@@ -238,7 +280,8 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
             if (visitor && (direct ? now < nextMessage : chatTimes.Count >= 8)) return Results.StatusCode(429);
             string? name = radio.Names.Claim(session,message.Name);
             if (name == null) return Results.StatusCode(429);
-            if (!radio.Inbox.Post(message with { Name=name }, direct)) return Results.Conflict();
+            if (!radio.Inbox.Post(message with { Name=name }, direct, visitor ? browser : null)) return Results.Conflict();
+            if (visitor && Playing) credits.Comment(browser,session);
             if (visitor && direct) nextMessage = now + 5000;
             if (visitor && !direct) chatTimes.Enqueue(now);
             return Results.Json(new { direct, name });
@@ -276,7 +319,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         finally { downloads.Release(); }
     }
 
-    IResult Snapshot(bool visitor, IQueryCollection query, string viewer, string session)
+    IResult Snapshot(bool visitor, IQueryCollection query, string viewer, string session, Guid browser)
     {
         bool playlist = query["playlist"] == "1";
         var chat = radio.Inbox.Chat;
@@ -291,6 +334,11 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         bool delayed = head != null && head.Track != bus.Now?.Track;
         string? speaker = head == null ? bus.Speaking : head.Speaker;
         var next = delayed ? bus.Now?.Track : bus.Next?.Track ?? radio.Upcoming;
+        var balance = visitor ? credits.Status(browser,session) : null;
+        bool canSkip = visitor
+            ? balance is { Active:true, Cooldown:0, Balance: >= GuestCredits.SkipPrice } && Playing &&
+                file != null && radio.Bus.CanGuestSkip(file.Id)
+            : radio.Running && !radio.Stopping && bus.Now != null && !bus.Mixing && !bus.Skip;
         return Results.Json(new
         {
             title = t?.Title, genre = t?.Genre, bpm = t?.Bpm,
@@ -308,10 +356,10 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
             speaking = speaker != null, status = delayed ? "Ready" : radio.Fault == null ? radio.QueueStatus : visitor ? "Retrying" : radio.Fault,
             stationPaused = radio.Bus.StationPaused, shared = !visitor && ValidInvite(radio.Options.GuestKey),
             studioPost = (head == null ? bus.Comment : head.ChatPost?.Subject) ?? t?.Listener?.OnAir,
-            studioQueue = radio.StudioQueue(file), messages = radio.Inbox.Count, chatVersion,
+            studioQueue = radio.StudioQueue(file,visitor ? browser : null), messages = radio.Inbox.Count, chatVersion,
             emojis = readChat && previous == 0 ? StudioChat.Emojis : null,
             chat = readChat ? chat.Read(phone: true, viewer) : null,
-            canSkip = !visitor && radio.Running && !radio.Stopping && bus.Now != null && !bus.Mixing && !bus.Skip,
+            canSkip, credits = balance,
             live = radio.Bus.PhoneListening || (radio.Running && !bus.Paused && !radio.Bus.Muted)
         });
     }
@@ -333,7 +381,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         }
     }
 
-    async Task StreamAudio(HttpContext ctx)
+    async Task StreamAudio(HttpContext ctx, bool visitor)
     {
         if (ctx.Request.Headers["Sec-Purpose"].ToString().Contains("prefetch") || !slots.Wait(0))
         {
@@ -350,7 +398,8 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
                 ctx.Response.StatusCode = 503;
                 return;
             }
-            using var process = Local.Start(encoder!, "-hide_banner", "-nostdin", "-loglevel", "error",
+            encoder ??= FindEncoder(Paths.Models.Ffmpeg) ?? throw new FileNotFoundException("FFmpeg unavailable.");
+            using var process = Local.Start(encoder, "-hide_banner", "-nostdin", "-loglevel", "error",
                 "-probesize", "32", "-analyzeduration", "0", "-f", "f32le", "-ar", "48000", "-ac", "2",
                 "-i", "pipe:0", "-af", "volume=-2.5dB", "-c:a", "libmp3lame", "-b:a", "192k", "-write_xing", "0",
                 "-flush_packets", "1", "-f", "mp3", "pipe:1");
@@ -371,10 +420,13 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
                 await foreach (var data in queue.Reader.ReadAllAsync(token))
                     await process.StandardInput.BaseStream.WriteAsync(data, token);
             }
+            using var meter = visitor && Guid.TryParseExact(ctx.Request.Query["session"],"N",out var tab) && tab != Guid.Empty
+                ? credits.Open(Browser(ctx.Request),tab.ToString("N")) : null;
             async ValueTask Send(ReadOnlyMemory<byte> bytes, CancellationToken ct)
             {
                 await ctx.Response.Body.WriteAsync(bytes, ct);
                 await ctx.Response.Body.FlushAsync(ct);
+                meter?.Sent(Playing);
             }
             ctx.Response.ContentType = "audio/mpeg";
             ctx.Response.Headers.AcceptRanges = "none";

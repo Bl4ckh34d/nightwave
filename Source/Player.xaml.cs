@@ -23,7 +23,7 @@ public partial class Player : Window
     ChatHistory? history;
     internal void EnableChatHistory() => history = new(Station.Inbox);
     StudioMessage? post;
-    StudioMessage[] waitingPosts = [];
+    QueueRow[] waitingPosts = [];
     bool adjusting, closing, canClose, editing;
     int lastUpdate;
     string? outputFailure;
@@ -293,6 +293,12 @@ public partial class Player : Window
         Play.ToolTip = Station.Bus.Muted ? "Unmute and play on this PC  (Space)" : "Play  (Space)";
         OptionsButton.IsEnabled = !closing;
         RefreshInbox();
+    }
+    void ShortlistClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: QueueRow { ShortlistId: Guid request } })
+            Station.Inbox.Promote(null,request);
+        RefreshUI();
     }
     void RefreshInbox()
     {

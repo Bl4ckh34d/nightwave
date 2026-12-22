@@ -271,6 +271,7 @@ internal sealed partial class StudioChat
         RestoreReactions(history.Votes);
         Changed();
     }
+    internal void QueueChanged() => Changed();
     internal void EndSession()
     {
         lock (gate) reacted = typed = covered = Interlocked.Read(ref sequence);
@@ -279,6 +280,12 @@ internal sealed partial class StudioChat
     {
         lock (gate) { Array.Clear(posts); Changed(); }
     }
+}
+
+internal sealed record QueueRow(string Text, string Name, bool Shortlisted = false, Guid? ShortlistId = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool CanShortlist => ShortlistId.HasValue;
 }
 
 // A request is text until the next production slot opens. A queue of requests
@@ -291,6 +298,11 @@ internal sealed class ListenerInbox
     readonly string file = Path.Combine(Paths.Data, "inbox.json");
     readonly List<StudioMessage> pending = [];
     readonly HashSet<StudioMessage> needsHost = [];
+    // Private metadata stays out of the message sent to the host and players.
+    sealed record Ticket(Guid? Browser, Guid Id, bool Priority = false);
+    sealed record SavedNote(string Text, string Name, Ticket? Ticket = null);
+    readonly Dictionary<StudioMessage,Ticket> tickets = new(ReferenceEqualityComparer.Instance);
+    StudioMessage? generating;
 
     public ListenerInbox()
     {
@@ -301,14 +313,20 @@ internal sealed class ListenerInbox
             foreach (var item in saved.RootElement.EnumerateArray())
             {
                 // Version 1.2 stored each note as a plain string.
+                var savedNote = item.ValueKind == JsonValueKind.Object ? item.Deserialize<SavedNote>() : null;
                 var entry = item.ValueKind switch
                 {
                     JsonValueKind.String => StudioMessage.Create(item.GetString(), null),
-                    JsonValueKind.Object when item.Deserialize<StudioMessage>() is { } note =>
+                    JsonValueKind.Object when savedNote is { } note =>
                         StudioMessage.Create(note.Text, note.Name),
                     _ => null
                 };
-                if (entry != null) pending.Add(entry);
+                if (entry != null)
+                {
+                    pending.Add(entry);
+                    if (savedNote?.Ticket is { } ticket && ticket.Browser != Guid.Empty && entry.MusicCommand && ticket.Id != Guid.Empty)
+                        tickets[entry] = ticket;
+                }
                 if (pending.Count == Capacity) break;
             }
         }
@@ -336,14 +354,68 @@ internal sealed class ListenerInbox
     {
         lock (gate) return pending.FirstOrDefault(s => !ReferenceEquals(s,reserved) && (canSpeak || !needsHost.Contains(s)));
     }
-    public void HoldForHost(StudioMessage note) { lock (gate) needsHost.Add(note); }
-    internal bool Post(StudioMessage message, bool direct)
+    internal StudioMessage? BeginProduction(bool canSpeak, StudioMessage? reserved)
     {
-        if (direct) return TryAdd(message.Text, message.Name);
+        lock (gate) return generating = Peek(canSpeak,reserved);
+    }
+    internal void EndProduction() { lock (gate) generating = null; }
+
+    internal bool Shortlisted(StudioMessage message)
+    {
+        lock (gate) return tickets.GetValueOrDefault(message)?.Priority == true;
+    }
+
+    // Preserve the work already claimed by the producer and FIFO within
+    // the priority group. There is no offer if the request cannot move up.
+    int PrioritySlot() => pending.FindIndex(m => !ReferenceEquals(m,generating) && !Shortlisted(m));
+
+    // Only the trusted desktop and private web player use null. A guest
+    // with cookies disabled has an empty ID and cannot claim those tickets.
+    internal QueueRow[] Queue(Guid? browser)
+    {
+        lock (gate) return pending.Select(n => new QueueRow(n.Text,n.Name.Length == 0 ? "Listener" : n.Name,
+            Shortlisted(n),Offer(n,browser))).ToArray();
+    }
+
+    internal Guid? Offer(StudioMessage message, Guid? browser)
+    {
+        lock (gate)
+        {
+            if (browser == Guid.Empty || !tickets.TryGetValue(message,out var ticket) ||
+                ticket.Priority || ticket.Browser != browser || ReferenceEquals(message,generating)) return null;
+            int slot = PrioritySlot();
+            return slot >= 0 && slot < pending.FindIndex(n => ReferenceEquals(n,message)) ? ticket.Id : null;
+        }
+    }
+
+    internal bool Promote(Guid? browser, Guid request)
+    {
+        lock (gate)
+        {
+            int index = pending.FindIndex(m => Offer(m,browser) == request);
+            if (index < 0) return false;
+            int slot = PrioritySlot();
+            var message = pending[index];
+            var previous = tickets[message];
+            tickets[message] = previous with { Priority = true };
+            pending.RemoveAt(index);
+            pending.Insert(slot,message);
+            if (Save()) { Chat.QueueChanged(); return true; }
+            pending.RemoveAt(slot);
+            pending.Insert(index,message);
+            tickets[message] = previous;
+            return false;
+        }
+    }
+
+    public void HoldForHost(StudioMessage note) { lock (gate) needsHost.Add(note); }
+    internal bool Post(StudioMessage message, bool direct, Guid? browser = null)
+    {
+        if (direct) return TryAdd(message.Text, message.Name, browser);
         Chat.Add(message, false);
         return true;
     }
-    public bool TryAdd(string? text, string? name = null)
+    public bool TryAdd(string? text, string? name = null, Guid? browser = null)
     {
         var message = StudioMessage.Create(text, name);
         if (message == null) return false;
@@ -351,7 +423,9 @@ internal sealed class ListenerInbox
         {
             if (pending.Count >= Capacity) return false;
             pending.Add(message);
+            if (browser != Guid.Empty && message.MusicCommand) tickets[message] = new(browser,Guid.NewGuid());
             if (Save()) { Chat.Add(message, true); return true; }
+            tickets.Remove(message);
             pending.RemoveAt(pending.Count - 1);
             return false;
         }
@@ -363,6 +437,7 @@ internal sealed class ListenerInbox
             int index = pending.FindIndex(p => ReferenceEquals(p,note));
             if (index < 0) index = pending.IndexOf(note);
             if (index < 0) return;
+            tickets.Remove(pending[index]);
             pending.RemoveAt(index);
             needsHost.Remove(note);
             Save();
@@ -372,7 +447,7 @@ internal sealed class ListenerInbox
     {
         try
         {
-            File.WriteAllText(file + ".new", JsonSerializer.Serialize(pending));
+            File.WriteAllText(file + ".new", JsonSerializer.Serialize(pending.Select(n => new SavedNote(n.Text,n.Name,tickets.GetValueOrDefault(n)))));
             File.Move(file + ".new", file, true);
             return true;
         }

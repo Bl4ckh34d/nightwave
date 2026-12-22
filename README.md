@@ -111,7 +111,7 @@ Anyone who can reach that private address can listen, send messages, skip tracks
 
 ### Invite friends outside Tailscale
 
-Use the separate guest port. Keep the player on **17864** private. Anyone with the full invitation URL can listen, read chat and queued requests, add reactions and send messages. **Guests can download every retained song covered by your Music setting, including earlier sessions, and view available music prompts.** Separate voice recordings stay private. Guest Play and Pause affect only that device. Only the private player has station controls, settings and Skip.
+Use the separate guest port. Keep the player on **17864** private. Anyone with the full invitation URL can listen, read chat and queued requests, add reactions and send messages. **Guests can download every retained song covered by your Music setting, including earlier sessions, and view available music prompts.** Separate voice recordings stay private. Guest Play and Pause affect only that device. Guests can earn a shared Skip. On the PC and private web player, the owner can skip and shortlist their own pending music requests for free. Station pause and settings stay private.
 
 1. Enable the phone player. Review `tailscale serve status` and make sure port 10000 is free. Set up [Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel) for **17865**. Follow the one-time account approval if prompted.
 
@@ -123,6 +123,16 @@ Use the separate guest port. Keep the player on **17864** private. Anyone with t
 3. **New link** followed by **Save settings** revokes the old invitation. Clear the guest checkbox and save to stop guest access. To remove this Funnel route, run `tailscale funnel --https=10000 off`.
 
 Guests can chat even when the eight-slot studio queue is full. The guest link accepts up to eight ordinary chat messages in five seconds and one direct studio request every five seconds. The four streams are shared between guests and private listeners. While sharing, use **Pause station** on the private web player or Pause on the PC to hold the station for everyone. Audio already buffered may still play briefly. The private web player's regular Play and Pause buttons only affect that device.
+
+### Free guest credits
+
+Open the guest link and press **Play**. The thin amber meter below the controls fills as you listen. Tap it to see the rules.
+
+- **Listening earns 1 credit per minute.** A posted message and a new emoji reaction can each earn 1 extra credit every three listening minutes. Only the first rewarded reaction on a particular post counts. The maximum balance is 90.
+- **Shortlist costs 10 credits.** Send a clear song request such as “Play Goa”. When it can move up, the button appears beside your request under the player. Shortlisted requests go ahead of ordinary requests in the order they were promoted. A track already in production and the ready songs with their intros keep their places.
+- **Skip costs 30 credits.** The button unlocks while listening when the next song is ready and the station can switch. This changes the song for everyone. All guests share a one-minute cooldown. If another listener gets there first, your balance stays intact.
+
+The PC counts successful audio delivery. Opening more tabs in the same browser earns no extra listening time. An anonymous browser cookie reconnects you to your balance after a reload or station restart. Changing your name keeps it. Switching browsers or clearing cookies starts a separate balance. The station stores up to 512 balances and retires the least recently active unused one when full.
 
 ## Playback and shortcuts
 
@@ -141,7 +151,7 @@ Guests can chat even when the eight-slot studio queue is full. The guest link ac
 | Enter or Esc in the message field | Send or return to playback shortcuts |
 | Ctrl+, | Open settings |
 
-The position bar seeks within the current track for everyone. **Next** is available on the PC and private web player. **Stop** ends all streams and cancels production. Closing the player saves its volume, size and panel layout.
+The position bar seeks within the current track for everyone. **Next** is free on the PC and private web player. Guests unlock it with [listening credits](#free-guest-credits). **Stop** ends all streams and cancels production. Closing the player saves its volume, size and panel layout.
 
 The listener count covers active web audio connections and one audible PC player. Private listeners and guests see the same total. Multiple devices count separately. Chat, playlists, downloads and inactive tabs without audio add no listeners.
 
@@ -166,7 +176,7 @@ Nightwave uses CUDA for Gemma when the configured llama.cpp includes `ggml-cuda.
 
 Model generation runs locally. The installer checks the size and SHA-256 of its direct downloads. ACE and the Python package managers handle their own dependencies. Keep the engine folder in place after setup.
 
-Settings, the guest link key, engine paths, chat history (`chat.json`), pending messages (`inbox.json`) and a bounded log live under `%LOCALAPPDATA%\Nightwave`. Open **Local models → Open local settings and logs** for diagnostics. Nightwave requests cleanup of its own temporary ACE sessions. If the service is interrupted, a session can remain in ACE. The shared ACE service may keep running after the player closes.
+Settings, the guest link key, engine paths, chat history (`chat.json`), pending messages (`inbox.json`), guest credit balances (`credits.json`) and a bounded log live under `%LOCALAPPDATA%\Nightwave`. Open **Local models → Open local settings and logs** for diagnostics. Nightwave requests cleanup of its own temporary ACE sessions. If the service is interrupted, a session can remain in ACE. The shared ACE service may keep running after the player closes.
 
 ## Build and test
 

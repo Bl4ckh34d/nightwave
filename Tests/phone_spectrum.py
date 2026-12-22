@@ -1,6 +1,7 @@
 """Headless browser check. No live station, model files or audio device needed."""
 from pathlib import Path
 import subprocess
+import os
 
 from playwright.sync_api import sync_playwright
 
@@ -133,6 +134,72 @@ def check(browser, mode):
     print("PASS phone spectrum", mode)
 
 
+def check_credits(browser):
+    page = browser.new_page(viewport={"width":375,"height":820},is_mobile=True,has_touch=True)
+    prefix = URL+"listen/demo/"
+    errors, posts = [], []
+    page.on("pageerror",lambda e: errors.append(str(e)))
+    wallet = dict(active=True,balance=29,progressMs=36500,cooldown=0,skipCost=30,shortlistCost=10,max=90)
+    queue = [dict(name="Piper",text="Play house"),dict(name="Zoe",text="Play Goa",shortlistId="mine")]
+    track = "081b8284-aeb5-4376-a728-9218c0eb9eff"
+    def serve(route):
+        req = route.request
+        path = req.url.removeprefix(prefix).split("?")[0]
+        if path == "":
+            route.fulfill(body=HTML.read_text(encoding="utf-8").replace("<body>", "<body data-guest>"),content_type="text/html; charset=utf-8")
+        elif path == "Visuals.js":
+            route.fulfill(body=HTML.with_name("Shaders.js").read_bytes()+b"\n"+HTML.with_name("Visuals.js").read_bytes(),content_type="text/javascript")
+        elif path == "state":
+            route.fulfill(json=dict(credits=wallet,trackId=track,title="Signal",genre="Electro",bpm=145,seconds=48,
+                                length=186,host="Mara",visual=47,visualSeconds=0,next="Cold Wave",canSkip=wallet["balance"]>=30,
+                                studioQueue=queue,messages=2))
+        elif path == "live.mp3":
+            assert "session=" in req.url
+            route.fulfill(body=MP3,content_type="audio/mpeg",headers={"Accept-Ranges":"none"})
+        elif path in ("skip","shortlist"):
+            posts.append((path,req.post_data_json))
+            wallet["balance"] -= 30 if path=="skip" else 10
+            if path=="skip":
+                wallet["cooldown"]=60
+            else:
+                queue.reverse()
+                queue[0].pop("shortlistId")
+                queue[0]["shortlisted"]=True
+            route.fulfill(status=200,body="")
+        else:
+            route.abort()
+    page.route("**/*",serve)
+    page.goto(prefix)
+    page.locator("#creditPanel").wait_for()
+    page.locator("#toggle").tap()
+    page.wait_for_function("document.querySelector('audio').currentTime > .3")
+    fill = page.locator("#creditFill")
+    assert page.locator("#nextSong").is_disabled()
+    initial = fill.bounding_box()["width"]
+    page.wait_for_timeout(480)
+    assert fill.bounding_box()["width"]>initial+.4 and initial>100
+    if os.environ.get("NIGHTWAVE_REVIEW"):
+        page.screenshot(path=os.path.join(os.environ["NIGHTWAVE_REVIEW"],"credits-375.png"))
+    wallet.update(balance=40,progressMs=1800)
+    page.evaluate("update()")
+    page.locator("#nextSong:enabled").wait_for(timeout=3200)
+    assert page.locator("#settings").is_disabled()
+    page.locator("#studioQueue button").tap()
+    page.locator("#studioQueue").get_by_text("Shortlisted").wait_for(timeout=2500)
+    assert page.locator("#nextSong").is_enabled()
+    page.locator("#nextSong").tap()
+    page.wait_for_function("document.querySelector('#nextSong').disabled && document.querySelector('#creditBalance').textContent.includes('0')")
+    assert posts==[("shortlist",dict(requestId="mine")),("skip",dict(trackId=track))],posts
+    page.locator("#toggle").tap()
+    page.locator("#creditPanel summary").tap()
+    for w in (320,375,768,1440):
+        page.set_viewport_size(dict(width=w,height=900))
+        assert page.evaluate("document.querySelector('#creditPanel').scrollWidth <= document.querySelector('#creditPanel').clientWidth+1")
+    assert not errors,errors
+    page.close()
+    print("PASS guest credit progress, shortlist, paid shared skip, cooldown and settings isolation")
+
+
 def check_guest(browser):
     page = browser.new_page(viewport={"width": 360, "height": 740}, is_mobile=True, has_touch=True)
     errors, requests, posts = [], [], []
@@ -193,4 +260,5 @@ if __name__ == "__main__":
         for scenario in ("normal", "fallback", "unavailable"):
             check(chrome, scenario)
         check_guest(chrome)
+        check_credits(chrome)
         chrome.close()

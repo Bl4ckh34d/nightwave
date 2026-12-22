@@ -354,16 +354,24 @@ static class Review
                 double shortHeight = player.Height;
                 try
                 {
-                    radio.Inbox.TryAdd("Play a chunky acid beat","Eve");
                     radio.Inbox.TryAdd("@Mara any new tips?","Kay");
+                    radio.Inbox.TryAdd("Play a chunky acid beat","Eve");
                     radio.Bus.Load(new Song(two.Track with { Listener = message with { Name = "Sam", Context = message.Context! with { Text = "A slow trip through space, please" } } }, one.Pcm, ""));
                     player.RefreshUI();
                     await Task.Delay(70);
-                    if (player.QueueRows.Items.Count != 3 || ((StudioMessage)player.QueueRows.Items[0]).Name != "Sam" ||
+                    if (player.QueueRows.Items.Count != 3 || ((QueueRow)player.QueueRows.Items[0]).Name != "Sam" ||
                         player.OnAirName.Text != "Alex") throw new Exception("Waiting and ready messages");
                     if (player.Height < 270 || player.QueueScroll.ActualHeight < 90)
                         throw new Exception($"Queued messages clipped {player.Height} queue {player.QueueScroll.ActualHeight} rows {player.QueueRows.DesiredSize}");
                     Capture(player.Case, Path.Combine(destination, "requests.png"),144);
+                    var request = (ContentPresenter)player.QueueRows.ItemContainerGenerator.ContainerFromIndex(2);
+                    if (player.QueueRows.ItemTemplate.FindName("ShortlistButton",request) is not Button { IsVisible:true } promote)
+                        throw new Exception("Missing private shortlist control");
+                    promote.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    if (radio.Inbox.Peek()?.Name != "Eve" || player.QueueRows.Items[1] is not QueueRow { Shortlisted:true })
+                        throw new Exception("Owner shortlist did not preserve the ready song");
+                    await Task.Delay(70);
+                    Capture(player.Case,Path.Combine(destination,"shortlisted.png"),144);
                 }
                 finally { while (radio.Inbox.Peek() is { } queuedPost) radio.Inbox.Delivered(queuedPost); }
                 var longMessage = string.Concat(Enumerable.Repeat("WOW! Which wave was my favourite? MIDNIGHT WAVE, hands down! ", 5))[..236] + "END!";

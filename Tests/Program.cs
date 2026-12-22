@@ -151,7 +151,7 @@ if (args is ["--playlist-server"])
         Paths.Data = previewFolder.FullName;
         string key = PhoneServer.NewInvite();
         var mock = new Radio(new Settings { PhoneEnabled = true, GuestKey = key, MusicFiles = Retention.All });
-        var http = new PhoneServer(mock, () => Task.FromResult(false), change =>
+        var http = new PhoneServer(mock, () => { mock.Running=true; return Task.FromResult(true); }, change =>
         {
             int code = change.Apply(mock.Options,out var settings);
             if (code == 200) mock.Update(settings);
@@ -197,12 +197,24 @@ if (args is ["--playlist-server"])
         await using var guestApp = await http.StartWeb(0, key);
         Console.WriteLine(ownerApp.Urls.Single() + "/");
         Console.WriteLine(guestApp.Urls.Single() + "/listen/" + key + "/");
-        await Console.In.ReadLineAsync().WaitAsync(TimeSpan.FromMinutes(2));
+        // Test real guest playback through FFmpeg on demand without opening a sound device.
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(40));
+        async Task FeedAudio()
+        {
+            var block = new float[Song.Hz * 2 / 25];
+            while (await timer.WaitForNextTickAsync())
+                if (mock.Bus.PhoneListening) mock.Bus.Read(block,0,block.Length);
+        }
+        var feed = FeedAudio();
+        try { await Console.In.ReadLineAsync().WaitAsync(TimeSpan.FromMinutes(3)); }
+        finally { timer.Dispose(); await feed; }
     }
     finally
     {
         if (File.Exists(Path.Combine(previewFolder.FullName, "station.log"))) File.Delete(Path.Combine(previewFolder.FullName, "station.log"));
         if (File.Exists(Path.Combine(previewFolder.FullName, "inbox.json"))) File.Delete(Path.Combine(previewFolder.FullName, "inbox.json"));
+        File.Delete(Path.Combine(previewFolder.FullName,"credits.json"));
+        File.Delete(Path.Combine(previewFolder.FullName,"credits.json.new"));
         previewFolder.Delete(false);
     }
     return;
@@ -875,6 +887,7 @@ var temp = Directory.CreateTempSubdirectory("Nightwave-Checks-");
 try
 {
     Paths.Data = temp.FullName;
+    await CreditChecks.Run(one, two, third, Check);
     long clock = 0;
     var names = new ListenerNames(() => clock);
     Check(names.Claim("first","")=="Listener1" && names.Claim("second","")=="Listener2" &&
@@ -967,12 +980,12 @@ try
             !(await client.GetStringAsync(owner+"/settings")).Contains(invitation), "guest page, shader bundle and private key isolation");
         var visitorState = JsonNode.Parse(await client.GetStringAsync(prefix+"/state"))!;
         Check(!visitorState["canSkip"]!.GetValue<bool>() && visitorState["visualSeconds"]!.GetValue<int>()==0,
-            "guest snapshot never grants skip and keeps the song preset fixed");
+            "unfunded guest cannot skip and keeps the song preset fixed");
         Check((int)(await client.GetAsync(prefix+"/settings")).StatusCode == 404 &&
             (int)(await client.PostAsJsonAsync(prefix+"/settings",new {seconds=120})).StatusCode == 404 &&
             (int)(await client.PostAsJsonAsync(prefix+"/track",new TrackCommand("next"))).StatusCode == 404 &&
             (int)(await client.PostAsJsonAsync(prefix+"/station",new TrackCommand("pause"))).StatusCode == 404 &&
-            !stationMock.Bus.StationPaused, "no guest skip, station pause or settings endpoints");
+            !stationMock.Bus.StationPaused, "guest cannot bypass credits via private track, station pause or settings endpoints");
         Check((await client.PostAsJsonAsync(owner+"/station",new TrackCommand("pause"))).IsSuccessStatusCode &&
             stationMock.Bus.StationPaused && (await client.PostAsJsonAsync(owner+"/station",new TrackCommand("resume"))).IsSuccessStatusCode &&
             !stationMock.Bus.StationPaused, "station pause and resume through the private player");

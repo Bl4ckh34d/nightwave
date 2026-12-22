@@ -185,7 +185,7 @@
             <TextBlock Foreground="{StaticResource Soft}" TextWrapping="Wrap" Margin="0,12,0,8" Text="Use Pause station in the private player to pause for everyone. With no listeners, the station holds your place."/>
             <CheckBox x:Name="EnableGuests" Content="Allow guests via Tailscale Funnel" FontWeight="SemiBold" Margin="0,15,0,6"
                       Click="GuestChanged" IsEnabled="{Binding IsChecked, ElementName=EnablePhone}"/>
-            <TextBlock Foreground="{StaticResource Soft}" TextWrapping="Wrap" Text="Anyone with the guest link can listen, download songs, read the chat and send messages to the studio. Pause is local. Skip and settings stay private."/>
+            <TextBlock Foreground="{StaticResource Soft}" TextWrapping="Wrap" Text="Guests can listen, chat, download music and earn credits to shortlist requests or skip for everyone. Pause affects only their device. Settings stay private."/>
             <TextBlock Margin="0,14,0,6" Foreground="{StaticResource Amber}" FontWeight="SemiBold" Text="Funnel guest link"/>
             <DockPanel Margin="0,0,0,4">
               <Button DockPanel.Dock="Right" x:Name="GuestCopy" Content="Copy invite" Click="CopyClick" IsEnabled="False" Margin="8,0,0,0"/>
