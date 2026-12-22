@@ -117,7 +117,12 @@ if (args is ["--playlist-server"])
             if (tone.Download.Audio == null) throw new Exception("Check FFmpeg and libmp3lame");
             mock.Bus.Load(tone);
         }
+        await Add("Crosswind", "Techno", 131, 5);
         await Add("Night Lines", "Trance", 138, 1);
+        mock.Bus.Narrate(new(5, 1, "Miles", new float[Song.Hz], Script: "Still feeling that bass? Night Lines takes us into trance."));
+        mock.Bus.Skip();
+        var samples = new float[Song.Hz * 2];
+        for (int i = 0; i < 9; i++) mock.Bus.Read(samples, 0, samples.Length);
         await Add("Phosphor / Échos", "Electro", 129, 2);
         mock.Inbox.TryAdd("Can you play something with a broken beat?", "Jules");
         var demoRequest = mock.Inbox.Peek()!;
@@ -125,7 +130,6 @@ if (args is ["--playlist-server"])
         mock.Inbox.Delivered(demoRequest);
         mock.Bus.Narrate(new(1, 2, "Mara", new float[Song.Hz], Script: "Jules, I found you a crooked electro groove. Here's Phosphor."));
         mock.Bus.Skip();
-        var samples = new float[Song.Hz * 2];
         for (int i = 0; i < 9; i++) mock.Bus.Read(samples, 0, samples.Length);
         await Add("Still Orbit", "Space Ambient", 78, 3);
         await Add("Low Pressure", "Drum & Bass", 174, 4);
@@ -932,8 +936,71 @@ try
         Check(phoneChat["chat"]![0]!["reply"]!.ToString() == response.Script && phoneChat["chat"]![0]!["host"]!.ToString()=="Miles" &&
             phoneChat["chat"]![0]!["song"]!.ToString()==two.Track.Title && phoneChat["playlist"]![0]!["title"]!.ToString()==two.Track.Title,
             "guest sees the actual host script with the right buffered song");
+        Check(conversation.Read(false).Length == 2, "a requested intro stays under the original post exactly once");
         stationBus.Clear();
         stationMock.Inbox.Delivered(guestNote);
+        conversation.Clear();
+
+        var lead = new Announcement(1, 2, "Mara", new float[hz], Script:"That kick still echoes. Here comes Song 2.");
+        var follow = new Announcement(2, 3, "Miles", new float[hz], Script:"Keep it rolling with Song 3.");
+        stationBus.Load(one);
+        stationBus.Enqueue(one, two, lead);
+        stationBus.Enqueue(two, third, follow);
+        stationBus.Read(audio, 0, audio.Length);
+        Check(conversation.Read(false).Length == 0 && conversation.Read(true).Length == 0,
+            "two recorded transitions stay out of chat until the songs change");
+        var started = DateTimeOffset.UtcNow;
+        stationBus.Skip();
+        stationBus.Read(audio, 0, audio.Length);
+        var handoff = conversation.Read(false).Single();
+        Check(handoff.Name == lead.Host && handoff.Text == lead.Script && handoff.Song == two.Track.Title &&
+            handoff.Time >= started && handoff.Reply == null && !handoff.Direct && stationMock.Inbox.Count == 0,
+            "an unprompted handoff posts the spoken script with its on-air time and incoming title");
+        Check(conversation.Read(true).Length == 0 && conversation.Recent() == default,
+            "the entire line waits for buffered playback and never feeds back into the host prompt");
+        conversation.Add(new("Great bass!", "Mara"), false);
+        var earlyChat = JsonNode.Parse(await client.GetStringAsync(prefix+"/state?chat=0"))!;
+        Check(earlyChat["chat"]!.AsArray().Count == 1 && earlyChat["chat"]![0]!["text"]!.ToString() == "Great bass!",
+            "a newer listener post can reach phones before the delayed intro");
+        for (int n = 0; n < 7; n++) stationBus.Read(audio, 0, audio.Length);
+        foreach (var url in new[] {owner, prefix})
+        {
+            var aired = JsonNode.Parse(await client.GetStringAsync(url+"/state?chat="+earlyChat["chatVersion"]))!;
+            var rows = aired["chat"]!.AsArray();
+            Check(rows.Count == 2 && rows[0]!["transition"]!.GetValue<bool>() && rows[0]!["text"]!.ToString() == lead.Script &&
+                !rows[1]!["transition"]!.GetValue<bool>() && aired["title"]!.ToString() == two.Track.Title && aired["studioPost"] == null,
+                "web timeline puts the DJ before later chat and distinguishes a listener with the same name");
+        }
+        stationBus.Skip();
+        for (int n = 0; n < 9; n++) stationBus.Read(audio, 0, audio.Length);
+        var room = conversation.Recent();
+        Check(conversation.Read(true) is { Length: 3 } both && both[^1].Name == "Miles" && both[^1].Text == follow.Script &&
+            room.Json!.Contains("Great bass!") && !room.Json.Contains("Song") && room.Last!.Note.Text == "Great bass!",
+            "second queued intro appears once and only listener text enters future banter");
+        stationBus.Clear();
+        conversation.Clear();
+        stationBus.Load(one);
+        stationBus.Enqueue(one, two, lead);
+        stationBus.Apply(withGuests with { Narrator = false });
+        stationBus.Skip();
+        for (int n = 0; n < 9; n++) stationBus.Read(audio, 0, audio.Length);
+        Check(stationBus.State.Now == two && conversation.Read(false).Length == 0 && conversation.Read(true).Length == 0,
+            "turning off a queued intro leaves no phantom chat message");
+        stationBus.Clear();
+        stationBus.Apply(withGuests);
+        // A busy room can scroll a request out of the 50-post history before playback.
+        conversation.Add(entry, true);
+        var waitingSong = new Song(two.Track, two.Pcm, "") { ChatPost = conversation.Find(entry) };
+        stationBus.Load(one);
+        stationBus.Enqueue(one, waitingSong, response);
+        for (int i = 0; i < StudioChat.Capacity; i++) conversation.Add(new("Keep dancing " + i), false);
+        stationBus.Skip();
+        for (int i = 0; i < 9; i++) stationBus.Read(audio, 0, audio.Length);
+        var busy = conversation.Read(true);
+        Check(busy.Length == StudioChat.Capacity && busy[^1].Transition && busy[^1].Text == response.Script &&
+            busy.All(p => p.Text != entry.Text), "an expired request leaves just the spoken line in the bounded chat");
+        stationBus.Clear();
+        conversation.Clear();
         for (int n = 0; n < 55; n++)
         {
             stationMock.Inbox.TryAdd("Test " + n);

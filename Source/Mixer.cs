@@ -5,6 +5,7 @@ namespace Nightwave;
 internal record Announcement(int From, int To, string Host, float[] Data, bool ExplicitBanter = true, string? Script = null, long ChatThrough = 0)
 {
     public const int MaxSeconds = 60, MaxCommentSeconds = 12;
+    internal StudioChat.Post? Transition { get; init; }
 }
 internal record View(Song? Now, Song? Next, int Frame, bool Paused, bool Mixing, bool Waiting, bool Skip, string? Speaking, bool HasBreak,
     StudioMessage? Comment = null);
@@ -16,7 +17,7 @@ internal readonly record struct ProgramQueue(Song? Now, Song? Next, Song? Second
 }
 
 // One 48 kHz clock drives both decks and the mono voice. No model, file or UI work in Read.
-internal sealed class Mixer : ISampleProvider
+internal sealed class Mixer(StudioChat? chat = null) : ISampleProvider
 {
     const int Hz = Song.Hz;
     readonly object gate = new();
@@ -102,7 +103,7 @@ internal sealed class Mixer : ISampleProvider
     public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(Hz, 2);
     Song? now, next, retiring;
     Announcement? pending, live, comment;
-    StudioChat.Post? commentPost;
+    StudioChat.Post? songPost, commentPost;
     bool commented;
     int commentFrame;
     long timeline;
@@ -265,6 +266,7 @@ internal sealed class Mixer : ISampleProvider
             EndComment();
             commented = false;
             now = next = retiring = second = null;
+            songPost = null;
             recent.Clear();
             Release(ref secondVoice);
             audience?.TrySetCanceled();
@@ -300,6 +302,13 @@ internal sealed class Mixer : ISampleProvider
             return true;
         }
     }
+    // Stage the line with its audio. Dropping a queued voice also drops its
+    // unpublished text. The original request can age out before the handoff.
+    Announcement Prepare(Announcement speech)
+    {
+        if (chat == null || speech.Data.Length == 0 || string.IsNullOrWhiteSpace(speech.Script)) return speech;
+        return speech with { Transition = new(chat, new(speech.Script, speech.Host), direct: false, transition: true) };
+    }
     public bool Narrate(Announcement speech)
     {
         lock (gate)
@@ -309,14 +318,14 @@ internal sealed class Mixer : ISampleProvider
                 pair.Now?.Track.Seed == speech.From && pair.Next?.Track.Seed == speech.To)
             {
                 Release(ref pending);
-                pending = speech;
+                pending = Prepare(speech);
                 return true;
             }
             if (narrator && (explicitBanter || !speech.ExplicitBanter) &&
                 pair.Next?.Track.Seed == speech.From && pair.Second?.Track.Seed == speech.To)
             {
                 Release(ref secondVoice);
-                secondVoice = speech;
+                secondVoice = Prepare(speech);
                 return true;
             }
             Array.Clear(speech.Data);
@@ -342,7 +351,7 @@ internal sealed class Mixer : ISampleProvider
     {
         lock (gate)
         {
-            if (CommentWindow(track, 0) != window || post.Direct || line.From != track.Track.Seed ||
+            if (CommentWindow(track, 0) != window || post.Direct || post.Transition || line.From != track.Track.Seed ||
                 line.To != line.From || line.Data.Length is < 1 or > Announcement.MaxCommentSeconds * Hz ||
                 line.ExplicitBanter != explicitBanter) return false;
             comment = line;
@@ -387,7 +396,8 @@ internal sealed class Mixer : ISampleProvider
 
     void BroadcastPost(Announcement? announcement)
     {
-        if (now?.ChatPost is not { } post) return;
+        songPost = now!.ChatPost is { InChat: true } request ? request : announcement?.Transition;
+        if (songPost is not { } post) return;
         post.Broadcast(now.Track.Title, announcement);
         if (!keepHistory) post.Heard();
     }
@@ -453,7 +463,7 @@ internal sealed class Mixer : ISampleProvider
             var block = phone == null && !keepHistory ? null : new byte[count * sizeof(float)];
             if (keepHistory)
             {
-                history.Enqueue(new(block!, now.Track, frame, (int)now.Length, Speaker, now.Scene, now.Download, commentPost ?? now.ChatPost));
+                history.Enqueue(new(block!, now.Track, frame, (int)now.Length, Speaker, now.Scene, now.Download, commentPost ?? songPost));
                 heldBytes += block!.Length;
                 const int budget = Hz * PhoneLeadSeconds * 2 * sizeof(float);
                 while (history.Count > 1 && heldBytes - history.Peek().Audio.Length >= budget)

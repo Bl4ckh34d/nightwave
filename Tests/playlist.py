@@ -42,11 +42,11 @@ def check(browser, url, guest):
     page.locator("#openPlaylist").tap()
     page.wait_for_selector("#songs li")
     assert page.locator("#songs h3").all_text_contents() == ["Now playing", "Up next", "Recently played"]
-    assert page.locator("#songs strong").all_text_contents() == ["Phosphor / Échos", "Still Orbit", "Low Pressure", "Night Lines"]
-    assert page.locator("#songs button:enabled").count() == 4
+    assert page.locator("#songs strong").all_text_contents() == ["Phosphor / Échos", "Still Orbit", "Low Pressure", "Night Lines", "Crosswind"]
+    assert page.locator("#songs button:enabled").count() == 5
     download("#songs li.playing button", "Phosphor _ Échos")
     download("#songs ol:nth-of-type(2) li:first-child button", "Still Orbit")
-    download("#songs ol:last-child button", "Night Lines")
+    download("#songs ol:last-child li:first-child button", "Night Lines")
     for w, h in ((320, 568), (375, 760), (760, 360), (430, 932)):
         page.set_viewport_size({"width": w, "height": h})
         assert page.evaluate("""() => ['main', '.transport', '#playlist','#songs'].every(s => {
@@ -64,12 +64,17 @@ def check(browser, url, guest):
     page.locator("#note").fill("Any downtempo next?" if guest else "This mix is <perfect>.")
     page.locator("#openChat").tap()
     page.locator("#chatLog .response").first.wait_for(timeout=5000)
-    assert "Mara" in page.locator("#chatLog .response").first.inner_text()
+    assert page.locator("#chatLog .response strong").all_text_contents() == ["Mara"]
+    assert page.locator("#chatLog .transition strong").all_text_contents() == ["Miles"]
+    assert page.locator("#chatLog .transition small").inner_text() == "Night Lines"
+    assert page.locator("#chatLog .transition p").inner_text() == "Still feeling that bass? Night Lines takes us into trance."
+    if not guest and os.environ.get("NIGHTWAVE_REVIEW"):
+        page.screenshot(path=os.path.join(os.environ["NIGHTWAVE_REVIEW"],"phone-intro.png"))
     assert page.locator("#chat").evaluate("el => el.matches(':modal')")
     assert page.locator("#chat #note").input_value()
     page.locator("#submitNote").tap()
     page.locator("#chatLog li").filter(has_text="Sky" if guest else "Mina").wait_for(timeout=5000)
-    assert page.locator("#chatLog li").count() == (3 if guest else 2)
+    assert page.locator("#chatLog li").count() == (4 if guest else 3)
     assert page.locator("#chatLog perfect").count() == 0
     assert "This mix is <perfect>." in page.locator("#chatLog").inner_text()
     assert page.locator("#chatCount").inner_text() == ""
@@ -134,7 +139,8 @@ def check(browser, url, guest):
     floating = detach("chat")
     tracks = detach("playlist")
     assert floating.locator("#note").input_value() == "Keep my draft"
-    assert tracks.locator("#songs li").count() == 4
+    assert tracks.locator("#songs li").count() == 5
+    assert floating.locator("#chatLog .transition strong").all_text_contents() == ["Miles"]
     if guest:
         floating.locator("#note").fill("Posted from a separate window")
         floating.locator("#submitNote").click()
@@ -156,6 +162,18 @@ def check(browser, url, guest):
     page.wait_for_selector("#chat:modal", timeout=5000)
     assert page.locator("#chat #note").input_value() == "Keep my draft"
     assert page.locator("#chat").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+    # A listener's newer post can be visible before the delayed handoff.
+    assert page.evaluate("""() => {
+        const batch = {instance:'demo', chatVersion:1, chat:[{id:2, name:'Mara', text:'Nice!', time:0}]};
+        showChat(batch);
+        const listener = document.querySelector('#chatLog li');
+        batch.chat.unshift({id:1, name:'Mara', text:'Up next <live>', time:0, song:'Echo', transition:true});
+        showChat(batch);
+        showChat(batch);
+        const rows = document.querySelectorAll('#chatLog li');
+        return rows.length === 2 && rows[1] === listener && rows[0].matches('.transition') &&
+               rows[0].querySelector('p').textContent === 'Up next <live>' && !rows[0].querySelector('live');
+    }""")
     page.keyboard.press("Escape")
     page.wait_for_selector("#chat", state="hidden")
     assert page.locator("#composerHome #note").input_value() == "Keep my draft"

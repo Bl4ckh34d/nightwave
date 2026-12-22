@@ -247,7 +247,7 @@ input[type=search]::placeholder { color: var(--soft) }
 #chatLog p { margin: 4px 0 0 }
 #chatLog .response { margin: 8px 0 0; padding-left: 12px; border-left: 2px solid var(--sweep) }
 #chatLog .direct { color: var(--amber); margin-left: 8px }
-#chatLog .response strong { color: var(--amber); margin-right: 8px }
+#chatLog .response strong, #chatLog .transition strong { color: var(--amber); margin-right: 8px }
 #chatLog small { color: var(--phosphor); font-size: 14px }
 #chatFoot {
     background: var(--panel); border-top: 1px solid var(--ridge); padding: 8px 12px 12px;
@@ -1033,7 +1033,7 @@ function showRows(rows) {
 const chat = byId('chat'), chatLog = byId('chatLog'), chatScroll = byId('chatScroll');
 const drawer = matchMedia('(max-width: 767px), (max-height: 540px)');
 const both = matchMedia('(min-width: 1080px) and (min-height: 541px)');
-let chatVersion = 0, lastPanel, followChat = false;
+let chatVersion = 0, chatInstance, lastPanel, followChat = false;
 const panelButton = panel => byId(panel === chat ? 'openChat' : 'openPlaylist');
 const receiver = byId('receiver'), deck = receiver.querySelector('main'), popped = new Map();
 const localPanel = panel => panel.open && !popped.has(panel);
@@ -1139,6 +1139,10 @@ window.addEventListener('pagehide', () => {
 });
 function showChat(s) {
     if (!chat.open || !s.chat) return;
+    if (s.instance !== chatInstance) {
+        chatLog.replaceChildren();
+        chatInstance = s.instance;
+    }
     chatVersion = s.chatVersion;
     const atBottom = chatScroll.scrollHeight - chatScroll.scrollTop - chatScroll.clientHeight < 24;
     const firstLoad = !chatLog.children.length;
@@ -1151,17 +1155,24 @@ function showChat(s) {
     }
     const ids = new Set(s.chat.map(post => String(post.id)));
     for (const li of Array.from(chatLog.children)) if (!ids.has(li.dataset.id)) li.remove();
+    // A buffered intro can become audible after a newer listener post.
+    let cursor = chatLog.firstElementChild;
     for (const post of s.chat) {
-        let row = chatLog.querySelector('li[data-id="' + post.id + '"]');
-        if (!row) {
-            row = add(chatLog,'li');
+        let row = cursor;
+        if (row?.dataset.id !== String(post.id)) {
+            row = document.createElement('li');
             row.dataset.id = post.id;
             add(row,'time',stamp.format(new Date(post.time))).dateTime = post.time;
             add(row,'strong',post.name);
-            if (post.direct) add(row,'small','To studio').className = 'direct';
+            if (post.transition) {
+                row.className = 'transition';
+                add(row,'small',post.song);
+            } else if (post.direct) add(row,'small','To studio').className = 'direct';
             add(row,'p',post.text);
+            chatLog.insertBefore(row,cursor);
         }
-        if (post.song && !row.querySelector('.response')) {
+        cursor = row.nextElementSibling;
+        if (post.song && !post.transition && !row.querySelector('.response')) {
             const response = add(row,'div');
             response.className = 'response';
             if (post.host) add(response,'strong',post.host);

@@ -42,7 +42,10 @@
                     <DockPanel>
                       <TextBlock Text="{Binding Clock}" DockPanel.Dock="Right" FontSize="12" Foreground="{StaticResource Muted}" Margin="6,0,0,0"/>
                       <TextBlock x:Name="Directed" DockPanel.Dock="Right" FontSize="12" Text="To studio" Foreground="{StaticResource Amber}" Margin="6,0,0,0"/>
-                      <TextBlock Text="{Binding Name}" Foreground="{StaticResource Mint}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                      <TextBlock x:Name="Author" Text="{Binding Name}" Foreground="{StaticResource Mint}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                      <TextBlock x:Name="IntroSong" Text="{Binding Song}" Visibility="Collapsed" Margin="8,0,0,0"
+                                 Foreground="{StaticResource Phosphor}" VerticalAlignment="Center" FontSize="12"
+                                 TextTrimming="CharacterEllipsis" ToolTip="{Binding Song}"/>
                     </DockPanel>
                     <TextBlock Text="{Binding Text}" TextWrapping="Wrap" Margin="0,2,0,0"/>
                     <Border x:Name="Response" Margin="0,7,0,0" BorderThickness="2,0,0,0" BorderBrush="{StaticResource Sweep}" Padding="9,0,0,0">
@@ -59,6 +62,11 @@
                 <DataTemplate.Triggers>
                   <DataTrigger Binding="{Binding Direct}" Value="False"><Setter TargetName="Directed" Property="Visibility" Value="Collapsed"/></DataTrigger>
                   <DataTrigger Binding="{Binding Song}" Value="{x:Null}"><Setter TargetName="Response" Property="Visibility" Value="Collapsed"/></DataTrigger>
+                  <DataTrigger Binding="{Binding Transition}" Value="True">
+                    <Setter TargetName="Author" Property="Foreground" Value="{StaticResource Amber}"/>
+                    <Setter TargetName="IntroSong" Property="Visibility" Value="Visible"/>
+                    <Setter TargetName="Response" Property="Visibility" Value="Collapsed"/>
+                  </DataTrigger>
                   <DataTrigger Binding="{Binding Reply}" Value="{x:Null}">
                     <Setter TargetName="Answer" Property="Visibility" Value="Collapsed"/>
                     <Setter TargetName="Speaker" Property="Visibility" Value="Collapsed"/>

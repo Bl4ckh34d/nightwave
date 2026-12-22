@@ -53,6 +53,7 @@ The switches apply when each recording finishes. Turning one off preserves exist
 
 Enter an optional **Name** and a message on either player. Press **Enter** or **Send**. Everyone with access to the station, including guests, can read the chat.
 
+- **Read along between songs.** Chat shows the host's name, the incoming title and the spoken script when Mara or Miles introduces a track. The browser waits for the transition to reach the buffered stream. Direct replies stay under the original message while it's still in chat. All other introductions get their own post. Only listener messages go back to the hosts for future comments.
 - **Chat with other listeners.** Mara and Miles can pick up a shared joke or conversation when they write a voice break. The host gets up to ten fresh messages at once. Ordinary chat stays out of music generation and leaves the request queue free.
 - **Listen for a reply during a song.** With narration on and both upcoming songs ready, the host can briefly join the conversation. If a slot opens during recording, the player cancels the comment and refills the queue first. The music dips for up to two sentences, then returns smoothly. Each song can have one such comment, with up to 12 seconds of speech. The host can pass on routine chatter. Nightwave skips late recordings to protect the next transition. The comment appears with the discussion when it airs. Song downloads stay music-only.
 - **Address the host.** Tap **@** to add the current host's name, or type “@Mara, chocolate or vanilla? Tell me why.” Clear requests such as “Play liquid DnB” also go directly to the studio. Use **@** for an unusual theme, a message in another language or a question you want answered individually. For example, “@Miles Bitte Bossa Nova mit rauer Frauenstimme auf Französisch über den letzten Zug nach Paris.”
@@ -60,7 +61,7 @@ Enter an optional **Name** and a message on either player. Press **Enter** or **
 
 A song request can use a genre outside your rotation for the **next new generation**. It leaves your checkboxes alone. Songs already rendering or ready to play stay in order. Greetings and questions wait for a host when narration is off. Sending a message keeps an idle station asleep.
 
-Chat keeps the last 50 messages of the session in memory. When a host answers a direct request on air, the chat shows the host's script and song title under the original message. Stopping the station clears chat. The separate local inbox retains up to eight pending messages, each with up to 240 characters and an optional 32-character name. Restarting does not import the old inbox into chat.
+Chat keeps the last 50 posts of the session in memory, including host introductions. Stopping the station clears chat. The separate local inbox retains up to eight pending messages, each with up to 240 characters and an optional 32-character name. Restarting does not import the old inbox into chat.
 
 **Listeners can see the original message and name below the player when the reply goes on air.** The phone follows its buffered audio.
 

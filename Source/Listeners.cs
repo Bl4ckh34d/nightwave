@@ -37,10 +37,10 @@ internal record StudioMessage(string Text, string Name = "")
     }
 }
 
-// Only messages accepted in this session enter the shared chat. The durable
-// production inbox may contain older private requests and is never a chat source.
+// Only this session's listener posts and on-air lines enter the shared chat.
+// The durable production inbox may contain older private requests.
 internal sealed record ChatLine(long Id, DateTimeOffset Time, string Name, string Text,
-    bool Direct, string? Song, string? Host, string? Reply)
+    bool Direct, string? Song, string? Host, string? Reply, bool Transition)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public string Clock => Time.LocalDateTime.ToString("HH:mm");
@@ -49,27 +49,45 @@ internal sealed record ChatLine(long Id, DateTimeOffset Time, string Name, strin
 internal sealed class StudioChat
 {
     internal const int Capacity = 50;
-    readonly List<Post> posts = new(Capacity);
+    // The mixer can publish a prepared post without waiting for the UI or a
+    // network request. IDs are assigned at publication, never at recording time.
+    readonly Post?[] posts = new Post?[Capacity];
     readonly object gate = new();
     long revision = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     long sequence;
     internal long Revision => Interlocked.Read(ref revision);
     void Changed() => Interlocked.Increment(ref revision);
 
-    internal sealed class Post(StudioChat chat, StudioMessage note, long id, bool direct)
+    internal sealed class Post(StudioChat chat, StudioMessage note, bool direct, bool transition = false)
     {
-        readonly DateTimeOffset time = DateTimeOffset.UtcNow;
+        DateTimeOffset time;
         internal StudioMessage Note => note;
         internal bool Direct => direct;
-        internal long Id => id;
+        internal bool Transition => transition;
+        internal long Id { get; private set; }
+        internal bool InChat => Volatile.Read(ref chat.posts[Id % Capacity]) == this;
         string? host, script;
         volatile string? song;
         volatile bool heard;
+
+        internal void Publish()
+        {
+            time = DateTimeOffset.UtcNow;
+            Id = Interlocked.Increment(ref chat.sequence);
+            Volatile.Write(ref chat.posts[Id % Capacity], this);
+            chat.Changed();
+        }
 
         // Called at the actual handoff. No chat lock, file access or object
         // allocation on the playback thread, even when someone is posting.
         internal void Broadcast(string title, Announcement? voice)
         {
+            if (transition)
+            {
+                song = title;
+                Publish();
+                return;
+            }
             host = voice?.Script == null ? null : voice.Host;
             script = voice?.Script;
             song = title;
@@ -81,11 +99,21 @@ internal sealed class StudioChat
             heard = true;
             chat.Changed();
         }
-        internal ChatLine Read(bool phone)
+        internal ChatLine? Read(bool phone)
         {
             string? title = phone && !heard ? null : song;
-            return new(id, time, note.Name.Length == 0 ? "Listener" : note.Name, note.Text, direct,
-                title, title == null ? null : host, title == null ? null : script);
+            if (transition && title == null) return null;
+            return new(Id, time, note.Name.Length == 0 ? "Listener" : note.Name, note.Text, direct,
+                title, title == null ? null : host, title == null ? null : script, transition);
+        }
+    }
+    IEnumerable<Post> Timeline()
+    {
+        long end = Interlocked.Read(ref sequence);
+        for (long id = Math.Max(1, end - Capacity + 1); id <= end; id++)
+        {
+            var post = Volatile.Read(ref posts[id % Capacity]);
+            if (post?.Id == id) yield return post;
         }
     }
     // Only collect fresh conversation at voice-writing time. A cancelled render
@@ -99,7 +127,7 @@ internal sealed class StudioChat
     internal Discussion Recent()
     {
         Post[] fresh;
-        lock (gate) fresh = posts.Where(p => !p.Direct && p.Id > covered).TakeLast(10).ToArray();
+        lock (gate) fresh = Timeline().Where(p => !p.Direct && !p.Transition && p.Id > covered).TakeLast(10).ToArray();
         if (fresh.Length == 0) return default;
         // The local host has a 2048-token context. Budget UTF-8 bytes as well
         // as message count for long multilingual posts and emoji.
@@ -128,25 +156,20 @@ internal sealed class StudioChat
     }
     internal void Add(StudioMessage message, bool direct)
     {
-        lock (gate)
-        {
-            if (posts.Count == Capacity) posts.RemoveAt(0);
-            posts.Add(new(this, message, ++sequence, direct));
-            Changed();
-        }
+        lock (gate) new Post(this, message, direct).Publish();
     }
     internal Post? Find(StudioMessage message)
     {
         // Two listeners can send identical requests. Match the actual queue entry.
-        lock (gate) return posts.Find(p => ReferenceEquals(p.Note, message));
+        lock (gate) return Timeline().FirstOrDefault(p => p.Direct && ReferenceEquals(p.Note, message));
     }
     internal ChatLine[] Read(bool phone)
     {
-        lock (gate) return posts.Select(p => p.Read(phone)).ToArray();
+        lock (gate) return Timeline().Select(p => p.Read(phone)).OfType<ChatLine>().ToArray();
     }
     internal void Clear()
     {
-        lock (gate) { posts.Clear(); Changed(); }
+        lock (gate) { Array.Clear(posts); Changed(); }
     }
 }
 

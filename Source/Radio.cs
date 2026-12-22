@@ -2,7 +2,7 @@ namespace Nightwave;
 
 internal sealed class Radio
 {
-    public readonly Mixer Bus = new();
+    public readonly Mixer Bus;
     public readonly ListenerInbox Inbox = new();
     public volatile Settings Options;
     public volatile string Status = "Ready";
@@ -18,7 +18,7 @@ internal sealed class Radio
     readonly Queue<Tune> recent = [];
     CancellationTokenSource? life;
     Task? broadcast;
-    public Radio(Settings settings) { Options = settings; Bus.Apply(settings); }
+    public Radio(Settings settings) { Options = settings; Bus = new(Inbox.Chat); Bus.Apply(settings); }
 
     public void Update(Settings options)
     {
@@ -377,8 +377,7 @@ internal sealed class Radio
             VoiceSaveError = Recordings.Export(Options,then,speech:data,host:host);
             VoiceState = fallback ? "Short intro" : "Ready";
             Paths.Log($"{host} {data.Length / 48000d:F1}s in {timer.Elapsed.TotalSeconds:F1}s");
-            return new(now.Seed, then.Seed, host, data, banter, then.Listener == null ? null : line,
-                fallback ? 0 : room.Through);
+            return new(now.Seed, then.Seed, host, data, banter, line, fallback ? 0 : room.Through);
         }
         catch (Exception) when (ct.IsCancellationRequested) { return null; }
         catch (Exception e)

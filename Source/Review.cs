@@ -206,14 +206,21 @@ static class Review
                 VerifySize(570, 386);
                 DockedSnapshot(player, 1242, 386, Path.Combine(destination,"panels.png"));
                 Capture(player.ListWindow.Frame, Path.Combine(destination,"playlist.png"));
+                radio.Bus.Narrate(new(two.Track.Seed, three.Track.Seed, "Mara", new float[Song.Hz],
+                    Script: "Night bus crew, watch those city lights blur. Here's After Hours."));
                 for (int step = 0; step < 11; step++)
                 {
                     for (int part = 0; part < 220; part++) radio.Bus.Read(pcm, 0, pcm.Length);
                     radio.Bus.Load(new Song(two.Track with { Title = "New take " + step },tone,""));
                     radio.Bus.Skip();
                 }
+                player.RefreshUI();
                 list.Refresh(radio);
                 await Task.Delay(80);
+                if (player.Messages.Items.Count != 3 || player.Messages.Items[2] is not ChatLine
+                    { Transition: true, Name: "Mara", Song: "After Hours", Reply: null })
+                    throw new Exception("Unprompted transition in chat");
+                Capture(player.ChatWindow.Frame, Path.Combine(destination, "chat-transitions.png"));
                 list.Scroll.ScrollToEnd();
                 await Task.Delay(80);
                 if (list.Scroll.VerticalOffset < 1 || list.Rows.Items.Count < 11) throw new Exception("Long playlist");
