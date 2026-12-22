@@ -289,6 +289,46 @@ Run(9);
 Check(bus.State.Speaking == null && line.All(x => x == 0), "phone resume releases played narration");
 bus.PhoneMix -= Listen;
 bus.Clear();
+// A phone that resumes must receive the audio the desktop clock already
+// produced while the browser was six seconds behind. Losing it skips music.
+bus.Apply(initial with { PhoneEnabled = true });
+var clockTrack = Tone(5, .1f, .2f);
+for (int n = 0; n < 40; n++)
+    Array.Fill(clockTrack.Pcm, (n + 1) / 100f, n * hz * 2, hz * 2);
+bus.Load(clockTrack);
+Run(10);
+bus.Pause(true);
+var backlog = new List<int>();
+void Collect(byte[] data) => backlog.Add((int)Math.Round(100 * BitConverter.ToSingle(data, 8000)));
+bus.PhoneMix += Collect;
+Check(backlog.SequenceEqual(new[] { 5, 6, 7, 8, 9, 10 }), "six seconds of ordered audio ready at phone join");
+Run(3);
+bus.PhoneMix -= Collect;
+Run(10);
+backlog.Clear();
+bus.PhoneMix += Collect;
+Check(backlog.SequenceEqual(new[] { 8, 9, 10, 11, 12, 13 }), "resuming keeps buffered audio across hibernation");
+bus.PhoneMix -= Collect;
+bus.Seek(.5);
+backlog.Clear();
+bus.PhoneMix += Collect;
+Check(backlog.Count == 0, "seek removes old audio from the phone buffer");
+bus.PhoneMix -= Collect;
+bus.Clear();
+// A short first write starts the browser decoder without a safety margin.
+// Later writes must preserve the full stream even across partial pipe reads.
+var encoded = new byte[144000 + 4608 * 3 + 77];
+new Random(88).NextBytes(encoded);
+var received = new List<byte>();
+var packets = new List<int>();
+await PhoneServer.SendBuffered(new MemoryStream(encoded), (data, ct) =>
+{
+    packets.Add(data.Length);
+    received.AddRange(data.ToArray());
+    return ValueTask.CompletedTask;
+}, CancellationToken.None);
+Check(packets[0] >= 144000 && packets.Skip(1).All(n => n <= 6000), "six seconds sent before live MP3 playback");
+Check(received.SequenceEqual(encoded), "MP3 byte order and final partial block preserved");
 var temp = Directory.CreateTempSubdirectory("Nightwave-Checks-");
 try
 {

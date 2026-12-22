@@ -14,7 +14,7 @@ Nightwave is a private Windows radio station. While a track plays, the local mus
 
 ### Listen on Android
 
-The browser receives the same stereo mix, host and crossfades as the PC. Audio may lag the desktop slightly while the browser buffers. The phone needs no model files.
+The browser receives the same stereo mix, host and crossfades as the PC. A six-second buffer absorbs brief network interruptions. Playback and track information on the phone follow the desktop with that delay. On a cold start, allow about six seconds for the first audio. The phone needs no model files.
 
 1. Install [FFmpeg](https://ffmpeg.org/download.html) with the `libmp3lame` encoder on the PC. Make sure `ffmpeg.exe` is on PATH before starting Nightwave. Connect the PC and phone to the same Tailscale network.
 2. Open the wrench, select **Phone → Enable phone player** and save. The player listens only on `127.0.0.1:17864`. You can test it at [the local player](http://127.0.0.1:17864/).
@@ -72,7 +72,7 @@ The position bar seeks within the current track for everyone. **Stop** ends all 
 
 - Finished music stays in `Songs` next to the executable. Each 48 kHz stereo WAV includes a small `nwav` metadata chunk with the title, requested genre, tempo, creative notes and seed. Copy the whole file to keep those notes. The folder grows over time. New rendering pauses below 1 GB of free space on the song drive.
 - Nightwave tapers the last half beat to avoid clicks. If ACE finishes slightly early, the player can repeat a few complete bars inside the song to retain its outro. Much earlier endings can shorten a track. Existing WAVs remain unchanged.
-- Narration is mixed in memory and cleared after playback. The two short, reusable synthetic voice profiles are part of the app.
+- Narration is mixed in memory and cleared after playback. With the phone player enabled, up to about six seconds of the stereo mix stay in RAM for delayed playback, including across pauses. The two short, reusable synthetic voice profiles are part of the app.
 - Settings, machine-specific paths and a bounded log live under `%LOCALAPPDATA%\Nightwave`. Use **Local models → Open local settings and logs** for diagnostics.
 - If ACE is unavailable, check its service and model installation. Nightwave retries automatically. An interrupted or failed export can leave a session in ACE for recovery.
 

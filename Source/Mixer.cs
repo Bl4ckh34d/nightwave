@@ -4,15 +4,39 @@ namespace Nightwave;
 
 internal record Announcement(int From, int To, string Host, float[] Data, bool ExplicitBanter = true);
 internal record View(Song? Now, Song? Next, int Frame, bool Paused, bool Mixing, bool Waiting, bool Skip, string? Speaking, bool HasBreak);
+internal record PhoneBlock(byte[] Audio, Tune Track, int Frame, int Duration, bool Speaking);
 
 // One 48 kHz clock drives both decks and the mono voice. No model, file or UI work in Read.
 internal sealed class Mixer : ISampleProvider
 {
     const int Hz = Song.Hz;
     readonly object gate = new();
-    // Each subscriber only enqueues a block. No encoder or socket work on this thread.
-    public event Action<byte[]>? PhoneMix;
-    public bool PhoneListening => PhoneMix != null;
+    // Keep the time-shifted part of the mix in RAM. While the phone is paused
+    // its unheard tail stays here. Each client only enqueues immutable blocks.
+    public const int PhoneLeadSeconds = 6;
+    readonly Queue<PhoneBlock> history = new();
+    int heldBytes;
+    bool keepHistory;
+    Action<byte[]>? listeners;
+    public event Action<byte[]> PhoneMix
+    {
+        add
+        {
+            lock (gate)
+            {
+                foreach (var block in history) value(block.Audio);
+                listeners += value;
+            }
+        }
+        remove { lock (gate) listeners -= value; }
+    }
+    public bool PhoneListening { get { lock (gate) return listeners != null; } }
+    public PhoneBlock? PhoneHead { get { lock (gate) return history.TryPeek(out var block) ? block : null; } }
+    void ForgetHistory()
+    {
+        history.Clear();
+        heldBytes = 0;
+    }
     readonly SemaphoreSlim changed = new(0, 1);
     public Task WaitForChange(CancellationToken ct) => changed.WaitAsync(ct);
     // Called under gate. Keep a pending signal if the producer hasn't parked yet.
@@ -59,6 +83,7 @@ internal sealed class Mixer : ISampleProvider
         {
             if (now == null || retiring != null || !double.IsFinite(portion)) return;
             frame = (int)(Math.Clamp(portion, 0, 1) * (now.Frames - Hz));
+            ForgetHistory();
             waiting = skip = false;
             intro = 1200;
         }
@@ -73,6 +98,8 @@ internal sealed class Mixer : ISampleProvider
         lock (gate)
         {
             Volume(s.Volume);
+            keepHistory = s.PhoneEnabled;
+            if (!keepHistory) ForgetHistory();
             WakeProducer();
             if (next != null && !s.Genres.Contains(next.Track.Genre))
             {
@@ -98,6 +125,7 @@ internal sealed class Mixer : ISampleProvider
             frame = lastFrame = elapsed = fadeLength = 0;
             paused = waiting = skip = false;
             Array.Clear(tap);
+            ForgetHistory();
         }
     }
     public void Load(Song song)
@@ -172,7 +200,7 @@ internal sealed class Mixer : ISampleProvider
         {
             // With no listener, freeze both decks. The producer can fill its
             // single next-track slot once and then waits for it to be consumed.
-            var phone = PhoneMix;
+            var phone = listeners;
             bool desktop = !paused && target > 0;
             if ((!desktop && phone == null) || now == null)
             {
@@ -180,7 +208,15 @@ internal sealed class Mixer : ISampleProvider
                 phone?.Invoke(new byte[count * sizeof(float)]);
                 return count;
             }
-            var block = phone == null ? null : new byte[count * sizeof(float)];
+            var block = phone == null && !keepHistory ? null : new byte[count * sizeof(float)];
+            if (keepHistory)
+            {
+                history.Enqueue(new(block!, now.Track, frame, (int)now.Length, live != null));
+                heldBytes += block!.Length;
+                const int budget = Hz * PhoneLeadSeconds * 2 * sizeof(float);
+                while (history.Count > 1 && heldBytes - history.Peek().Audio.Length >= budget)
+                    heldBytes -= history.Dequeue().Audio.Length;
+            }
             var remote = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(block.AsSpan());
             int end = offset + count;
             int wanted = AlignedSpan(now, pending == null ? 6 * Hz : pending.Data.Length + 2 * Hz);
@@ -245,7 +281,7 @@ internal sealed class Mixer : ISampleProvider
                 buffer[i] = left * volume;
                 buffer[i + 1] = right * volume;
             }
-            if (block != null) phone!(block);
+            if (block != null) phone?.Invoke(block);
             return count;
         }
     }

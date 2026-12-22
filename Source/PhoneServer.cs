@@ -85,17 +85,36 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn, Func<Tun
     IResult Snapshot()
     {
         var bus = radio.Bus.State;
-        var t = bus.Now?.Track ?? preview();
-        var next = bus.Next?.Track ?? radio.Upcoming;
+        var head = radio.Bus.PhoneHead;
+        var t = head?.Track ?? bus.Now?.Track ?? preview();
+        bool delayed = head != null && head.Track != bus.Now?.Track;
+        var next = delayed ? bus.Now?.Track : bus.Next?.Track ?? radio.Upcoming;
         return Results.Json(new
         {
             title = t?.Title, genre = t?.Genre, bpm = t?.Bpm,
-            seconds = bus.Frame / Song.Hz, length = (int)(bus.Now?.Length ?? 0),
+            seconds = (head?.Frame ?? bus.Frame) / Song.Hz, length = head?.Duration ?? (int)(bus.Now?.Length ?? 0),
             next = next?.Title, nextGenre = next?.Genre,
             host = radio.Options.Narrator ? radio.Options.Host : null,
-            speaking = bus.Speaking != null, status = radio.Fault ?? radio.Status,
+            speaking = head?.Speaking ?? (bus.Speaking != null), status = delayed ? "Ready" : radio.Fault ?? radio.Status,
             live = radio.Bus.PhoneListening || (radio.Running && !bus.Paused && !radio.Bus.Muted)
         });
+    }
+
+    internal static async Task SendBuffered(Stream output,
+        Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask> send, CancellationToken token)
+    {
+        // Chromium can start a real-time MP3 with just a fraction of a second
+        // in reserve. Deliver the first six seconds as one burst instead.
+        const int bytesPerSecond = 192000 / 8;
+        var buffer = new byte[bytesPerSecond * Mixer.PhoneLeadSeconds];
+        int batch = buffer.Length;
+        while (!token.IsCancellationRequested)
+        {
+            int n = await output.ReadAtLeastAsync(buffer.AsMemory(0, batch), batch, false, token);
+            if (n == 0) break;
+            await send(buffer.AsMemory(0, n), token);
+            batch = 8 * 576; // Eight 24 ms MP3 frames per write.
+        }
     }
 
     async Task StreamAudio(HttpContext ctx)
@@ -119,31 +138,33 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn, Func<Tun
                 "-i", "pipe:0", "-c:a", "libmp3lame", "-b:a", "192k", "-write_xing", "0",
                 "-flush_packets", "1", "-f", "mp3", "pipe:1");
             var errors = process.StandardError.ReadToEndAsync();
-            var queue = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(12)
+            // WaveOut provides a block every 40 ms. Allow the six-second
+            // pre-roll plus ten seconds of backpressure. Never splice out
+            // samples mid-song if this client stops reading.
+            var queue = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(400)
             {
-                FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true, SingleWriter = true
+                FullMode = BoundedChannelFullMode.Wait, SingleReader = true, SingleWriter = true
             });
-            void Offer(byte[] data) => queue.Writer.TryWrite(data);
+            void Offer(byte[] data)
+            {
+                if (!queue.Writer.TryWrite(data) && !token.IsCancellationRequested) _ = end.CancelAsync();
+            }
             async Task Feed()
             {
                 await foreach (var data in queue.Reader.ReadAllAsync(token))
                     await process.StandardInput.BaseStream.WriteAsync(data, token);
             }
-            async Task Send()
+            async ValueTask Send(ReadOnlyMemory<byte> bytes, CancellationToken ct)
             {
-                byte[] buffer = new byte[8192];
-                while (await process.StandardOutput.BaseStream.ReadAsync(buffer, token) is int n && n > 0)
-                {
-                    await ctx.Response.Body.WriteAsync(buffer.AsMemory(0, n), token);
-                    await ctx.Response.Body.FlushAsync(token);
-                }
+                await ctx.Response.Body.WriteAsync(bytes, ct);
+                await ctx.Response.Body.FlushAsync(ct);
             }
             ctx.Response.ContentType = "audio/mpeg";
             ctx.Response.Headers.AcceptRanges = "none";
             ctx.Response.Headers["X-Accel-Buffering"] = "no";
             radio.Bus.PhoneMix += Offer;
             var feed = Feed();
-            var send = Send();
+            var send = SendBuffered(process.StandardOutput.BaseStream, Send, token);
             try
             {
                 await Task.WhenAny(feed, send, Task.Delay(Timeout.Infinite, token));
