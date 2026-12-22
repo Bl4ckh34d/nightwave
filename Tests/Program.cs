@@ -33,11 +33,15 @@ if (args is ["--typing-check"])
     using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(75));
     foreach (string speaker in new[] { "Mara", "Miles" })
     {
-        var chat = new StudioChat();
+        long tick = 0;
+        var chat = new StudioChat(() => tick);
+        for (int n=0;n<200;n++) chat.Add(new("Forgotten train timetable " + n,"Sky"),false);
+        tick += 181000;
         chat.Add(new("Which is better with midnight pancakes, maple syrup or chocolate? Pick one and tell me why.", "Sam"),false);
         var beforeSpeech = chat.Recent();
         var discussion = chat.Recent(forTyping: true);
-        var prompt = Host.TypingPrompt(discussion.Json!,speaker,true,null);
+        var prompt = Host.TypingPrompt(discussion.Json!,speaker,true,false);
+        Check(!prompt.Contains("train timetable") && prompt.Contains("midnight pancakes"),speaker + " receives only the current topic");
         var raw = await Host.RunCompletion(prompt,true,limit.Token,216,null);
         var plan = Host.ParseChatPlan(raw,discussion,speaker,true);
         if (plan.Reply == null) Console.WriteLine(raw);
@@ -570,6 +574,57 @@ var fourth = Tone(4, .13f, .2f);
     Check(airedRows[^1].Name == "Mara" && airedRows[^1].Text == introLine.Script &&
         airedRows[0].Text == demo.Text && airedRows.Count(p => p.Text == introLine.Script || p.Reply == introLine.Script) == 1,
         "late spoken reply appears once at the live end of a long chat");
+    var longChat = new StudioChat();
+    for (int i=1; i<=200; i++) longChat.Add(new("Line " + i,"Lou"),false);
+    foreach (var snapshot in new[] { longChat.Recent(), longChat.Recent(forTyping:true), longChat.Recent(forReactions:true) })
+        Check(JsonNode.Parse(snapshot.Json!)!.AsArray().Select(row => row!["text"]!.ToString())
+            .SequenceEqual(new[] {"Line 196","Line 197","Line 198","Line 199","Line 200"}) &&
+            snapshot.Through==200 && longChat.Read(false).Length==50, "rolling window keeps five listener messages after 200 posts and leaves history intact");
+    var lateDraft = longChat.Recent(forTyping:true);
+    for (int i=0; i<5; i++) longChat.Add(new("New subject " + i,"Eve"),false);
+    longChat.FinishTyping(lateDraft,"Mara","This would answer an old question.");
+    Check(!longChat.InWindow(lateDraft.Through) && longChat.Read(false)[^1].Name=="Eve" &&
+        longChat.Recent(forTyping:true).Last?.Note.Name=="Eve",
+        "a stale draft cannot answer after five newer posts or consume fresh listener messages");
+
+    long chatTime = 0;
+    var roomClock = new StudioChat(() => chatTime);
+    roomClock.Add(new("Old topic","Sky"),false);
+    chatTime = 179999;
+    var almostGone = roomClock.Recent(forTyping:true);
+    roomClock.Add(new("New topic","Kit"),false);
+    Check(roomClock.Recent().Json!.Contains("Old topic"),"host context includes recent posts right up to the time limit");
+    chatTime++;
+    roomClock.FinishTyping(almostGone,"Miles","That ship sailed.");
+    Check(roomClock.Read(false).Length==2 && roomClock.Recent().Json!.Contains("New topic") &&
+        !roomClock.Recent().Json!.Contains("Old topic") && !roomClock.Recent(forTyping:true).Json!.Contains("Old topic") &&
+        !roomClock.Recent(forReactions:true).Json!.Contains("Old topic"),
+        "expired topics and late drafts leave all three host prompts without erasing listener history");
+    chatTime += 180000;
+    Check(roomClock.Recent()==default && roomClock.Recent(forTyping:true)==default &&
+        roomClock.Recent(forReactions:true)==default && roomClock.Read(true).Length==2,
+        "three quiet minutes leave the host window empty");
+    roomClock.Add(new("One live line","Alex"),false);
+    roomClock.FinishTyping(roomClock.Recent(forTyping:true),"Mara","A host reply.");
+    for (int n=0;n<4;n++) roomClock.Add(new("Turn " + n,"Lou"),false);
+    Check(roomClock.Recent().Json!.Contains("One live line") && !roomClock.Recent().Json!.Contains("A host reply."),
+        "host messages cannot feed back into the prompt or push listeners out");
+    roomClock.Add(new("Play trance","Sky"),true);
+    Check(!roomClock.Recent().Json!.Contains("One live line") && !roomClock.Recent().Json!.Contains("Play trance") &&
+        roomClock.Recent(forTyping:true).Json!.Contains("Play trance"),
+        "speech cannot reach outside the rolling window to replace direct requests");
+    roomClock.Clear();
+    Check(roomClock.Recent()==default && roomClock.Recent(forTyping:true)==default && roomClock.Recent(forReactions:true)==default,
+        "clearing chat also clears the host window");
+    var hugeText = "Start " + string.Concat(Enumerable.Repeat("🎧",110)) + " finish";
+    roomClock.Add(new("Earlier topic","Lou"),false);
+    roomClock.Add(new(hugeText,new string('界',32)),false);
+    var compactRoom = roomClock.Recent(forTyping:true);
+    var content = JsonNode.Parse(compactRoom.Json!)!.AsArray().Single()!["text"]!.ToString();
+    Check(Encoding.UTF8.GetByteCount(compactRoom.Json!) <= 768 && content.StartsWith("Start ") &&
+        content.EndsWith(" finish") && !content.Contains('�') && compactRoom.Last!.Note.Text==hugeText &&
+        compactRoom.ReadyAt==compactRoom.Last.ReadyAt,
+        "UTF-8 budget preserves both ends of the newest emoji post and its reaction delay");
     var studio = new StudioChat();
     studio.Add(new("The bass is shaking the biscuit tin.","Sam"),false);
     var thread = studio.Recent();
@@ -1297,7 +1352,7 @@ try
         while (stationMock.Inbox.Peek() is { } pendingNote) stationMock.Inbox.Delivered(pendingNote);
         for (int i = 0; i < 30; i++) conversation.Add(new StudioMessage(new string('界', 240)), false);
         var multilingual = conversation.Recent().Json!;
-        Check(Encoding.UTF8.GetByteCount(multilingual) <= 952 && JsonNode.Parse(multilingual)!.AsArray().Count is > 0 and <= 10,
+        Check(Encoding.UTF8.GetByteCount(multilingual) <= 768 && JsonNode.Parse(multilingual)!.AsArray().Count is > 0 and <= 5,
             "host conversation has a bounded multilingual context");
         conversation.Clear();
         stationMock.Update(withGuests with {GuestKey=PhoneServer.NewInvite()});
@@ -1336,7 +1391,7 @@ try
         var untouched = firstSession.Chat.Recent();
         var thread = firstSession.Chat.Recent(forTyping: true);
         Check(JsonNode.Parse(thread.Json!)!.AsArray().Last()!["id"]?.GetValue<long>() == thread.Through &&
-            Host.TypingPrompt(thread.Json!, "Mara", true, null).Contains("reactions"),
+            Host.TypingPrompt(thread.Json!, "Mara", true, false).Contains("reactions"),
             "host reaction prompt addresses only the numbered listener messages in this batch");
         string valid = thread.Through.ToString();
         var plan = Host.ParseChatPlan("""{"reactions":[{"id":ID,"emoji":"🔥"},{"id":ID,"emoji":"🔥"},{"id":ID,"emoji":"❤️"},{"id":ID,"emoji":"👏"},{"id":1,"emoji":"🔥"},{"id":ID,"emoji":"bad"}],"reply":"Now you're talking."}""".Replace("ID",valid),

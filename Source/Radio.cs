@@ -294,7 +294,7 @@ internal sealed partial class Radio
         using var job = CancellationTokenSource.CreateLinkedTokenSource(stop);
         job.CancelAfter(TimeSpan.FromSeconds(22));
         bool Current() => !job.IsCancellationRequested && Options.Host == host.Host && Options.Narrator &&
-            Options.ExplicitBanter == host.ExplicitBanter && Bus.CanType(song) && !timeToSpeak() && room.Last!.InChat;
+            Options.ExplicitBanter == host.ExplicitBanter && Bus.CanType(song) && !timeToSpeak() && Inbox.Chat.InWindow(room.Through);
         if (!Current()) return;
         nextReaction = Environment.TickCount64 + 15000;
         if (!onlyEmoji) nextText = nextReaction;
@@ -322,7 +322,7 @@ internal sealed partial class Radio
             foreach (var reaction in plan.Reactions)
             {
                 if (!await Pause(Random.Shared.Next(450,1901))) return;
-                Inbox.Chat.React(reaction, host.Host);
+                if (Inbox.Chat.InWindow(reaction.Id)) Inbox.Chat.React(reaction, host.Host);
             }
             Inbox.Chat.FinishReactions(room);
             nextReaction = Environment.TickCount64 + ReactionDelay();
@@ -346,7 +346,8 @@ internal sealed partial class Radio
         using var job = CancellationTokenSource.CreateLinkedTokenSource(stop);
         job.CancelAfter(TimeSpan.FromSeconds(cpuOnly ? 90 : 70));
         bool Current() => !job.IsCancellationRequested && Options.Narrator && Options.Host == host.Host &&
-            Options.ExplicitBanter == host.ExplicitBanter && Bus.CommentWindow(song, 0) == window;
+            Options.ExplicitBanter == host.ExplicitBanter && Bus.CommentWindow(song, 0) == window &&
+            (room.Last!.Direct ? room.Last.InChat : Inbox.Chat.InWindow(room.Through));
         async Task Record()
         {
             VoiceState = "Reading chat";
@@ -378,6 +379,7 @@ internal sealed partial class Radio
 
     internal bool AirComment(Song song, long window, Announcement line, StudioChat.Post post)
     {
+        if (!post.Direct && !Inbox.Chat.InWindow(post.Id)) return false;
         if (post.Direct && (!post.InChat || !Inbox.Pending().Any(n => ReferenceEquals(n,post.Note)) ||
             post.Note.MusicCommand)) return false;
         // The mixer clears samples after playback. Snapshot before handing them off.

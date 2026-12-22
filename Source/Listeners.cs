@@ -68,7 +68,7 @@ internal sealed record ChatLine(long Id, DateTimeOffset Time, string Name, strin
     public string Clock => Time.LocalDateTime.ToString("HH:mm");
 }
 
-internal sealed partial class StudioChat
+internal sealed partial class StudioChat(Func<long>? clock = null)
 {
     internal const int Capacity = 50;
     // The mixer can publish a prepared post without waiting for the UI or a
@@ -175,8 +175,27 @@ internal sealed partial class StudioChat
             if (post?.Id == id) yield return post;
         }
     }
-    // Only collect fresh conversation at voice-writing time. A cancelled render
-    // leaves its discussion available. Later posts wait for the following break.
+    // The host only sees live listener posts. Saved history, host transcripts
+    // and queued studio jobs have their own lifetimes.
+    const int ContextSize = 5, ContextMs = 3 * 60 * 1000, ContextBytes = 768;
+    readonly Queue<(Post Post, long Expires)> window = new(ContextSize);
+    long Now => clock?.Invoke() ?? Environment.TickCount64;
+
+    void TrimWindow()
+    {
+        long now = Now;
+        while (window.TryPeek(out var oldest) && (oldest.Expires <= now || !oldest.Post.InChat))
+            window.Dequeue();
+    }
+    internal bool InWindow(long id)
+    {
+        lock (gate)
+        {
+            TrimWindow();
+            return window.Any(item => item.Post.Id == id);
+        }
+    }
+
     internal readonly record struct Discussion(long Through, string? Json, Post? Last, long ReadyAt = 0)
     {
         internal bool Ready => Environment.TickCount64 >= ReadyAt;
@@ -190,34 +209,54 @@ internal sealed partial class StudioChat
     {
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
+
+    // Give the newest message first claim on the byte budget. Escaped emoji
+    // can exceed it by themselves. Keep both ends without splitting a grapheme.
+    static string PromptItem(Post post, bool numbered, bool newest)
+    {
+        string name = post.Note.Name, message = post.Note.Text;
+        string Render(string text) => numbered ? JsonSerializer.Serialize(new { id = post.Id, name, text }, compact)
+            : JsonSerializer.Serialize(new { name, text }, compact);
+        var full = Render(message);
+        const int limit = ContextBytes-2;
+        if (!newest || Encoding.UTF8.GetByteCount(full) <= limit) return full;
+        var starts = StringInfo.ParseCombiningCharacters(message);
+        int low = 0, high = starts.Length;
+        string best = Render("…");
+        while (high-low > 1)
+        {
+            int keep = (low+high)/2, front = keep/2;
+            string candidate = Render(message[..starts[front]] + "…" + message[starts[^(keep-front)]..]);
+            if (Encoding.UTF8.GetByteCount(candidate) > limit) high = keep;
+            else { low = keep; best = candidate; }
+        }
+        return best;
+    }
+
     internal Discussion Recent(bool forTyping = false, bool forReactions = false)
     {
-        Post[] fresh;
         bool numbered = forTyping || forReactions;
-        lock (gate) fresh = Timeline().Where(p => !p.FromHost && (numbered || !p.Direct) &&
-            p.Id > (forReactions ? reacted : forTyping ? typed : covered)).TakeLast(10).ToArray();
-        if (fresh.Length == 0) return default;
-        // The local host has a 2048-token context. Budget UTF-8 bytes as well
-        // as message count for long multilingual posts and emoji.
-        var selected = new Stack<string>();
-        int room = 950;
-        foreach (var post in fresh.Reverse())
+        Post[] fresh;
+        lock (gate)
         {
-            var note = post.Note;
-            var text = note.Text;
-            string Item() => numbered ? JsonSerializer.Serialize(new { id = post.Id, name = note.Name, text }, compact)
-                : JsonSerializer.Serialize(new { name = note.Name, text }, compact);
-            var item = Item();
-            if (selected.Count == 0 && Encoding.UTF8.GetByteCount(item) > room)
-            {
-                text = text[..Math.Min(100, text.Length)];
-                item = Item();
-            }
-            room -= Encoding.UTF8.GetByteCount(item) + 1;
-            if (room < 0) break;
-            selected.Push(item);
+            TrimWindow();
+            long after = forReactions ? reacted : forTyping ? typed : covered;
+            fresh = window.Select(item => item.Post).Where(p => p.Id > after && (numbered || !p.Direct)).ToArray();
         }
-        return new(fresh[^1].Id, "[" + string.Join(',', selected) + "]", fresh[^1], fresh[0].ReadyAt);
+        if (fresh.Length == 0) return default;
+        var selected = new Stack<string>(fresh.Length);
+        int room = ContextBytes-2; // JSON brackets
+        long ready = 0;
+        for (int i=fresh.Length-1; i>=0; i--)
+        {
+            string item = PromptItem(fresh[i],numbered,selected.Count == 0);
+            int cost = Encoding.UTF8.GetByteCount(item) + (selected.Count == 0 ? 0 : 1);
+            if (cost > room) break;
+            room -= cost;
+            selected.Push(item);
+            ready = fresh[i].ReadyAt;
+        }
+        return new(fresh[^1].Id, "[" + string.Join(',', selected) + "]", fresh[^1], ready);
     }
     // Typing and speaking have independent cursors. A text response cannot
     // claim an on-air slot, cover a discussion or spend a request.
@@ -225,7 +264,7 @@ internal sealed partial class StudioChat
     {
         lock (gate)
         {
-            if (room.Through <= typed || room.Last is not { InChat: true, FromHost: false } last) return;
+            if (room.Through <= typed || room.Last is not { InChat: true, FromHost: false } last || !InWindow(last.Id)) return;
             typed = room.Through;
             reacted = Math.Max(reacted,typed);
             if (!string.IsNullOrWhiteSpace(answer))
@@ -238,7 +277,14 @@ internal sealed partial class StudioChat
     }
     internal void Add(StudioMessage message, bool direct)
     {
-        lock (gate) new Post(this, message, direct).Publish();
+        lock (gate)
+        {
+            var post = new Post(this,message,direct);
+            post.Publish();
+            TrimWindow();
+            if (window.Count == ContextSize) window.Dequeue();
+            window.Enqueue((post, Now + ContextMs));
+        }
     }
     internal Post? Find(StudioMessage message)
     {
@@ -274,11 +320,15 @@ internal sealed partial class StudioChat
     internal void QueueChanged() => Changed();
     internal void EndSession()
     {
-        lock (gate) reacted = typed = covered = Interlocked.Read(ref sequence);
+        lock (gate)
+        {
+            window.Clear();
+            reacted = typed = covered = Interlocked.Read(ref sequence);
+        }
     }
     internal void Clear()
     {
-        lock (gate) { Array.Clear(posts); Changed(); }
+        lock (gate) { window.Clear(); Array.Clear(posts); Changed(); }
     }
 }
 
