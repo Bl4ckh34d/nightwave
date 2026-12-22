@@ -233,11 +233,13 @@ internal sealed class Mixer : ISampleProvider
                 !s.Genres.Contains(song.Track.Genre);
             if (Excluded(second))
             {
+                timeline++;
                 second = null;
                 Release(ref secondVoice);
             }
             if (Excluded(next))
             {
+                timeline++;
                 // The old second intro referred to the removed song.
                 next = second;
                 second = null;
@@ -323,12 +325,12 @@ internal sealed class Mixer : ISampleProvider
     }
 
     // Speech between transitions uses the current music clock, never a third deck.
-    // Only spend time on an aside once the next song is safely in the queue.
+    // Give both upcoming songs priority over recording a chat reaction.
     public long? CommentWindow(Song track, int reserveSeconds)
     {
         lock (gate)
         {
-            if (!Listening || !narrator || now != track || next == null || retiring != null ||
+            if (!Listening || !narrator || now != track || next == null || second == null || retiring != null ||
                 commented || skip || waiting || frame < 22 * Hz) return null;
             int introSpan = AlignedSpan(track, pending == null ? 6 * Hz : pending.Data.Length + 2 * Hz);
             int space = track.Frames - frame - introSpan;

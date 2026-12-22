@@ -82,20 +82,20 @@ internal sealed class Radio
             // Rebuild only the missing transitions after a host or pool change.
             if (selected.Narrator && (await Repair(queue.Now, queue.Next, queue.HasBreak) ||
                                       await Repair(queue.Next, queue.Second, queue.HasSecondBreak))) continue;
-            // Run between production jobs so a comment never loads a second
-            // copy of either model. Protect the next song and its intro first.
-            if (selected.Narrator && queue.Now is { } playing && Environment.TickCount64 >= nextCheck &&
-                Bus.CommentWindow(playing, 55) is long window &&
-                Inbox.Chat.Recent() is { Json: not null, Last: not null } room && room.Through > lastTopic)
-            {
-                lastTopic = room.Through;
-                nextCheck = Environment.TickCount64 + 45000;
-                await JoinChat(playing, window, selected, room, ct);
-                continue;
-            }
             if (queue.Second != null)
             {
                 Status = "Ready";
+                // Only use spare time after filling both advance slots. JoinChat
+                // rechecks the queue while recording and again before going on air.
+                if (selected.Narrator && queue.Now is { } playing && Environment.TickCount64 >= nextCheck &&
+                    Bus.CommentWindow(playing, 55) is long window &&
+                    Inbox.Chat.Recent() is { Json: not null, Last: not null } room && room.Through > lastTopic)
+                {
+                    lastTopic = room.Through;
+                    nextCheck = Environment.TickCount64 + 45000;
+                    await JoinChat(playing, window, selected, room, ct);
+                    continue;
+                }
                 // With the queue full the normal producer sleeps until a handoff.
                 // Recheck chat only while a host and a listener are present.
                 await Bus.WaitForChange(ct, selected.Narrator ? 3000 : Timeout.Infinite);
@@ -265,6 +265,7 @@ internal sealed class Radio
         }
         try
         {
+            if (!Current()) return;
             var work = Record();
             while (!work.IsCompleted && Current())
                 await Task.WhenAny(work, Task.Delay(500, job.Token));

@@ -545,7 +545,7 @@ internal static class Host
             Give one concrete, spontaneous reaction that fits the latest twist. Do not read names,
             private details or the messages aloud. No song introductions, promises, greetings,
             stage directions, labels, explanations or shout-outs. No changing the music.
-            {(banter ? "Be cheeky. Swearing is fine when it fits." : "Keep the language clean. No swearing.")}
+            {(banter ? "Be cheeky. If listeners tease you, roast them back with a playful punchline about their exact words. Swear when it fits." : "Keep it playful and clean. No swearing.")}
             Return only one or two short spoken English sentences, at most 24 words total.
             If it's routine small talk, a test, a command or nothing calls for a reply, just return SKIP.
             """;
