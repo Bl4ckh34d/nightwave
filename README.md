@@ -27,7 +27,11 @@ Automatic setup targets Windows x64 with a [supported NVIDIA GPU and working dri
 
 ### Side panels
 
-Open **Studio chat** on the left and **Playlist** on the right. The desktop player and wide browsers can show both at once. Each panel scrolls independently. A phone opens one panel at a time. Use the close button or Escape to get back to the player. Your draft stays in the message box.
+Open **Studio chat** on the left and **Playlist** on the right. Each panel scrolls independently. Use the outer edge, bottom edge or striped corner to make either panel wider or taller.
+
+- **Windows**. Drag a panel by its title bar to detach it. Drop it beside its original edge to snap it back. You can also double-click its title bar or use the mint button next to Close. Docked panels move with the player. A floating chat window has its own input with the same name and draft. The app remembers each panel's size and docking choice when you exit.
+- **Desktop browser**. Click the mint button to open chat or the playlist in a separate browser window. Click it again to dock. Allow pop-ups for this site if prompted. Double-click a resize handle to reset the panel size. Keep the original player tab open for audio and updates.
+- **Phone**. Tap either button to open a full-height drawer. Close it to return to the player. Your draft stays in the message box.
 
 ![Studio chat and the playlist docked beside the player](docs/panels.png)
 
@@ -120,6 +124,12 @@ Guests can chat even when the eight-slot studio queue is full. The guest link ac
 
 The position bar seeks within the current track for everyone. **Next** is available on both players. The playlist lets you download recent songs without rewinding the broadcast. **Stop** ends all streams and cancels production. Closing the player saves its volume and size.
 
+The listener count covers active web audio connections and one audible PC player. Private listeners and guests see the same total. Multiple devices count separately. Chat, playlists, downloads and inactive tabs without audio add no listeners.
+
+If a stream drops, leave the player page open. The browser automatically tunes back in when the station returns. Pause cancels retries. Desktop Stop keeps automatic listeners waiting until the station starts again. If the browser blocks autoplay, tap Play once.
+
+- **Rendering** shows progress on the first song. The title and tempo can appear while ACE is still producing the audio. Desktop Play restores the last nonzero player volume if muted. Phone playback leaves the PC volume alone.
+
 - **1 ready** means the next track is waiting. **2 ready** means production is idle until a slot opens. When everyone pauses, work already in progress may finish. Production resumes as listeners return and slots open.
 - The mixer lowers the music during announcements. Late speech gives way to a music-only crossfade. If a track is late, a section of the current song loops with a short crossfade.
 - If the text model is unavailable, the station uses local prompts and scripted intros. If speech fails, the music continues. New songs require ACE.
@@ -133,7 +143,9 @@ The position bar seeks within the current track for everyone. **Next** is availa
 | Speech | [VoxCPM2](https://huggingface.co/openbmb/VoxCPM2), VoxCPM 2.0.3, Python 3.12 and PyTorch 2.10 CPU. The two synthetic voice profiles are embedded in the player. |
 | Streaming | [FFmpeg](https://ffmpeg.org/download.html) with `libmp3lame`. Setup reuses an installation on PATH or downloads the Windows tools. |
 
-Text and speech workers run on the CPU so the music engine can use the GPU. Model generation runs locally. The installer checks the size and SHA-256 of its direct downloads. ACE and the Python package managers handle their own dependencies. Keep the engine folder in place after setup.
+Nightwave uses CUDA for Gemma when the configured llama.cpp includes `ggml-cuda.dll` and NVIDIA reports enough free memory. It fits as many layers as possible while leaving headroom. The text worker exits before ACE starts rendering. Voice synthesis runs on the CPU alongside the music. If GPU loading fails, Nightwave retries on the CPU. The automatic installer supplies a CPU build of llama.cpp. To enable acceleration on a fresh installation, select the CUDA build's `llama.exe` with its runtime libraries under **Settings → Local models**.
+
+Model generation runs locally. The installer checks the size and SHA-256 of its direct downloads. ACE and the Python package managers handle their own dependencies. Keep the engine folder in place after setup.
 
 Settings, the guest link key, engine paths, pending messages (`inbox.json`) and a bounded log live under `%LOCALAPPDATA%\Nightwave`. Open **Local models → Open local settings and logs** for diagnostics. Nightwave requests cleanup of its own temporary ACE sessions. If the service is interrupted, a session can remain in ACE. The shared ACE service may keep running after the player closes.
 
@@ -148,10 +160,11 @@ python -B Tests/phone_spectrum.py
 python -B Tests/playlist.py
 ```
 
-The optional audio test needs NumPy. The browser tests use FFmpeg, Python Playwright and Chromium. The playlist test also uses FFprobe. It runs two temporary loopback players with synthetic audio, checks the chat and both side panels, downloads the tracks and checks their names, sample rates, channel counts and bitrates. The following optional checks use installed engines. The last two generate real music.
+The optional audio test needs NumPy. The browser tests use FFmpeg, Python Playwright and Chromium. The playlist test also uses FFprobe. It runs two temporary loopback players with synthetic audio, checks chat, pop-outs, resizing, reconnects and MP3 downloads. The following optional checks use installed engines. The text check compares CPU and CUDA with the same short prompt and requires a CUDA build. The last two checks generate real music.
 
 ```powershell
 dotnet run --project Tests/Checks.csproj -- --setup-check
+dotnet run --project Tests/Checks.csproj -- --text-check
 dotnet run --project Tests/Checks.csproj -- --room-check
 dotnet run --project Tests/Checks.csproj -- --listener Mara "Play liquid DnB about a comet" Alex
 dotnet run --project Tests/Checks.csproj -- --compare-hosts "C:\Models\candidate.gguf"

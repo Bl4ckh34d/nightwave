@@ -102,6 +102,54 @@ def check(browser, url, guest):
     assert page.locator("#note").input_value() == "Keep my draft"
     if evidence and guest:
         page.screenshot(path=os.path.join(evidence,"web-panels.png"))
+
+    # Moving and sizing panels must never start a second audio stream.
+    deck = page.locator("main").bounding_box()
+    for key, direction in (("chat", -1), ("playlist", 1)):
+        panel = page.locator("#" + key)
+        bounds = panel.bounding_box()
+        grip = panel.locator(".corner").bounding_box()
+        x, y = grip["x"] + 8, grip["y"] + 8
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + 25 * direction, y + 24, steps=5)
+        page.mouse.up()
+        resized = panel.bounding_box()
+        assert resized["width"] > bounds["width"] + 25 and resized["height"] > bounds["height"] + 15, (bounds, resized)
+        assert page.locator("main").bounding_box()["width"] == deck["width"]
+    assert page.locator("#note").bounding_box()["width"] > 2 * page.locator("#listenerName").bounding_box()["width"]
+
+    def detach(key):
+        with page.expect_popup(timeout=3500) as event:
+            page.locator("#" + key + " .detach").click()
+        popup = event.value
+        popup.on("pageerror", lambda exc: errors.append(str(exc)))
+        popup.set_viewport_size({"width": 420, "height": 560})
+        popup.locator("#" + key + " .detach").wait_for(timeout=4000)
+        assert popup.locator("audio").count() == 0
+        bounds = popup.locator("#" + key).bounding_box()
+        assert abs(bounds["height"] - 560) < 1, (bounds, popup.evaluate("[innerHeight, innerWidth]"))
+        return popup
+
+    floating = detach("chat")
+    tracks = detach("playlist")
+    assert floating.locator("#note").input_value() == "Keep my draft"
+    assert tracks.locator("#songs li").count() == 4
+    if guest:
+        floating.locator("#note").fill("Posted from a separate window")
+        floating.locator("#submitNote").click()
+        floating.locator("#chatLog li").filter(has_text="Posted from a separate window").wait_for(timeout=4500)
+        with tracks.expect_download(timeout=5000) as got:
+            tracks.locator("#songs li.playing button").click()
+        assert got.value.suggested_filename == "Nightwave - Phosphor _ Échos.mp3"
+        got.value.delete()
+    floating.locator("#note").fill("Keep my draft")
+    floating.locator(".detach").click()
+    page.locator("#chat #note").wait_for(timeout=3000)
+    tracks.close()
+    page.locator("#playlist #songs li").first.wait_for(timeout=3000)
+    assert page.locator("#note").input_value() == "Keep my draft"
+    assert not page.evaluate("document.querySelector('audio').paused")
     page.locator("#openPlaylist").tap()
     assert page.locator("#chat").is_visible() and not page.locator("#playlist").is_visible()
     page.set_viewport_size({"width": 320, "height": 568})
@@ -116,7 +164,74 @@ def check(browser, url, guest):
     assert not errors, errors
     page.locator("#toggle").tap()
     page.close()
-    print("PASS chat, responsive panels and four 320 kbps downloads during playback,", "guest" if guest else "owner")
+    print("PASS responsive panels, drag, pop-outs, drafts and MP3 downloads during playback,", "guest" if guest else "owner")
+
+
+def reconnect(browser, url):
+    """A short MP3 ends naturally. The next stream represents a recovered station."""
+    page = browser.new_page(viewport={"width": 375, "height": 760}, is_mobile=True, has_touch=True)
+    errors, streams = [], []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+
+    def tone(seconds):
+        return subprocess.check_output([
+            "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", f"sine=frequency=440:sample_rate=48000:d={seconds}",
+            "-ac", "2", "-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3", "pipe:1"
+        ])
+
+    short, long = tone(1), tone(30)
+    snapshot = dict(title="Live test", length=30, seconds=0, status="Ready", listeners=1, instance="before")
+    offline = False
+
+    def stream(route):
+        streams.append(route.request.url)
+        if offline:
+            route.fulfill(status=503, body="")
+        else:
+            route.fulfill(body=short if len(streams) == 1 else long, content_type="audio/mpeg")
+
+    def status(route):
+        if offline:
+            route.fulfill(status=503, body="")
+        else:
+            route.fulfill(json=snapshot)
+
+    page.route("**/live.mp3?*", stream)
+    page.route("**/state*", status)
+    page.goto(url)
+    page.locator("#listeners", has_text="1 listener").wait_for(timeout=3500)
+    page.locator("#toggle").tap()
+    page.locator("#status", has_text="On air").wait_for(timeout=3500)
+    offline = True
+    page.locator("#status", has_text="Reconnecting").wait_for(timeout=5000)
+    page.wait_for_timeout(2200)
+    assert len(streams) == 1 and page.locator("#label").inner_text() == "Pause"
+    snapshot.update(stopped=True)
+    offline = False
+    page.locator("#status", has_text="Waiting for station").wait_for(timeout=4000)
+    assert len(streams) == 1
+    snapshot.update(stopped=False, listeners=3)
+    page.locator("#status", has_text="On air").wait_for(timeout=5000)
+    assert len(streams) == 2 and "resume=1" in streams[-1]
+    assert page.locator("#listeners").inner_text() == "3 listeners"
+    snapshot.update(instance="restarted")
+    page.wait_for_function("document.querySelector('audio').currentSrc.includes('resume=1') && document.querySelector('audio').currentTime > .15")
+    page.wait_for_timeout(2400)
+    assert len(streams) == 3 and not page.evaluate("document.querySelector('audio').paused"), streams
+    page.locator("#toggle").tap()
+    snapshot.update(instance="again")
+    page.wait_for_timeout(2300)
+    assert len(streams) == 3 and page.locator("#label").inner_text() == "Play"
+    offline = True
+    page.locator("#toggle").tap()
+    page.locator("#status", has_text="Reconnecting").wait_for(timeout=4500)
+    page.locator("#toggle").tap()
+    offline = False
+    page.wait_for_timeout(2600)
+    assert len(streams) == 4 and page.locator("#label").inner_text() == "Play"
+    assert not errors, errors
+    page.close()
+    print("PASS end of audio, offline wait, Stop, reconnect, server restart, pause, cancel and listener count")
 
 
 if __name__ == "__main__":
@@ -132,6 +247,7 @@ if __name__ == "__main__":
                 chrome = playwright.chromium.launch()
                 for index, url in enumerate(urls):
                     check(chrome, url, index == 1)
+                reconnect(chrome, urls[1])
                 chrome.close()
         finally:
             if server.poll() is None:

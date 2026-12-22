@@ -54,6 +54,12 @@ internal sealed class Mixer : ISampleProvider
         remove { lock (gate) listeners -= value; }
     }
     public bool PhoneListening { get { lock (gate) return listeners != null; } }
+    // Count actual MP3 subscriptions rather than HTTP polls, chat or pop-out windows.
+    public int Audience(bool running)
+    {
+        lock (gate)
+            return !running || held ? 0 : (listeners?.GetInvocationList().Length ?? 0) + (!paused && target > 0 ? 1 : 0);
+    }
     TaskCompletionSource? audience;
     bool held;
     public bool StationPaused { get { lock (gate) return held; } }

@@ -74,9 +74,33 @@ internal static class Local
 
 internal static class Host
 {
+    internal static bool CudaInstalled =>
+        File.Exists(Path.Combine(Path.GetDirectoryName(Paths.Llama) ?? "", "ggml-cuda.dll"));
+
+    // CUDA can report the entire per-process Windows budget as free even while
+    // ACE is resident. Leave the memory already in use plus headroom for the desktop.
+    internal static int? GpuMargin(int total, int free) =>
+        free >= 2304 && free <= total ? Math.Max(1024, total - free + 896) : null;
+
     // The process is private to one request. No persistent ports or GPU reservation.
     static async Task<string> Complete(string prompt, bool json, CancellationToken cancel, int tokens = 288)
     {
+        int? margin = CudaInstalled && await Install.NvidiaMemory(cancel) is { } gpu
+            ? GpuMargin(gpu.Total, gpu.Free) : null;
+        if (margin != null)
+        {
+            try { return await RunCompletion(prompt, json, cancel, tokens, margin); }
+            catch (Exception ex) when (!cancel.IsCancellationRequested && ex is IOException or HttpRequestException or OperationCanceledException)
+            {
+                Paths.Log("Gemma CUDA unavailable, retrying on CPU (" + ex.GetType().Name + ")");
+            }
+        }
+        return await RunCompletion(prompt, json, cancel, tokens, null);
+    }
+
+    internal static async Task<string> RunCompletion(string prompt, bool json, CancellationToken cancel, int tokens, int? margin)
+    {
+        cancel.ThrowIfCancellationRequested();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         timeout.CancelAfter(TimeSpan.FromSeconds(tokens > 288 ? 100 : 52));
         var ct = timeout.Token;
@@ -85,11 +109,17 @@ internal static class Host
         int port = ((IPEndPoint)listener.LocalEndpoint).Port;
         listener.Stop();
         string root = $"http://127.0.0.1:{port}";
-        using var model = Local.Start(Paths.Llama, "serve", "-m", Paths.Gemma, "--offline",
-            "--host", "127.0.0.1", "--port", port.ToString(), "--device", "none", "-ngl", "0",
-            "-c", "2048", "-np", "1", "-t", "9", "--no-webui", "--reasoning", "off", "--no-warmup");
+        string[] backend = margin is int target
+            ? ["--device", "CUDA0", "--fit", "on", "--fit-target", target.ToString(CultureInfo.InvariantCulture), "-b", "256", "-ub", "128"]
+            : ["--device", "none", "-ngl", "0"];
+#if CHECKS
+        if (margin != null) backend = [..backend, "--verbosity", "4"];
+#endif
+        using var model = Local.Start(Paths.Llama, ["serve", "-m", Paths.Gemma, "--offline",
+            "--host", "127.0.0.1", "--port", port.ToString(), ..backend,
+            "-c", "2048", "-np", "1", "-t", "9", "--no-webui", "--reasoning", "off", "--no-warmup"]);
         var err = model.StandardError.ReadToEndAsync();
-        _ = model.StandardOutput.ReadToEndAsync();
+        var output = model.StandardOutput.ReadToEndAsync();
         try
         {
             for (; ; )
@@ -114,9 +144,24 @@ internal static class Host
             };
             if (json) payload["response_format"] = new { type = "json_object" };
             var answer = await Local.Json(root + "/v1/chat/completions", payload, ct);
+#if CHECKS
+            if (answer["timings"] is { } timing)
+                Console.WriteLine($"Decode {timing["predicted_n"]} tokens at {timing["predicted_per_second"]} tokens/s");
+#endif
             return answer["choices"]?[0]?["message"]?["content"]?.ToString() ?? "";
         }
-        finally { Local.End(model); }
+        finally
+        {
+            Local.End(model);
+            // Wait for CUDA to release the weights before starting another model.
+            await model.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+#if CHECKS
+            if (margin != null)
+                foreach (var line in (await err + "\n" + await output).Split('\n'))
+                    if (line.Contains("offloaded ") || line.Contains("CUDA0 model buffer") || line.Contains("fit failed") || line.Contains("projected to use"))
+                        Console.WriteLine(line.Trim());
+#endif
+        }
     }
 
     public static async Task<ListenerIdea> Interpret(StudioMessage message, string host, bool banter, CancellationToken ct, bool mixed = true)

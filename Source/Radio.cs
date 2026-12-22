@@ -11,7 +11,9 @@ internal sealed class Radio
     public volatile Tune? Upcoming;
     public volatile bool DesignFallback;
     public volatile bool Running;
+    public volatile bool StoppedByUser;
     public volatile bool Stopping;
+    public int Listeners => Bus.Audience(Running && !Stopping);
     readonly HashSet<string> used = [];
     readonly Queue<Tune> recent = [];
     CancellationTokenSource? life;
@@ -28,6 +30,7 @@ internal sealed class Radio
     public void Start(bool phoneOnly = false)
     {
         if (Stopping) return;
+        StoppedByUser = false;
         if (Running) { if (!phoneOnly) Bus.Pause(false); return; }
         Bus.Pause(phoneOnly);
         life = new();
@@ -136,7 +139,12 @@ internal sealed class Radio
             CancellationTokenSource? voice = null;
             (string Host, bool Explicit)? attempted = null;
             Tune? plan = null;
-            var rendering = Render(draft, p => Volatile.Write(ref plan, p), job.Token, ct);
+            // The text worker and ACE take turns on a CUDA card. Once the intro
+            // is written, CPU speech synthesis can overlap music generation.
+            bool sharesGpu = Host.CudaInstalled;
+            var scriptReady = current != null && selected.Narrator && sharesGpu
+                ? new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) : null;
+            var rendering = Render(draft, p => Volatile.Write(ref plan, p), scriptReady?.Task, job.Token, ct);
             Song? rendered = null;
             try
             {
@@ -162,11 +170,15 @@ internal sealed class Radio
                         attempted = null;
                         VoiceState = "";
                     }
-                    if (s.Narrator && current != null && Volatile.Read(ref plan) is { } ready && attempted == null)
+                    if (!s.Narrator) scriptReady?.TrySetResult();
+                    // A narrator switched on or changed mid-render needs a new script.
+                    // On CUDA, wait until ACE has finished before loading Gemma again.
+                    bool canWrite = !sharesGpu || rendered != null || scriptReady?.Task.IsCompleted == false;
+                    if (canWrite && s.Narrator && current != null && Volatile.Read(ref plan) is { } ready && attempted == null)
                     {
                         attempted = (s.Host, s.ExplicitBanter);
                         voice = CancellationTokenSource.CreateLinkedTokenSource(job.Token);
-                        speech = MakeVoice(current.Track, ready, s.Host, s.ExplicitBanter, voice.Token);
+                        speech = MakeVoice(current.Track, ready, s.Host, s.ExplicitBanter, voice.Token, scriptReady);
                     }
                     if (rendered != null && (speech == null || speech.IsCompleted))
                     {
@@ -213,12 +225,37 @@ internal sealed class Radio
             }
         }
     }
+    public PlaylistRow[] Playlist(TrackFile? audible = null)
+    {
+        var rows = Bus.Playlist(Upcoming, audible);
+        var currentStatus = Status;
+        for (int i = 0; i < rows.Length; i++)
+            if (rows[i].Id == null)
+                rows[i] = rows[i] with { Status = currentStatus.StartsWith("Rendering ") ? currentStatus :
+                    currentStatus is "Finishing intro" or "Writing intro" ? currentStatus : "Generating" };
+        return rows;
+    }
+
+    public string FirstTrackStatus => Status switch
+    {
+        "Starting station" => "Starting…",
+        "Reading request" => "Reading request",
+        "Writing a track" => "Writing first song",
+        "Starting ACE Music" => "Starting ACE",
+        "Waiting for ACE Music" => "Waiting for ACE",
+        var s when s.StartsWith("Rendering ") => s,
+        "Retry in 20s" => "Retrying",
+        _ => "Preparing audio"
+    };
+
     public string QueueStatus
     {
         get
         {
             var queue = Bus.Production;
             if (queue.Second != null) return "2 ready";
+            if (queue.Now == null && Running && !Bus.PhoneListening && Bus.Muted && !Bus.State.Paused && !Bus.StationPaused)
+                return "Play to unmute";
             if (queue.Next == null) return Status;
             if (Upcoming is not { } draft || draft.Seed == queue.Next.Track.Seed) return "1 ready";
             string status = Status;
@@ -231,7 +268,7 @@ internal sealed class Radio
         catch (OperationCanceledException) { }
     }
 
-    async Task<Song> Render(Tune draft, Action<Tune> planned, CancellationToken token, CancellationToken stationStop)
+    async Task<Song> Render(Tune draft, Action<Tune> planned, Task? scriptReady, CancellationToken token, CancellationToken stationStop)
     {
         var clock = Stopwatch.StartNew();
         Status = "Writing a track";
@@ -244,6 +281,12 @@ internal sealed class Radio
         }
         token.ThrowIfCancellationRequested();
         Upcoming = draft;
+        if (scriptReady != null)
+        {
+            Status = "Writing intro";
+            planned(draft with { Lyrics = null });
+            await scriptReady.WaitAsync(token);
+        }
         byte[]? master = null;
         var song = await Ace.Create(draft, s => Status = s, planned, token, (t, bytes) =>
         {
@@ -257,7 +300,8 @@ internal sealed class Radio
         Paths.Log($"Complete including design {clock.Elapsed.TotalSeconds:F1}s");
         return song;
     }
-    async Task<Announcement?> MakeVoice(Tune now, Tune then, string host, bool banter, CancellationToken ct)
+    async Task<Announcement?> MakeVoice(Tune now, Tune then, string host, bool banter, CancellationToken ct,
+        TaskCompletionSource? scriptReady = null)
     {
         var timer = Stopwatch.StartNew();
         bool fallback = false;
@@ -273,6 +317,7 @@ internal sealed class Radio
                 fallback = true;
                 line = Host.ShortIntro(now, then, host, banter);
             }
+            finally { scriptReady?.TrySetResult(); }
             ct.ThrowIfCancellationRequested();
             VoiceState = "Recording";
             var data = await Host.Speak(line, host, banter, then, ct);

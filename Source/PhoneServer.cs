@@ -62,6 +62,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
     readonly SemaphoreSlim changing = new(1, 1);
     WebApplication? web;
     CancellationTokenSource listeners = new();
+    readonly string instance = Guid.NewGuid().ToString("N");
     string? encoder;
 
     internal static string? FindEncoder(string configured) => File.Exists(configured) ? configured :
@@ -256,7 +257,8 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         {
             title = t?.Title, genre = t?.Genre, bpm = t?.Bpm,
             trackId = file?.Id, download = file?.Status,
-            playlist = playlist ? radio.Bus.Playlist(radio.Upcoming, file) : null,
+            instance, stopped = radio.StoppedByUser || radio.Stopping, listeners = radio.Listeners,
+            playlist = playlist ? radio.Playlist(file) : null,
             visual = settings.VisualSeconds == VisualOptions.PerSong ? (head?.Scene ?? bus.Now?.Scene ?? settings.Visual) : settings.Visual,
             visualSeconds = Math.Max(0,settings.VisualSeconds), vocals = t?.Vocals == true,
             seconds = Math.Round((head?.Frame ?? bus.Frame) / (double)Song.Hz, 3),
@@ -301,7 +303,8 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         {
             using var end = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted, listeners.Token);
             var token = end.Token;
-            if (token.IsCancellationRequested || !await tuneIn())
+            if (token.IsCancellationRequested || (ctx.Request.Query.ContainsKey("resume") && radio.StoppedByUser) ||
+                !await tuneIn())
             {
                 ctx.Response.StatusCode = 503;
                 return;

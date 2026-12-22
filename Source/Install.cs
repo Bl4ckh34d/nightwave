@@ -199,7 +199,7 @@ internal static class Install
         return output.Trim();
     }
 
-    public static async Task<string> Hardware(CancellationToken ct)
+    internal static async Task<(string Name, int Total, int Free)?> NvidiaMemory(CancellationToken ct)
     {
         string smi = Path.Combine(Environment.SystemDirectory, "nvidia-smi.exe");
         if (!File.Exists(smi)) smi = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
@@ -212,14 +212,21 @@ internal static class Install
                 timeout.CancelAfter(TimeSpan.FromSeconds(5));
                 string line = await Run(smi,Paths.Data,timeout.Token,"--query-gpu=name,memory.total,memory.free","--format=csv,noheader,nounits");
                 string[] data = line.Split('\n')[0].Split(',',StringSplitOptions.TrimEntries);
-                double total = int.Parse(data[1])/1024d, free = int.Parse(data[2])/1024d;
-                string warning = total < 7.7 ? " Below the 8 GB target. Automatic setup may be unavailable." :
-                    free < 7.5 ? " Close other GPU apps if music generation runs out of memory." : "";
-                return $"{data[0]}   {total:0.#} GB VRAM, {free:0.#} GB free.{warning}";
+                return (data[0], int.Parse(data[1]), int.Parse(data[2]));
             }
         }
         catch (Exception) when (!ct.IsCancellationRequested) { }
-        return "NVIDIA memory unavailable. Automatic ACE setup needs a supported NVIDIA card and driver. Other setups can use local files.";
+        return null;
+    }
+
+    public static async Task<string> Hardware(CancellationToken ct)
+    {
+        if (await NvidiaMemory(ct) is not { } gpu)
+            return "NVIDIA memory unavailable. Automatic ACE setup needs a supported NVIDIA card and driver. Other setups can use local files.";
+        double total = gpu.Total/1024d, free = gpu.Free/1024d;
+        string warning = total < 7.7 ? " Below the 8 GB target. Automatic setup may be unavailable." :
+            free < 7.5 ? " Close other GPU apps if music generation runs out of memory." : "";
+        return $"{gpu.Name}   {total:0.#} GB VRAM, {free:0.#} GB free.{warning}";
     }
 
     internal static bool HasVcRuntime => File.Exists(Path.Combine(Environment.SystemDirectory, "vcruntime140_1.dll"))

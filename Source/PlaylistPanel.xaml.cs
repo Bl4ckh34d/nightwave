@@ -1,7 +1,6 @@
 using Microsoft.Win32;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
 
 namespace Nightwave;
 
@@ -9,7 +8,8 @@ internal sealed record PlaylistLine(PlaylistRow Track, string Heading)
 {
     public bool Ready => Track.Status == "Ready";
     public string Duration => Track.Length > 0 ? $"{Track.Length / 60}:{Track.Length % 60:00}" : "";
-    public string Detail => $"{Track.Genre}   /   {Track.Bpm} BPM" + (Ready ? "" : "   /   " + Track.Status);
+    public string Detail => Track.Id == null ? $"{Track.Status}   /   {Track.Genre}   /   {Track.Bpm} BPM" :
+        $"{Track.Genre}   /   {Track.Bpm} BPM" + (Ready ? "" : "   /   " + Track.Status);
     public string Tip => Ready ? "Download " + Track.Title + " as MP3" : Track.Status;
 }
 
@@ -18,11 +18,13 @@ public partial class PlaylistPanel : UserControl
     PlaylistRow[]? shown;
     public PlaylistPanel() => InitializeComponent();
 
-    Player Player => (Player)Window.GetWindow(this);
+    Mixer? source;
 
     internal void Refresh(Radio station)
     {
-        var rows = station.Bus.Playlist(station.Upcoming);
+        source = station.Bus;
+        Empty.Text = station.Running ? station.QueueStatus : "Press Play to start the playlist.";
+        var rows = station.Playlist();
         if (shown != null && rows.SequenceEqual(shown)) return;
         shown = rows;
         Empty.Visibility = rows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -32,7 +34,7 @@ public partial class PlaylistPanel : UserControl
 
     async void Download(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: Guid id }) await Save(Player, Player.Station.Bus, id);
+        if (sender is Button { Tag: Guid id } && source != null) await Save(Window.GetWindow(this), source, id);
     }
 
     internal static async Task Save(Window owner, Mixer bus, Guid id)
@@ -59,10 +61,4 @@ public partial class PlaylistPanel : UserControl
         }
     }
 
-    void Drag(object sender, MouseButtonEventArgs e)
-    {
-        if (e.OriginalSource is DependencyObject target && !App.OnButton(target)) Player.DragMove();
-    }
-
-    void Dismiss(object sender, RoutedEventArgs e) => Player.TogglePlaylist(sender, e);
 }

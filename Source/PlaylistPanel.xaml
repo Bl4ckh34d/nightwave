@@ -3,19 +3,10 @@
   <UserControl.Resources>
     <Style TargetType="ScrollBar" BasedOn="{StaticResource ListScrollBar}"/>
   </UserControl.Resources>
-  <Border x:Name="Board" Background="{StaticResource Ink}" BorderBrush="{StaticResource Ridge}" BorderThickness="1">
+  <Border x:Name="Board" Background="{StaticResource Ink}">
     <Grid>
-      <Grid.RowDefinitions><RowDefinition Height="36"/><RowDefinition/></Grid.RowDefinitions>
-      <DockPanel Background="{StaticResource Steel}" LastChildFill="False" MouseLeftButtonDown="Drag">
-        <Path Data="{StaticResource PlaylistGlyph}" Fill="{StaticResource Mint}" VerticalAlignment="Center" Margin="14,0,9,0"/>
-        <TextBlock Text="Playlist" FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center"/>
-        <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Margin="6,0,4,0" Click="Dismiss" ToolTip="Close playlist  (Esc)" AutomationProperties.Name="Close playlist">
-          <Path Data="M0,0 L12,12 M12,0 L0,12" Stroke="{StaticResource Text}" StrokeThickness="2"/>
-        </Button>
-        <TextBlock DockPanel.Dock="Right" Text="MP3 / 320 kbps" Foreground="{StaticResource Soft}" VerticalAlignment="Center" FontSize="12"/>
-      </DockPanel>
-      <TextBlock Grid.Row="1" x:Name="Empty" Foreground="{StaticResource Soft}" Margin="15,22" Text="Press Play to start the playlist."/>
-      <ScrollViewer x:Name="Scroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <TextBlock x:Name="Empty" Foreground="{StaticResource Soft}" Margin="15,22" TextWrapping="Wrap" Text="Press Play to start the playlist."/>
+      <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <ItemsControl x:Name="Rows">
           <ItemsControl.ItemTemplate>
             <DataTemplate>

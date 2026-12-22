@@ -8,6 +8,24 @@ static void Check(bool condition, string label)
     Console.WriteLine("PASS " + label);
 }
 
+if (args is ["--text-check"])
+{
+    Paths.Models = Models.Load();
+    if (!Host.CudaInstalled || await Install.NvidiaMemory(CancellationToken.None) is not { } gpu ||
+        Host.GpuMargin(gpu.Total, gpu.Free) is not int margin)
+        throw new InvalidOperationException("Check requires a CUDA llama.cpp build and enough available memory");
+    using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(100));
+    Console.WriteLine($"Available {gpu.Free} MiB. CUDA fit margin {margin} MiB.");
+    foreach (var gpuTarget in new int?[] { margin, null })
+    {
+        var watch = Stopwatch.StartNew();
+        var sample = await Host.RunCompletion("Describe how to mix a trance song into an ambient track in 100 words.",
+            false, limit.Token, 96, gpuTarget);
+        Check(sample.Length >= 20, $"{(gpuTarget == null ? "CPU" : "CUDA")} text, {sample.Length} characters in {watch.Elapsed.TotalSeconds:F2}s including load");
+    }
+    return;
+}
+
 if (args is ["--room-check"])
 {
     Paths.Models = Models.Load();
@@ -309,6 +327,8 @@ Check(Genre.Resolve("Bluegrass")!.Sound.Contains("banjo") && Genre.Resolve("Spee
     Genre.Resolve("Waltz")!.Name == "Waltz", "catalogue includes style-specific sounds and tempos");
 Check(initial.Narrator && !initial.Male, "female default");
 Check(initial.Compact && initial.ExplicitBanter, "compact, explicit default for existing stations");
+Check(Host.GpuMargin(12288, 5000) == 8184 && Host.GpuMargin(12288, 12288) == 1024 &&
+      Host.GpuMargin(12288, 1200) == null && Host.GpuMargin(0, 5000) == null, "reserve existing GPU use and decline low or invalid memory");
 var template = new Tune("Test Run", "Techno", 128, "", "", 10);
 var classic = template.Arrange(165, new Random(1));
 var sambaTune = (template with { Genre = "Samba" }).Arrange(165, new Random(1));
@@ -412,6 +432,23 @@ Check(supply.Enqueue(null, one) && supply.Enqueue(one, two, firstLine) && supply
 var queue = supply.Production;
 Check(queue.Now == one && queue.Next == two && queue.Second == third && queue.HasBreak && queue.HasSecondBreak,
       "both queued songs have their own introductions");
+{
+    var listeners = new Mixer();
+    void DesktopMirror(byte[] _) { }
+    void ExternalPlayer(byte[] _) { }
+    Check(listeners.Audience(false) == 0 && listeners.Audience(true) == 1, "listener count includes only a running PC");
+    listeners.PhoneMix += DesktopMirror;
+    listeners.PhoneMix += ExternalPlayer;
+    Check(listeners.Audience(true) == 3, "listener count includes separate private and guest streams");
+    listeners.Volume(0);
+    Check(listeners.Audience(true) == 2, "muting the PC retains both streams");
+    listeners.HoldStation(true);
+    Check(listeners.Audience(true) == 0, "paused station has no active listeners");
+    listeners.HoldStation(false);
+    listeners.PhoneMix -= ExternalPlayer;
+    listeners.PhoneMix -= DesktopMirror;
+    Check(listeners.Audience(true) == 0, "last stream disconnect immediately updates listener count");
+}
 var blockAudio = new float[hz * 2];
 void TickSupply(int seconds)
 {
@@ -649,6 +686,13 @@ try
             stationMock.Bus.StationPaused && (await client.PostAsJsonAsync(owner+"/station",new TrackCommand("resume"))).IsSuccessStatusCode &&
             !stationMock.Bus.StationPaused, "station pause and resume through the private player");
         var stationBus = stationMock.Bus;
+        var guestCount = await client.GetFromJsonAsync<JsonNode>(prefix+"/state");
+        var privateCount = await client.GetFromJsonAsync<JsonNode>(owner+"/state");
+        Check(guestCount?["listeners"]?.GetValue<int>() == stationMock.Listeners &&
+              privateCount?["listeners"]?.GetValue<int>() == stationMock.Listeners, "guest and private status share the active listener count");
+        stationMock.StoppedByUser = true;
+        Check((int)(await client.GetAsync(prefix+"/live.mp3?resume=1")).StatusCode == 503, "an automatic reconnect cannot override desktop Stop");
+        stationMock.StoppedByUser = false;
         var special = new Song(one.Track with { Title = "Tape: Side / A?", Prompt = "Never publish this prompt" },
             one.Pcm, "hidden-local-path.wav");
         stationBus.Load(special);
@@ -957,10 +1001,13 @@ try
           "the host finishes the answer before naming the two tracks");
     Check(!JsonSerializer.Serialize(personal).Contains("private studio note") && !JsonSerializer.Serialize(personalSlot).Contains("Alex"),
           "live reply context stays out of serialized song data");
-    solo = solo with { Seconds=0, Compact=false, ExplicitBanter=false, PhoneEnabled=true };
+    solo = solo with { Seconds=0, Compact=false, ExplicitBanter=false, PhoneEnabled=true,
+        ChatWindow = new(true,-960,120,418,490), PlaylistWindow = new(false,0,0,315,600), Volume=0, RestoreVolume=21 };
     solo.Save();
     var read = Settings.Load();
     Check(read.Male && !read.Narrator && read.Genres.SequenceEqual(solo.Genres), "settings persisted");
+    Check(read.ChatWindow == solo.ChatWindow && read.PlaylistWindow == solo.PlaylistWindow &&
+          read.Volume == 0 && read.RestoreVolume == 21, "independent panel sizes, docking, negative coordinates and restore volume persisted");
     Check(read.Seconds==0 && !read.Compact && !read.ExplicitBanter && read.PhoneEnabled, "random length, size, phone and banter persisted");
     Paths.Songs = temp.FullName;
     var a = new Song(one.Track, one.Pcm, "a.wav");

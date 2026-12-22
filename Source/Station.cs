@@ -151,6 +151,8 @@ internal static class VisualOptions
     public static bool Valid(int visual, int seconds) => visual >= 0 && visual < Names.Length && Intervals.Contains(seconds);
 }
 
+internal sealed record PanelPosition(bool Floating, double Left, double Top, double Width, double Height);
+
 internal record Settings
 {
     public int Visual { get; init; }
@@ -163,9 +165,12 @@ internal record Settings
     public bool ExplicitBanter { get; init; } = true;
     public bool Male { get; init; }
     public bool Compact { get; init; } = true;
+    public PanelPosition? ChatWindow { get; init; }
+    public PanelPosition? PlaylistWindow { get; init; }
     public bool PhoneEnabled { get; init; }
     public string GuestKey { get; init; } = "";
     public int Volume { get; init; } = 45;
+    public int RestoreVolume { get; init; } = 15;
     public int Seconds { get; init; } = 165;
     [System.Text.Json.Serialization.JsonIgnore]
     public string Host => Male ? "Miles" : "Mara";
@@ -184,6 +189,7 @@ internal record Settings
                     Visual = s.Visual >= 0 && s.Visual < VisualOptions.Names.Length ? s.Visual : 0,
                     VisualSeconds = VisualOptions.Intervals.Contains(s.VisualSeconds) ? s.VisualSeconds : 30,
                     Volume = Math.Clamp(s.Volume, 0, 100),
+                    RestoreVolume = Math.Clamp(s.RestoreVolume, 1, 100),
                     Seconds = s.Seconds is 0 or 120 or 165 or 210 or 270 ? s.Seconds : 165
                 };
             }

@@ -3,7 +3,7 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <Version>1.8.0</Version>
+    <Version>1.9.0</Version>
     <Authors>Nightwave</Authors>
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>

@@ -21,6 +21,22 @@ static class Review
         enc.Frames.Add(BitmapFrame.Create(image));
         enc.Save(file);
     }
+    static void DockedSnapshot(Player player, int width, int height, string path)
+    {
+        var chat = player.ChatWindow;
+        var list = player.ListWindow;
+        if (!chat.Docked || !list.Docked || Math.Abs(chat.Left + chat.ActualWidth - player.Left) > 1 ||
+            Math.Abs(list.Left - player.Left - player.ActualWidth) > 1 || chat.Top != player.Top || list.Top != player.Top ||
+            Math.Abs(list.ActualWidth + player.ActualWidth + chat.ActualWidth - width) > 1 ||
+            Math.Abs(chat.ActualHeight - height) > 1 || Math.Abs(list.ActualHeight - height) > 1)
+            throw new Exception($"Dock geometry {chat.Left} {chat.Width} {player.Left} {list.Left} {list.Width}");
+        var strip = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (var item in new FrameworkElement[] { chat.Frame, player.Receiver, list.Frame })
+            strip.Children.Add(new Border { Width = item.ActualWidth, Height = item.ActualHeight, Background = new VisualBrush(item) });
+        strip.Measure(new Size(width,height));
+        strip.Arrange(new Rect(0,0,width,height));
+        Capture(strip, path);
+    }
     static void Open(Window w)
     {
         w.ShowInTaskbar = false; w.WindowStartupLocation = WindowStartupLocation.Manual;
@@ -108,7 +124,9 @@ static class Review
                 var playlist = player.Playlist;
                 await Task.Delay(80);
                 if (playlist.Rows.Items.Count != 2 || playlist.Empty.IsVisible) throw new Exception("Playlist rows");
-                VerifySize(557, 193);
+                VerifySize(285, 193);
+                if (Math.Abs(player.ListWindow.ActualWidth - 272) > 1 || Math.Abs(player.ListWindow.Left - player.Left - 285) > 1)
+                    throw new Exception($"Right dock {player.ListWindow.ActualWidth}/{player.ListWindow.Width} left {player.ListWindow.Left}, PC {player.Left}, width {player.Width}");
                 KeyPress(Key.L);
                 await Task.Delay(65);
                 VerifySize(285, 193);
@@ -134,6 +152,14 @@ static class Review
                 if (player.Volume.Value != 0) throw new Exception("Mute");
                 KeyPress(Key.M);
                 if (player.Volume.Value <= 0) throw new Exception("Unmute");
+                player.Volume.Value = 21;
+                player.Volume.Value = 0;
+                player.PrepareOutput(phoneOnly: true);
+                if (!radio.Bus.Muted || radio.Listeners != 0) throw new Exception("Phone unmuted PC");
+                player.PrepareOutput(phoneOnly: false);
+                if (player.Volume.Value != 21 || radio.Bus.Muted || radio.Listeners != 1)
+                    throw new Exception("PC Play did not restore volume");
+                player.Volume.Value = 45;
                 player.ListenerName.Text = "Lena";
                 if (player.SendNote.IsEnabled) throw new Exception("A name alone cannot be sent");
                 player.Note.Text = "Greetings to the studio!";
@@ -168,15 +194,15 @@ static class Review
                 await Task.Delay(80);
                 if (list.Rows.Items.Count != 3 || ((PlaylistLine)list.Rows.Items[2]).Track.Id != one.Download.Id)
                     throw new Exception("Playlist handoff");
-                VerifySize(829, 193);
+                VerifySize(285, 193);
                 if (player.Messages.Items.Count != 2 || ((ChatLine)player.Messages.Items[0]).Host != "Mara" ||
                     !player.ChatPanel.IsVisible || !list.IsVisible) throw new Exception("Side panels");
-                Capture(player.Receiver, Path.Combine(destination,"panels-compact.png"));
+                DockedSnapshot(player, 829, 193, Path.Combine(destination,"panels-compact.png"));
                 player.SwitchSize();
                 await Task.Delay(80);
-                VerifySize(1242, 386);
-                Capture(player.Receiver, Path.Combine(destination,"panels.png"));
-                Capture(list.Board, Path.Combine(destination,"playlist.png"));
+                VerifySize(570, 386);
+                DockedSnapshot(player, 1242, 386, Path.Combine(destination,"panels.png"));
+                Capture(player.ListWindow.Frame, Path.Combine(destination,"playlist.png"));
                 for (int step = 0; step < 11; step++)
                 {
                     for (int part = 0; part < 220; part++) radio.Bus.Read(pcm, 0, pcm.Length);
@@ -188,7 +214,64 @@ static class Review
                 list.Scroll.ScrollToEnd();
                 await Task.Delay(80);
                 if (list.Scroll.VerticalOffset < 1 || list.Rows.Items.Count < 11) throw new Exception("Long playlist");
-                Capture(list.Board, Path.Combine(destination,"playlist-long.png"));
+                Capture(player.ListWindow.Frame, Path.Combine(destination,"playlist-long.png"));
+                var chatWindow = player.ChatWindow;
+                var listWindow = player.ListWindow;
+                var playback = radio.Bus.State;
+                var firstLeft = player.Left;
+                chatWindow.Width = 418;
+                chatWindow.Height = 486;
+                chatWindow.RememberSize();
+                listWindow.Width = 405;
+                listWindow.Height = 525;
+                listWindow.RememberSize();
+                await Task.Delay(60);
+                if (player.Left != firstLeft || Math.Abs(chatWindow.Left + 418 - firstLeft) > 1 || Math.Abs(listWindow.Left - firstLeft - 570) > 1 ||
+                    Math.Abs(chatWindow.ActualHeight - 486) > 1 || Math.Abs(listWindow.ActualHeight - 525) > 1) throw new Exception("Resize docked");
+                VerifySize(570,386);
+                player.ListenerName.Text = "Lena";
+                player.Note.Text = "The night bus is still here";
+                chatWindow.DockButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                listWindow.Left += 72;
+                listWindow.FinishMove();
+                await Task.Delay(65);
+                if (!listWindow.Floating || !chatWindow.Floating || !player.FloatingInput.IsVisible ||
+                    player.FloatName.Text != "Lena" || player.FloatNote.Text != player.Note.Text)
+                    throw new Exception("Floating composer");
+                var savedX = chatWindow.Left;
+                var savedRight = listWindow.Left;
+                player.Left += 45;
+                chatWindow.Height = 445;
+                chatWindow.RememberSize();
+                await Task.Delay(60);
+                if (chatWindow.Left != savedX || listWindow.Left != savedRight || Math.Abs(listWindow.ActualHeight - 525) > 1)
+                    throw new Exception("Windows did not float independently");
+                Capture(chatWindow.Frame, Path.Combine(destination,"chat-window.png"));
+                Capture(listWindow.Frame, Path.Combine(destination,"playlist-window.png"));
+                player.FloatNote.Text = "Updated draft";
+                if (player.Note.Text != "Updated draft" || !player.FloatSend.IsEnabled) throw new Exception("Two-way draft");
+                player.FloatSend.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (player.Note.Text.Length != 0 || player.FloatNote.Text.Length != 0 ||
+                    radio.Inbox.Chat.Read(false).Last().Text != "Updated draft") throw new Exception("Send from popup");
+                player.FloatNote.Text = "Unsent text";
+                chatWindow.Close();
+                if (chatWindow.IsVisible) throw new Exception("Panel close");
+                chatWindow.Toggle();
+                await Task.Delay(50);
+                if (!chatWindow.Floating || player.FloatNote.Text != "Unsent text" || Math.Abs(chatWindow.ActualHeight - 445) > 1)
+                    throw new Exception("Panel reopen");
+                chatWindow.Left = player.Left - chatWindow.Width + 6;
+                chatWindow.Top = player.Top + 8;
+                chatWindow.FinishMove();
+                listWindow.DockButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                player.Top -= 24;
+                await Task.Delay(55);
+                if (!listWindow.Docked || !chatWindow.Docked || chatWindow.Top != player.Top || listWindow.Top != player.Top ||
+                    Math.Abs(chatWindow.Left + chatWindow.ActualWidth - player.Left) > 1 || player.FloatingInput.IsVisible ||
+                    player.Note.Text != "Unsent text" || radio.Bus.State != playback)
+                    throw new Exception("Reattach altered draft, position or playback");
+                Keyboard.ClearFocus();
+                player.Note.Clear();
                 KeyPress(Key.L);
                 KeyPress(Key.C);
                 player.SwitchSize();

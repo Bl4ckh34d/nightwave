@@ -4,25 +4,36 @@
   ResizeMode="CanMinimize" WindowStyle="None" PreviewKeyDown="Shortcut" Closing="ClosingPlayer">
   <WindowChrome.WindowChrome><WindowChrome CaptionHeight="0" ResizeBorderThickness="0" GlassFrameThickness="0" CornerRadius="0"/></WindowChrome.WindowChrome>
   <Grid x:Name="Receiver" Background="{StaticResource Ink}">
-    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-    <Border x:Name="ChatPanel" Grid.Column="0" Width="320" Visibility="Collapsed" BorderThickness="1"
-            BorderBrush="{StaticResource Ridge}" Background="{StaticResource Ink}">
+    <!-- The two views are hosted in their own windows before first layout. -->
+    <Border x:Name="ChatPanel" Background="{StaticResource Ink}">
       <Border.Resources>
         <Style TargetType="ScrollBar" BasedOn="{StaticResource ListScrollBar}"/>
       </Border.Resources>
       <Grid>
-        <Grid.RowDefinitions><RowDefinition Height="36"/><RowDefinition/></Grid.RowDefinitions>
-        <DockPanel Background="{StaticResource Steel}" MouseLeftButtonDown="Drag">
-          <Path Data="{StaticResource ChatGlyph}" Fill="{StaticResource Mint}" Margin="12,0,8,0" VerticalAlignment="Center"/>
-          <TextBlock Text="Studio chat" FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center"/>
-          <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Click="ToggleChat" ToolTip="Close chat  (Esc)" AutomationProperties.Name="Close chat">
-            <Path Data="M0,0 L12,12 M12,0 L0,12" Stroke="{StaticResource Text}" StrokeThickness="2"/>
-          </Button>
-          <TextBlock x:Name="ChatCount" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{StaticResource Soft}" FontSize="12"/>
-        </DockPanel>
-        <TextBlock Grid.Row="1" Margin="12,16" x:Name="ChatEmpty" TextWrapping="Wrap" Foreground="{StaticResource Soft}"
+        <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <Grid x:Name="FloatingInput" Grid.Row="1" Background="{StaticResource Panel}" Visibility="Collapsed">
+          <Grid Margin="7,5,13,8">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="38"/><ColumnDefinition Width="56"/></Grid.ColumnDefinitions>
+            <DockPanel Grid.ColumnSpan="3" Margin="0,0,0,3">
+              <Grid Width="75">
+                <TextBox x:Name="FloatName" MaxLength="32" AutomationProperties.Name="Chat name"/>
+                <TextBlock x:Name="FloatNameHint" Margin="9,0" Foreground="{StaticResource Soft}" Text="Name" VerticalAlignment="Center" IsHitTestVisible="False"/>
+              </Grid>
+              <TextBlock Margin="9,0,0,0" Text="Visible to listeners" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{StaticResource Soft}" VerticalAlignment="Center"/>
+            </DockPanel>
+            <Grid Grid.Row="1">
+              <TextBox x:Name="FloatNote" MaxLength="240" AutomationProperties.Name="Chat or request"/>
+              <TextBlock x:Name="FloatNoteHint" Margin="9,0" Foreground="{StaticResource Soft}" Text="Chat or request" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" IsHitTestVisible="False"/>
+            </Grid>
+            <Button Grid.Row="1" Grid.Column="1" Content="@" Padding="0" Foreground="{StaticResource Mint}" Click="Mention"
+                    ToolTip="Address the host directly" AutomationProperties.Name="Address the host"/>
+            <Button Grid.Row="1" Grid.Column="2" Content="Send" Padding="2,0" x:Name="FloatSend" Style="{StaticResource Gold}" Click="SendClick"/>
+          </Grid>
+        </Grid>
+        <TextBlock Margin="12,16" x:Name="ChatEmpty" TextWrapping="Wrap" Foreground="{StaticResource Soft}"
                    Text="Chat with listeners. The hosts follow the conversation. Use @ for a direct question or song request."/>
-        <ScrollViewer Grid.Row="1" x:Name="Conversation" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <ScrollViewer x:Name="Conversation" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <ItemsControl x:Name="Messages" AutomationProperties.Name="Studio chat messages">
             <ItemsControl.ItemTemplate>
               <DataTemplate>
@@ -59,7 +70,7 @@
         </ScrollViewer>
       </Grid>
     </Border>
-    <Viewbox x:Name="Case" Grid.Column="1" Stretch="Fill">
+    <Viewbox x:Name="Case" Stretch="Fill">
   <Border x:Name="Chassis" Width="570" Height="386" UseLayoutRounding="False" Background="{StaticResource Steel}" BorderBrush="{StaticResource Ink}" BorderThickness="2" Padding="1">
     <Border BorderThickness="1,1,1,1" BorderBrush="{StaticResource Ridge}" Padding="11,0,11,9">
       <StackPanel>
@@ -75,6 +86,11 @@
             <Border BorderBrush="{StaticResource Ridge}" BorderThickness="0,0,0,1" Height="3" Background="{StaticResource Panel}"/>
           </StackPanel>
           <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+            <StackPanel x:Name="Audience" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,9,0"
+                        ToolTip="Active listeners on the PC and web players">
+              <Path Fill="{StaticResource Mint}" Data="M10 2 A4 4 0 1 1 9.99 2 M2 18 C2 9 18 9 18 18 Z M16 4 A3 3 0 1 1 16 10 A6 6 0 0 0 16 4 M18 12 Q24 12 24 17 L20 17 Q20 14 18 12" Stretch="Uniform" Width="23" Height="20"/>
+              <TextBlock x:Name="ListenerCount" VerticalAlignment="Center" FontWeight="SemiBold" Margin="5,0,0,0"/>
+            </StackPanel>
             <Button Style="{StaticResource Small}" x:Name="OptionsButton" Click="OptionsClick" ToolTip="Settings  (Ctrl+,)" AutomationProperties.Name="Settings">
               <Path Data="M19,3 A7,7 0 0 0 10,12 L2,20 A2.1,2.1 0 1 0 5,23 L13,15 A7,7 0 0 0 22,6 L18,10 L15,9 L14,7 Z" Fill="{StaticResource Text}" Width="18" Height="18" Stretch="Uniform"/>
             </Button>
@@ -164,7 +180,7 @@
           </Grid>
         </Border>
         <Grid Margin="0,6,0,0" Height="42">
-          <Grid.ColumnDefinitions><ColumnDefinition Width="48"/><ColumnDefinition Width="98"/><ColumnDefinition/><ColumnDefinition Width="48"/><ColumnDefinition Width="80"/></Grid.ColumnDefinitions>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="48"/><ColumnDefinition Width="72"/><ColumnDefinition/><ColumnDefinition Width="48"/><ColumnDefinition Width="67"/></Grid.ColumnDefinitions>
           <Button x:Name="ChatButton" Style="{StaticResource Control}" Width="44" Height="42" HorizontalAlignment="Left" Click="ToggleChat"
                   ToolTip="Studio chat  (C)" AutomationProperties.Name="Studio chat">
             <Path Data="{StaticResource ChatGlyph}" Fill="{StaticResource Ink}"/>
@@ -181,7 +197,7 @@
           </Grid>
           <Button Grid.Column="3" x:Name="AddressHost" Content="@" FontSize="19" Height="42" Width="44" Padding="0" Foreground="{StaticResource Mint}"
                   Click="Mention" ToolTip="Address the host directly. Everyone can read your message." AutomationProperties.Name="Address the host"/>
-          <Button Grid.Column="4" Style="{StaticResource Gold}" x:Name="SendNote" Width="80" Padding="3,0" Height="42"
+          <Button Grid.Column="4" Style="{StaticResource Gold}" x:Name="SendNote" Width="67" Padding="3,0" Height="42"
                   Content="Send" AutomationProperties.Name="Send message" Click="SendClick"/>
         </Grid>
         <Border x:Name="OnAirPost" Visibility="Collapsed" Margin="0,6,0,0" Background="{StaticResource LCD}" BorderBrush="{StaticResource Mint}" BorderThickness="3,0,0,0" Padding="10,6">
@@ -194,6 +210,6 @@
     </Border>
   </Border>
     </Viewbox>
-    <local:PlaylistPanel x:Name="Playlist" Grid.Column="2" Width="320" Visibility="Collapsed"/>
+    <local:PlaylistPanel x:Name="Playlist"/>
   </Grid>
 </Window>

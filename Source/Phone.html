@@ -58,6 +58,9 @@ header::after {
 }
 .row { justify-content: space-between; font-size: 14px; flex-wrap: wrap }
 #status { color: var(--mint); font-weight: 650 }
+#listeners { color: var(--phosphor); white-space: nowrap; font-variant-numeric: tabular-nums }
+.display { container-type: inline-size }
+@container (max-width: 359px) { .rate { display: none } }
 h1 { font-size: clamp(22px, 6.2vw, 28px); line-height: 1.14; margin: 12px 0 4px; color: var(--mint); overflow-wrap: anywhere; text-wrap: balance }
 #style { color: var(--amber); font-size: 15px; font-weight: 600; overflow-wrap: anywhere }
 .time { margin: 16px 0 12px; align-items: end; font: 16px var(--digits); flex-wrap: nowrap }
@@ -117,7 +120,7 @@ dialog {
 }
 dialog::backdrop { background: var(--ink); opacity: .85 }
 #program { height: 100%; display: flex; flex-direction: column }
-#studio { margin-top: var(--gap); display: grid; grid-template-columns: clamp(64px, 22%, 94px) minmax(0,1fr) 44px auto; gap: 8px }
+#studio { margin-top: var(--gap); display: grid; grid-template-columns: clamp(56px, 16%, 72px) minmax(0,1fr) 44px auto; gap: 8px }
 #studio input {
     min-width: 0; background: var(--ink); color: var(--text); border: 1px solid var(--ridge);
     min-height: 44px; padding: 0 8px; border-radius: 3px; font: 16px var(--face);
@@ -246,11 +249,48 @@ input[type=search]::placeholder { color: var(--soft) }
 #chatLog .direct { color: var(--amber); margin-left: 8px }
 #chatLog .response strong { color: var(--amber); margin-right: 8px }
 #chatLog small { color: var(--phosphor); font-size: 14px }
-#chatFoot { background: var(--panel); border-top: 1px solid var(--ridge); padding: 8px 12px 12px }
-#chatFoot > p { color: var(--soft); font-size: 13px; margin: 0; line-height: 1.4 }
-#chatFoot #studio { margin-top: 8px; grid-template-columns: minmax(0,1fr) 44px auto }
-#chatFoot #listenerName { grid-column: 1/-1 }
-#chatFoot #note { grid-column: 1 }
+#chatFoot {
+    background: var(--panel); border-top: 1px solid var(--ridge); padding: 8px 12px 12px;
+    display: grid; grid-template-columns: 76px minmax(0,1fr) 44px auto; gap: 8px; align-items: center;
+}
+#chatFoot > p { grid-area: 1/2/2/5; color: var(--soft); font-size: 13px; margin: 0; line-height: 1.4 }
+#chatFoot #studio, #chatFoot #composer { display: contents }
+#chatFoot #listenerName { grid-area: 1/1 }
+#chatFoot #note { grid-area: 2/1/3/3 }
+#chatFoot #inbox { grid-column: 1/-1; margin: 0 }
+.side .bar .detach, .grip, .inIcon { display: none }
+.detach svg { stroke: currentColor; color: var(--mint); stroke-width: 1.7; stroke-linejoin: round; fill: none }
+@media (min-width: 768px) and (min-height: 541px) {
+    #receiver { width: 100%; align-items: flex-start }
+    #receiver > main { flex: 0 0 min(480px, 100% - 308px) }
+    #receiver:not(:has(.side[open])) > main { flex-basis: 480px }
+    #receiver > .side[open] {
+        flex: 0 1 var(--wide,348px); min-width: 290px; max-width: none;
+        height: var(--tall, var(--deck-height)); min-height: 300px;
+    }
+    .side .bar { gap: 4px; padding-inline: 8px 4px }
+    .side .bar .detach { display: flex }
+    .side h2 { font-size: 17px; gap: 4px }
+    #chatCount, #playlistStatus { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+    .grip { display: block; position: absolute; touch-action: none; user-select: none }
+    .grip.edge { inset: 0 0 0 auto; width: 6px; cursor: ew-resize }
+    #chat .grip.edge { inset-inline: 0 auto }
+    .grip.bottom { inset: auto 0 0; height: 7px; cursor: ns-resize }
+    .grip.corner {
+        right: 0; bottom: 0; width: 16px; height: 16px; cursor: nwse-resize;
+        background: linear-gradient(135deg, transparent 49%, var(--soft) 50% 56%, transparent 57% 69%, var(--soft) 70% 76%, transparent 77%);
+    }
+    #chat .grip.corner { right: auto; left: 0; transform: scaleX(-1); cursor: nesw-resize }
+}
+body.popout { display: block; padding: 0; min-height: 0 }
+.popout .side[open] {
+    display: flex; position: relative; inset: auto; margin: 0; width: 100%; height: 100dvh;
+    max-width: none; padding: 0; border: 0;
+}
+.popout .side .bar .detach { display: flex }
+.popout .grip, .popout .outIcon { display: none }
+.popout .inIcon { display: block }
+.popout #playlist .inIcon { transform: scaleX(-1); transform-origin: center }
 @media (max-width: 767px), (max-height: 540px) {
     #receiver > main { flex-basis: auto }
     .side[open] {
@@ -267,8 +307,9 @@ input[type=search]::placeholder { color: var(--soft) }
     header { gap: 8px }
 }
 @media (max-height: 540px) {
-    #chatFoot #studio { grid-template-columns: 22% minmax(0,1fr) 44px auto }
-    #chatFoot #listenerName, #chatFoot #note { grid-column: auto }
+    #receiver #chatFoot { grid-template-columns: 64px minmax(0,1fr) 44px auto; gap: 4px }
+    #receiver #chatFoot > p { grid-area: 1/1/2/5 }
+    #receiver #chatFoot #listenerName, #receiver #chatFoot #note { grid-area: auto }
 }
 #songs p { margin: 20px 16px; color: var(--soft); line-height: 1.5 }
 #songs h3 { font-size: 14px; color: var(--amber); margin: 12px 16px 4px; font-weight: 600 }
@@ -315,7 +356,7 @@ button[aria-busy="true"] { cursor: progress }
         <svg viewBox="0 0 20 20" aria-hidden="true"><path id="corners" d="M7 2H2V7 M13 2H18V7 M2 13V18H7 M18 13V18H13"/></svg>
       </button>
     </div>
-    <div class="row"><span id="status" role="status">Ready</span><span>192 kbps stereo</span></div>
+    <div class="row"><span id="status" role="status">Ready</span><span id="listeners" title="Active listeners on the PC and web players"></span><span class="rate">192 kbps stereo</span></div>
     <h1 id="title">Nightwave Radio</h1>
     <div id="style">Private radio</div>
     <div class="row time">
@@ -364,6 +405,9 @@ button[aria-busy="true"] { cursor: progress }
   <div class="bar">
     <h2 id="chatTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 3H22V17H10L5 21V17H2Z M6 8H18M6 12H15"/></svg>Studio chat</h2>
     <span id="chatCount"></span>
+    <button class="key detach" type="button" title="Detach chat" aria-label="Detach chat">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path class="outIcon" d="M10 5H4V20H19V14M12 12L21 3M13 3H21V11"/><path class="inIcon" d="M2 4H22V20H2Z M9 4V20 M19 12H12 M15 9L12 12L15 15"/></svg>
+    </button>
     <button class="key" type="button" id="closeChat" aria-label="Close chat" autofocus>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5L19 19M19 5L5 19" stroke="currentColor" stroke-width="2"/></svg>
     </button>
@@ -372,12 +416,15 @@ button[aria-busy="true"] { cursor: progress }
     <p id="chatEmpty">Loading chat…</p>
     <ol id="chatLog"></ol>
   </div>
-  <div id="chatFoot"><p>Everyone can read chat. Use @ for a direct question or song request.</p></div>
+  <div id="chatFoot"><p>Everyone can read chat. Use @ to ask the host.</p></div>
 </dialog>
 <dialog class="side" id="playlist" aria-labelledby="playlistTitle">
   <div class="bar">
     <h2 id="playlistTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 3H5V6H2Z M8 3H22V6H8Z M2 10H5V13H2Z M8 10H22V13H8Z M2 17H5V20H2Z M8 17H22V20H8Z"/></svg>Playlist</h2>
     <p id="playlistStatus" role="status">MP3 / 320 kbps</p>
+    <button class="key detach" type="button" title="Detach playlist" aria-label="Detach playlist">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path class="outIcon" d="M10 5H4V20H19V14M12 12L21 3M13 3H21V11"/><path class="inIcon" d="M2 4H22V20H2Z M9 4V20 M19 12H12 M15 9L12 12L15 15"/></svg>
+    </button>
     <button class="key" type="button" id="closePlaylist" aria-label="Close playlist" autofocus>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5L19 19M19 5L5 19" stroke="currentColor" stroke-width="2"/></svg>
     </button>
@@ -460,7 +507,9 @@ button[aria-busy="true"] { cursor: progress }
 <script src="Visuals.js"></script>
 <script>
 'use strict';
-const byId = id => document.getElementById(id);
+// Pop-outs share these exact controls, drafts and listeners with the original page.
+const panelNodes = new Map([...document.querySelectorAll('.side, .side [id], #composer [id], #composer')].map(el => [el.id, el]));
+const byId = id => document.getElementById(id) || panelNodes.get(id);
 const guest = document.body.hasAttribute('data-guest');
 if (guest) {
     for (const id of ['settings','nextSong']) {
@@ -825,7 +874,7 @@ function haltMeter() {
     scene?.stop();
 }
 function startMeter() {
-    if (!audible || !active || player.paused || motion.matches || document.hidden || options.open || (drawer.matches && (playlist.open || chat.open))) return haltMeter();
+    if (!audible || !active || player.paused || motion.matches || document.hidden || options.open || modalPanel()) return haltMeter();
     if (frame || audio?.state !== 'running') return;
     try {
         // Capture a read-only copy where supported. Keep the native stream
@@ -872,38 +921,59 @@ function paint(status) {
     byId('symbol').setAttribute('d',active ? 'M4 2H10V22H4Z M14 2H20V22H14Z' : 'M4 2L22 12L4 22Z');
     if (session) session.playbackState = active ? 'playing' : 'paused';
 }
+// "active" records listener intent. A network interruption leaves Pause available.
+// Reuse the normal station poll to reconnect. Never start another polling loop.
+let retryAt = 0, failures = 0, stalledAt = 0, connectedInstance;
+function releaseStream() {
+    attempt++;
+    clockTitle = undefined;
+    audible = false;
+    stalledAt = 0;
+    haltMeter();
+    // Abandon the HTTP request too. A paused media element can keep buffering.
+    player.pause();
+    player.removeAttribute('src');
+    player.load();
+}
 function stop(error = '') {
     if (!active) return;
     active = false;
+    retryAt = failures = 0;
     byId('post').hidden = true;
     clearInterval(clockTimer);
-    clockTitle = undefined;
-    attempt++;
-    audible = false;
-    haltMeter();
+    releaseStream();
     if (audio?.state === 'running') audio.suspend().catch(() => {});
-    player.pause();
-    // Abandon the HTTP request too. A paused media element can keep buffering.
-    player.removeAttribute('src');
-    player.load();
     paint(error ? 'Disconnected' : 'Paused');
     byId('notice').textContent = error;
 }
-async function play() {
+function reconnect() {
+    if (!active || retryAt) return;
+    retryAt = Date.now() + Math.min(16000,1000 * 2 ** Math.min(failures++,4));
+    releaseStream();
+    paint('Reconnecting…');
+}
+function play() {
     if (active) return;
-    const mine = ++attempt;
     active = true;
-    clockTitle = undefined;
     clockTimer = setInterval(localTime,100);
     byId('notice').textContent = '';
-    paint('Connecting…');
+    connect();
+}
+async function connect() {
+    const mine = ++attempt;
+    connectedInstance = state.instance;
+    stalledAt = Date.now();
+    retryAt = 0;
+    paint(failures ? 'Reconnecting…' : 'Connecting…');
     enableMeter();
-    player.src = 'live.mp3?t=' + Date.now();
+    player.src = 'live.mp3?t=' + Date.now() + (failures ? '&resume=1' : '');
     try {
         await player.play();
         if (mine === attempt) update();
-    } catch {
-        if (mine === attempt) stop(guest ? 'Station unavailable. Try Play again shortly.' : 'Check Nightwave on the PC and your Tailscale connection, then tap Play.');
+    } catch (err) {
+        if (mine !== attempt) return;
+        if (err.name === 'NotAllowedError') stop('Tap Play to resume audio in this browser.');
+        else reconnect();
     }
 }
 byId('toggle').onclick = () => active ? stop() : play();
@@ -922,7 +992,7 @@ function showRows(rows) {
     const signature = JSON.stringify(rows);
     if (!playlist.open || signature === lastRows) return;
     lastRows = signature;
-    const focus = document.activeElement?.dataset.id;
+    const focus = songs.ownerDocument.activeElement?.dataset.id;
     const scroll = songs.scrollTop;
     const body = document.createDocumentFragment();
     let section, list;
@@ -932,7 +1002,7 @@ function showRows(rows) {
         parent.append(el);
         return el;
     }
-    if (!rows.length) add(body,'p','Press Play to start the playlist.');
+    if (!rows.length) add(body,'p',active ? state.status || 'Preparing audio…' : 'Press Play to start the playlist.');
     for (const row of rows) {
         if (row.section !== section) {
             section = row.section;
@@ -944,7 +1014,7 @@ function showRows(rows) {
         const label = add(item,'div');
         add(label,'strong',row.title);
         const ready = row.status === 'Ready' && row.id;
-        add(label,'small',[row.genre, row.bpm + ' BPM', ready ? '' : row.status].filter(Boolean).join(' / '));
+        add(label,'small',[row.id ? '' : row.status, row.genre, row.bpm + ' BPM', ready || !row.id ? '' : row.status].filter(Boolean).join(' / '));
         add(item,'time',row.length ? time(row.length) : '');
         const btn = add(item,'button');
         btn.type = 'button';
@@ -965,6 +1035,108 @@ const drawer = matchMedia('(max-width: 767px), (max-height: 540px)');
 const both = matchMedia('(min-width: 1080px) and (min-height: 541px)');
 let chatVersion = 0, lastPanel, followChat = false;
 const panelButton = panel => byId(panel === chat ? 'openChat' : 'openPlaylist');
+const receiver = byId('receiver'), deck = receiver.querySelector('main'), popped = new Map();
+const localPanel = panel => panel.open && !popped.has(panel);
+const modalPanel = () => drawer.matches && (localPanel(chat) || localPanel(playlist));
+function sizePanels() {
+    receiver.style.setProperty('--deck-height', deck.getBoundingClientRect().height + 'px');
+}
+sizePanels();
+new ResizeObserver(sizePanels).observe(deck);
+function addGrips(panel) {
+    for (const axis of ['edge','bottom','corner']) {
+        const grip = document.createElement('div');
+        grip.className = 'grip ' + axis;
+        grip.title = 'Drag to resize';
+        panel.append(grip);
+        grip.onpointerdown = event => {
+            if (!event.isPrimary || event.button !== 0) return;
+            event.preventDefault();
+            grip.setPointerCapture(event.pointerId);
+            const start = panel.getBoundingClientRect();
+            const other = panel === chat ? playlist : chat;
+            const space = receiver.clientWidth - deck.offsetWidth - 8 - (localPanel(other) ? other.offsetWidth + 8 : 0);
+            const maxHeight = Math.max(300,innerHeight - 16);
+            grip.onpointermove = move => {
+                if (move.pointerId !== event.pointerId) return;
+                // The receiver is centred, so each outer edge moves by half the size change.
+                if (axis !== 'bottom') {
+                    const width = start.width + (panel === chat ? -2 : 2) * (move.clientX - event.clientX);
+                    panel.style.setProperty('--wide', Math.max(290,Math.min(space,width)) + 'px');
+                }
+                if (axis !== 'edge') {
+                    const height = start.height + (move.clientY - event.clientY) * (start.height >= deck.offsetHeight ? 2 : 1);
+                    panel.style.setProperty('--tall',Math.min(maxHeight,Math.max(300,height)) + 'px');
+                }
+            };
+            grip.onlostpointercapture = () => { grip.onpointermove = null; };
+        };
+        grip.ondblclick = () => {
+            panel.style.removeProperty('--wide');
+            panel.style.removeProperty('--tall');
+        };
+    }
+}
+function dockLabel(panel, floating) {
+    const control = panel.querySelector('.detach');
+    control.title = (floating ? 'Dock ' : 'Detach ') + panel.id;
+    control.setAttribute('aria-label',control.title);
+}
+function dock(panel, keepOpen = true, closing = false) {
+    const popup = popped.get(panel);
+    if (!popup) return;
+    popped.delete(panel);
+    const log = panel === chat ? chatScroll : songs;
+    const offset = log.scrollTop;
+    receiver.append(panel);
+    dockLabel(panel,false);
+    if (keepOpen) {
+        const other = panel === chat ? playlist : chat;
+        if (!both.matches && localPanel(other)) other.close();
+        lastPanel = panel;
+        if (drawer.matches) {
+            panel.close();
+            panel.showModal();
+        } else if (!panel.open) panel.show();
+    } else panel.close();
+    panelLayout(panel);
+    log.scrollTop = offset;
+    if (!closing) popup.close();
+    if (!keepOpen) panelButton(panel).focus();
+}
+function popOut(panel) {
+    if (popped.has(panel)) { dock(panel); return; }
+    if (drawer.matches) return;
+    const box = panel.getBoundingClientRect();
+    const width = Math.max(365,Math.round(box.width)), height = Math.max(500,Math.round(box.height));
+    const popup = window.open('', '_blank', 'popup,resizable=yes,width=' + width + ',height=' + height +
+        ',left=' + Math.round(screenX + box.left) + ',top=' + Math.round(screenY + box.top));
+    if (!popup) {
+        byId('notice').textContent = 'Allow pop-ups for Nightwave to detach a panel.';
+        return;
+    }
+    const log = panel === chat ? chatScroll : songs;
+    const offset = log.scrollTop;
+    popped.set(panel, popup);
+    const doc = popup.document;
+    doc.title = panel.querySelector('h2').textContent.trim() + ' — Nightwave';
+    doc.documentElement.lang = 'en';
+    doc.head.append(document.querySelector('meta[name=viewport]').cloneNode(true), document.querySelector('style').cloneNode(true));
+    doc.body.className = 'popout';
+    doc.body.append(panel);
+    if (!panel.open) panel.show();
+    dockLabel(panel,true);
+    log.scrollTop = offset;
+    popup.addEventListener('pagehide', () => dock(panel,true,true), {once:true});
+    doc.addEventListener('keydown', e => {
+        if (e.key === 'Escape') { e.preventDefault(); dock(panel,false); }
+    });
+    popup.focus();
+    if (panel === chat) note.focus({preventScroll:true});
+}
+window.addEventListener('pagehide', () => {
+    for (const panel of popped.keys()) dock(panel,false);
+});
 function showChat(s) {
     if (!chat.open || !s.chat) return;
     chatVersion = s.chatVersion;
@@ -1021,13 +1193,14 @@ function panelLayout(panel) {
         loading.textContent = 'Loading playlist…';
         songs.replaceChildren(loading);
     }
-    if (drawer.matches && (playlist.open || chat.open)) haltMeter();
+    if (modalPanel()) haltMeter();
     else startMeter();
 }
 function togglePanel(panel) {
+    if (popped.has(panel)) { dock(panel); return; }
     if (panel.open) { panel.close(); return; }
     const other = panel === chat ? playlist : chat;
-    if (!both.matches && other.open) other.close();
+    if (!both.matches && localPanel(other)) other.close();
     lastPanel = panel;
     if (drawer.matches) panel.showModal();
     else panel.show();
@@ -1036,8 +1209,12 @@ function togglePanel(panel) {
 }
 for (const panel of [chat,playlist]) {
     panelButton(panel).onclick = () => togglePanel(panel);
+    addGrips(panel);
+    panel.querySelector('.detach').onclick = () => popOut(panel);
     panel.addEventListener('close', () => {
-        if (!panel.open) panelLayout(panel);
+        if (panel.open) return;
+        if (popped.has(panel)) dock(panel,false);
+        else panelLayout(panel);
     });
     panel.addEventListener('click', e => {
         if (e.target !== panel || !drawer.matches) return;
@@ -1048,9 +1225,9 @@ for (const panel of [chat,playlist]) {
 byId('closeChat').onclick = () => chat.close();
 byId('closePlaylist').onclick = () => playlist.close();
 function fitPanels() {
-    if (!both.matches && chat.open && playlist.open) (lastPanel === chat ? playlist : chat).close();
+    if (!both.matches && localPanel(chat) && localPanel(playlist)) (lastPanel === chat ? playlist : chat).close();
     for (const panel of [chat,playlist]) {
-        if (!panel.open || panel.matches(':modal') === drawer.matches) continue;
+        if (!localPanel(panel) || panel.matches(':modal') === drawer.matches) continue;
         panel.close();
         if (drawer.matches) panel.showModal();
         else panel.show();
@@ -1062,8 +1239,8 @@ both.addEventListener('change',fitPanels);
 document.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || drawer.matches || options.open || stage.classList.contains('expanded')) return;
     const focused = event.target.closest('.side');
-    const panel = focused || (lastPanel?.open ? lastPanel : chat.open ? chat : playlist);
-    if (panel.open) { event.preventDefault(); panel.close(); panelButton(panel).focus(); }
+    const panel = focused || (lastPanel && localPanel(lastPanel) ? lastPanel : localPanel(chat) ? chat : playlist);
+    if (localPanel(panel)) { event.preventDefault(); panel.close(); panelButton(panel).focus(); }
 });
 download.onclick = () => saveSong(state.trackId,download);
 async function saveSong(id,button) {
@@ -1089,10 +1266,10 @@ async function saveSong(id,button) {
         if (!file.size || file.type !== 'audio/mpeg') throw new Error();
         const header = response.headers.get('Content-Disposition') || '';
         const name = header.match(/filename\*=UTF-8''([^;]+)/i);
-        const link = document.createElement('a');
+        const link = button.ownerDocument.createElement('a');
         link.download = name ? decodeURIComponent(name[1]) : 'Nightwave.mp3';
         link.href = URL.createObjectURL(file);
-        document.body.append(link);
+        button.ownerDocument.body.append(link);
         link.click();
         link.remove();
         setTimeout(() => URL.revokeObjectURL(link.href),15000);
@@ -1140,11 +1317,26 @@ byId('stationHold').onclick = async () => {
     } catch { byId('notice').textContent = 'Could not change station playback.'; }
     finally { control.disabled=false; }
 };
-player.onplaying = () => { if (active) { audible = true; paint('On air'); startMeter(); } };
-player.onwaiting = () => { if (active) { audible = false; haltMeter(); paint('Buffering…'); } };
-player.onpause = () => { if (player.paused) stop(); };
-player.onended = () => stop('Stream ended. Tap Play to reconnect.');
-player.onerror = () => { if (player.error) stop(guest ? 'Station unavailable. Try Play again shortly.' : 'Cannot reach the stream. Check the PC and Tailscale, then tap Play.'); };
+player.onplaying = () => {
+    if (!active || retryAt || player.paused) return;
+    audible = true;
+    failures = stalledAt = 0;
+    paint(state.stationPaused ? 'Station paused' : state.length ? 'On air' : state.status || 'Preparing audio');
+    startMeter();
+};
+player.onwaiting = () => {
+    if (!active || retryAt) return;
+    stalledAt ||= Date.now();
+    audible = false;
+    haltMeter();
+    paint('Buffering…');
+};
+player.onpause = () => {
+    if (player.paused && !retryAt && !player.ended && !player.error && player.hasAttribute('src')) stop();
+};
+player.onended = reconnect;
+player.onerror = () => { if (player.error) reconnect(); };
+window.addEventListener('online', () => { if (active) update(); });
 window.addEventListener('pagehide', () => stop());
 if (session) {
     session.setActionHandler('play', play);
@@ -1163,6 +1355,10 @@ async function update() {
         if (!response.ok) throw new Error();
         const s = await response.json();
         state = s;
+        const restarted = connectedInstance && s.instance && connectedInstance !== s.instance;
+        if (active && (restarted || (stalledAt && Date.now() - stalledAt > 16000))) reconnect();
+        if (active && retryAt && !s.stopped && !s.stationPaused && (restarted || Date.now() >= retryAt)) connect();
+        if (Number.isInteger(s.listeners)) byId('listeners').textContent = s.listeners + (s.listeners === 1 ? ' listener' : ' listeners');
         if (s.playlist) showRows(s.playlist);
         showChat(s);
         const message = active && s.studioPost;
@@ -1184,6 +1380,7 @@ async function update() {
         byId('detail').textContent = s.next ? [s.nextGenre,s.status].filter(Boolean).join(' / ') : '';
         byId('host').textContent = s.host ? s.host + (s.speaking ? ' on air' : '') : 'Off';
         if (s.stationPaused) paint('Station paused');
+        else if (active && retryAt) paint(s.stopped ? 'Waiting for station' : 'Reconnecting…');
         else if (active && !s.length) paint(s.status);
         else if (active && player.readyState >= 3) paint('On air');
         else if (!active && byId('status').textContent === 'Offline') paint('Ready');
@@ -1192,14 +1389,17 @@ async function update() {
             lastTitle = title;
         }
     } catch {
+        byId('listeners').textContent = '';
         if (!active) paint('Offline');
+        else if (retryAt) paint('Reconnecting…');
+        else if (stalledAt && Date.now() - stalledAt > 16000) reconnect();
         if (chat.open && !chatVersion) byId('chatEmpty').textContent = 'Chat unavailable. Reconnecting…';
         if (playlist.open && !lastRows) songs.querySelector('p').textContent = 'Playlist unavailable. Reconnecting…';
     } finally { pending = false; }
 }
 update();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) update(); });
-setInterval(() => { if (active || !document.hidden) update(); }, 2000);
+setInterval(() => { if (active || !document.hidden || popped.size) update(); }, 2000);
 </script>
 </body>
 </html>

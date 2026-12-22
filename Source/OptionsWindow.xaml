@@ -176,7 +176,7 @@
         <ScrollViewer x:Name="ModelsPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Margin="23,15,18,4">
           <StackPanel Margin="0,0,7,12">
             <TextBlock FontFamily="{StaticResource Face}" FontSize="18" FontWeight="SemiBold" Text="Model locations"/>
-            <TextBlock Foreground="{StaticResource Soft}" TextWrapping="Wrap" Margin="0,6,0,10" Text="Choose local executables you trust. ACE Music uses the loopback service on port 23765. Gemma and VoxCPM2 run on the CPU."/>
+            <TextBlock Foreground="{StaticResource Soft}" TextWrapping="Wrap" Margin="0,6,0,10" Text="ACE Music uses port 23765. Gemma uses CUDA when supported by llama.cpp and memory allows. VoxCPM2 runs on the CPU."/>
             <StackPanel x:Name="Fields"/>
             <TextBlock Margin="0,12,0,4" Foreground="{StaticResource Soft}" TextWrapping="Wrap" Text="Music generation requires ACE Music V1 Flash. If speech is unavailable, the station crossfades without a voice break."/>
             <StackPanel Orientation="Horizontal" Margin="0,4">
