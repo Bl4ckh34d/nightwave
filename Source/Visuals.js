@@ -5,7 +5,6 @@ class NightwaveVisuals {
         this.canvas = canvas;
         this.ctx = canvas.getContext('2d', {alpha:false});
         this.random = random;
-        this.motion = matchMedia('(prefers-reduced-motion: reduce)');
         this.time = 0;
         this.phase = 0;
         this.bass = this.mid = this.high = this.kick = 0;
@@ -75,10 +74,10 @@ class NightwaveVisuals {
     // locally on the WebView's animation frames, never queue up GPU draws.
     feed(bands,wave,tempo,position) {
         this.packet={bands,wave,tempo,position,at:performance.now()};
-        if (this.raf || this.motion.matches || document.hidden) return;
+        if (this.raf || document.hidden) return;
         const loop=now=>{
             const p=this.packet, age=Math.max(0,now-p.at);
-            if (document.hidden || this.motion.matches || age>260) { this.stop(); return; }
+            if (document.hidden || age>260) { this.stop(); return; }
             this.raf=requestAnimationFrame(loop);
             if (this.last && now-this.last<(this.scene>=24 ? 14 : 30)) return;
             this.frame(p.bands,p.wave,now,p.tempo,p.position+age*.001);
@@ -86,7 +85,7 @@ class NightwaveVisuals {
         this.raf=requestAnimationFrame(loop);
     }
     frame(bands,wave,now=performance.now(),tempo=120,position=NaN) {
-        if (document.hidden || this.motion.matches) { this.stop(); return; }
+        if (document.hidden) { this.stop(); return; }
         const dt = this.last ? Math.min(.15, Math.max(.001,(now-this.last)/1000)) : .041;
         this.last = now;
         this.playing = true;
@@ -136,7 +135,7 @@ class NightwaveVisuals {
     // Freeze just one outgoing frame. A CSS fade avoids drawing two
     // expensive scenes simultaneously during a change.
     dissolve() {
-        if (!this.playing || this.motion.matches || this.visible===undefined) return;
+        if (!this.playing || this.visible===undefined) return;
         const old=this.surface;
         const mix=document.createElement('canvas');
         mix.width=old.width; mix.height=old.height;
