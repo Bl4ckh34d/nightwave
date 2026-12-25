@@ -41,14 +41,14 @@ internal sealed class Replay(Func<long>? clock=null)
     internal Tune? Candidate(RecordingLibrary.Entry item,ProgramQueue queue,Settings options)
     {
         Load();
-        if (failed || !options.KeepMusic || item.Legacy || item.Stamp>Now-Gap || !options.Mixed && item.Vocals!=false ||
+        if (failed || !options.KeepMusic || item.Legacy || item.Stamp>Now-Gap || !options.Mixed && (item.Vocals!=false || item.HasVocals) ||
             item.Row is not { Bpm: >0 and <=300, Length: >= 20 and <=610 } row || !options.Genres.Contains(row.Genre)) return null;
         var stem=Path.GetFileNameWithoutExtension(item.Path);
         int cut=stem.LastIndexOf(" - ",StringComparison.Ordinal);
         if (cut<0 || !int.TryParse(stem[(cut+3)..],out int seed) ||
             queue.Now?.Track.Seed==seed || queue.Next?.Track.Seed==seed || queue.Second?.Track.Seed==seed ||
             played.TryGetValue(seed,out long last) && last>Now-Gap) return null;
-        return new Tune(row.Title,row.Genre,row.Bpm,"",row.Prompt??"",seed) { Vocals=item.Vocals==true, Lyrics=item.Lyrics };
+        return new Tune(row.Title,row.Genre,row.Bpm,"",row.Prompt??"",seed) { Vocals=item.HasVocals, Lyrics=item.Lyrics };
     }
 
     internal static async Task<float[]> Decode(string exe,RecordingLibrary.Entry entry,CancellationToken stop)
@@ -119,7 +119,9 @@ internal sealed partial class Radio
         if(reserve && (selected.LiveSet || queue.Next!=null)) return false;
         var files=archive.Available.Values.ToArray();
         Random.Shared.Shuffle(files);
-        foreach (var item in files)
+        // Prefer a complete lyric sheet or a known instrumental. Older
+        // vocal recordings can still cover a gap if nothing else fits.
+        foreach (var item in files.OrderBy(e=>e.HasVocals && string.IsNullOrWhiteSpace(e.Lyrics)))
         {
             if (replay.Candidate(item,queue,selected) is not { } track) continue;
             try

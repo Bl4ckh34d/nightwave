@@ -36,10 +36,11 @@
                 <TextBox x:Name="FloatName" MaxLength="32" AutomationProperties.Name="Chat name"/>
                 <TextBlock x:Name="FloatNameHint" Margin="9,0" Foreground="{StaticResource Soft}" Text="Name" VerticalAlignment="Center" IsHitTestVisible="False"/>
               </Grid>
-              <TextBlock Margin="9,0,0,0" Text="Visible to listeners" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{StaticResource Soft}" VerticalAlignment="Center"/>
+              <TextBlock x:Name="DraftStatus" Margin="9,0,0,0" Text="Visible to listeners" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{StaticResource Soft}" VerticalAlignment="Center"/>
             </DockPanel>
             <Grid Grid.Row="1">
-              <TextBox x:Name="FloatNote" MaxLength="240" AutomationProperties.Name="Chat or request"/>
+              <TextBox x:Name="FloatNote" AcceptsReturn="True" Height="Auto" MinHeight="34" MaxHeight="110" Padding="8,4"
+                       TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Chat or request"/>
               <TextBlock x:Name="FloatNoteHint" Margin="9,0" Foreground="{StaticResource Soft}" Text="Chat or request" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" IsHitTestVisible="False"/>
             </Grid>
             <Button Grid.Row="1" Grid.Column="1" Content="@" Padding="0" Foreground="{StaticResource Mint}" Click="Mention"
@@ -264,7 +265,7 @@
                        MouseEnter="PoolEnter" MouseLeave="PoolLeave" MouseLeftButtonDown="PoolClick" KeyDown="PoolKey"/>
           </Grid>
         </Border>
-        <Grid Margin="0,6,0,0" Height="42">
+        <Grid x:Name="ComposerRow" Margin="0,6,0,0" Height="42">
           <Grid.ColumnDefinitions><ColumnDefinition Width="48"/><ColumnDefinition Width="72"/><ColumnDefinition/><ColumnDefinition Width="48"/><ColumnDefinition Width="67"/></Grid.ColumnDefinitions>
           <Button x:Name="ChatButton" Style="{StaticResource Control}" Width="44" Height="42" HorizontalAlignment="Left" Click="ToggleChat"
                   ToolTip="Studio chat  (C)" AutomationProperties.Name="Studio chat">
@@ -275,8 +276,9 @@
             <TextBlock x:Name="NameHint" Margin="10,0" Foreground="{StaticResource Soft}" VerticalAlignment="Center"
                        IsHitTestVisible="False" Text="Name"/>
           </Grid>
-          <Grid Grid.Column="2" Margin="6,0" ToolTip="Everyone can read chat. Use @ for a direct request. Enter sends, Esc leaves the field.">
-            <TextBox x:Name="Note" MaxLength="240" Height="38" TextChanged="NoteChanged" AutomationProperties.Name="Song request or studio message"/>
+          <Grid Grid.Column="2" Margin="6,0">
+            <TextBox x:Name="Note" AcceptsReturn="True" TextWrapping="Wrap" Padding="8,3"
+                     VerticalScrollBarVisibility="Auto" Height="38" TextChanged="NoteChanged" AutomationProperties.Name="Song request or studio message"/>
             <TextBlock x:Name="NoteHint" Margin="10,0" Foreground="{StaticResource Soft}" VerticalAlignment="Center"
                        IsHitTestVisible="False" TextTrimming="CharacterEllipsis" Text="Request or message"/>
           </Grid>

@@ -69,35 +69,17 @@ internal sealed class Song
             throw new InvalidDataException("Expected ACE Music stereo PCM24 WAV");
 
         int available = (wave.Length - header) / stride;
-        int covered = (int)Math.Ceiling((available - .5) * tune.Bpm / (Hz * 60 * tune.BeatsPerBar));
-        // Respect a much earlier natural ending instead of looping for minutes.
-        if (tune.Bars - covered > 4) tune = tune with { Bars = Math.Max(tune.MinimumBars, covered) };
         int frames = tune.FramesForBars(tune.Bars);
-        int extra = tune.Bars - covered;
-        if (extra > 0 && extra > Math.Min(8, covered / 3))
-            throw new InvalidDataException("ACE ended too early to reach the minimum track length");
-        Array.Resize(ref wave, header + frames * stride);
-        if (extra > 0)
+        if (available < frames)
         {
-            // Repeat only whole bars inside the arrangement. Crossfade at the
-            // join and leave the original final phrase in place.
-            int join = tune.FramesForBars(covered * 2 / 3);
-            int shift = Math.Min(tune.FramesForBars(extra), frames - available);
-            int start = header + join * stride;
-            int bytes = shift * stride;
-            Buffer.BlockCopy(wave, start, wave, start + bytes, (available - join) * stride);
-            Buffer.BlockCopy(wave, start - bytes, wave, start, bytes);
-            int blend = Math.Min(Hz / 6, join - shift);
-            for (int f = 0; f < blend; f++)
-            {
-                double t = .5 - .5 * Math.Cos(Math.PI * f / (blend - 1));
-                int index = start - (blend - f) * stride;
-                for (int p = index; p < index + stride; p += 3)
-                    Set24(wave, p, Sample24(wave, p) * (1 - t) + Sample24(wave, p - bytes) * t);
-            }
-            available += shift;
+            // The range guides generation only. Keep the exact performance,
+            // including a partial last bar. The mixer counts complete bars
+            // from the original downbeat when scheduling the next transition.
+            int covered = (int)Math.Floor((available + .5) * tune.Bpm / (Hz * 60d * tune.BeatsPerBar));
+            tune = tune with { Bars = covered };
+            return;
         }
-        int audible = Math.Min(frames, available);
+        Array.Resize(ref wave, header + frames * stride);
         BinaryPrimitives.WriteInt32LittleEndian(wave.AsSpan(4), wave.Length - 8);
         BinaryPrimitives.WriteInt32LittleEndian(wave.AsSpan(40), frames * stride);
         // Preserve the last attack. If the generator is still loud, taper its release
@@ -106,7 +88,7 @@ internal sealed class Song
         for (int f = 0; f < fade; f++)
         {
             var gain = .5 + .5 * Math.Cos(Math.PI * f / (fade - 1));
-            int offset = header + (audible - fade + f) * stride;
+            int offset = header + (frames - fade + f) * stride;
             for (int i = offset; i < offset + stride; i += 3)
                 Set24(wave, i, Sample24(wave, i) * gain);
         }

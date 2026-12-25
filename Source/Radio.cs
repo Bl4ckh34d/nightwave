@@ -101,6 +101,8 @@ internal sealed partial class Radio
         return true;
     }
 
+    string[] Phrasing(string host)=>[..Bus.PreparedWords(host),..Inbox.Chat.RecentLines(host)];
+
     async Task Produce(CancellationToken ct)
     {
         used.Clear();
@@ -241,7 +243,7 @@ internal sealed partial class Radio
                 Status = "Reading request";
                 try
                 {
-                    idea = await Host.Interpret(note, selected.Host, selected.ExplicitBanter, ct, selected.Mixed, selected.Narrator ? Inbox.Mara : null, Inbox.Chat.Find(note)?.TypedBy(selected.Host),Inbox.Chat.BackgroundFor(note),selected.LiveSet);
+                    idea = await Host.Interpret(note, selected.Host, selected.ExplicitBanter, ct, selected.Mixed, selected.Narrator ? Inbox.Mara : null, Inbox.Chat.Find(note)?.TypedBy(selected.Host),Inbox.Chat.BackgroundFor(note),selected.LiveSet,Phrasing(selected.Host));
                     if (idea.Declined) { Inbox.Decline(note,idea.Reply); continue; }
                     if(!idea.Music && selected.Narrator && (selected.LiveSet || current?.Deck!=null))
                     {
@@ -408,8 +410,7 @@ internal sealed partial class Radio
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
             catch (Exception e)
             {
-                Fault = e is InvalidDataException && e.Message.StartsWith("ACE ended too early", StringComparison.Ordinal)
-                    ? "Short take, retrying" : e.Message.Contains("Hissyfilter") ? "Hissyfilter unavailable" : e.Message.Contains("1 GB") ? "Low disk space" : "ACE unavailable";
+                Fault = e.Message.Contains("Hissyfilter") ? "Hissyfilter unavailable" : e.Message.Contains("1 GB") ? "Low disk space" : "ACE unavailable";
                 Status = "Retry in 20s";
                 Paths.Log("Radio " + e);
                 job.Cancel();
@@ -442,7 +443,7 @@ internal sealed partial class Radio
         if (!onlyEmoji) nextText = nextReaction;
         try
         {
-            var reply = Host.TypeReply(room, host.Host, host.ExplicitBanter, job.Token, onlyEmoji, Inbox.Mara,cpuOnly);
+            var reply = Host.TypeReply(room, host.Host, host.ExplicitBanter, job.Token, onlyEmoji, Inbox.Mara,cpuOnly,onlyEmoji?null:Phrasing(host.Host));
             while (!reply.IsCompleted && Current()) await Task.WhenAny(reply, Task.Delay(250, job.Token));
             if (!reply.IsCompleted) job.Cancel();
             var plan = await reply;
@@ -498,9 +499,11 @@ internal sealed partial class Radio
             HostLine? script = audience!=null
                 ? await Host.Greet(audience,host.Host,host.ExplicitBanter,job.Token,cpuOnly)
                 : room.Focus!.Direct
-                ? await Host.DirectComment(room.Focus.Note,host.Host,host.ExplicitBanter,job.Token,cpuOnly,Inbox.Mara,room.Focus.TypedBy(host.Host),room.Focus.Background)
+                ? await Host.DirectComment(room.Focus.Note,host.Host,host.ExplicitBanter,job.Token,cpuOnly,Inbox.Mara,room.Focus.TypedBy(host.Host),room.Focus.Background,Phrasing(host.Host))
                 : await Host.Comment(room.Json!,host.Host,host.ExplicitBanter,job.Token,cpuOnly,
                     Inbox.Mara.Direction(room.Focus.Note,host.Host)+Host.ThreadPrompt(room.Focus.Background,host.Host),room.Focus.TypedBy(host.Host));
+            if(script!=null && audience==null && !room.Focus!.Direct &&
+                Host.Recycled(script.Text,Phrasing(host.Host),room.Focus.Note.Text)) script=null;
             if (script == null || !Current())
             {
                 if (script==null && audience!=null && Current()) Audience.Seen(audience);
@@ -702,7 +705,7 @@ internal sealed partial class Radio
             // posts stay available for the next opportunity.
             var room = midSpeech.IsCompleted ? Inbox.Chat.Recent() : default;
             var audience = midSpeech.IsCompleted ? Audience.Peek() : null;
-            try { line = await Host.Write(now, then, host, banter, ct, room.Json, Inbox.Mara.Direction(room.Focus?.Note,host)+Host.ThreadPrompt(room.Focus?.Background,host)+Host.AnswerContext(room.Focus?.TypedBy(host)),audience); }
+            try { line = await Host.Write(now, then, host, banter, ct, room.Json, Inbox.Mara.Direction(room.Focus?.Note,host)+Host.ThreadPrompt(room.Focus?.Background,host)+Host.AnswerContext(room.Focus?.TypedBy(host)),audience,Phrasing(host)); }
             catch (Exception e) when (!ct.IsCancellationRequested && then.Listener == null)
             {
                 Paths.Log("Local script fallback " + e.Message);
@@ -719,7 +722,8 @@ internal sealed partial class Radio
                 fallback=true;
             }
             VoiceState = "Recording";
-            var data = await Host.Speak(line, host, banter, then, ct);
+            var data = await Host.Speak(line, host, banter, then, ct,
+                secondsLeft: () => Stopping || !Running || !Options.Narrator ? 0 : Bus.SecondsToBreak(now));
             if (!fallback && audience!=null) Audience.Seen(audience);
             ct.ThrowIfCancellationRequested();
             if (Options.KeepNarrator) _ = SaveVoice(then,data,host);

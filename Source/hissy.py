@@ -1,4 +1,4 @@
-"""ACE Music v1 Flash Hissyfilter, CPU inference at strength 1.0.
+"""ACE Music v1 Flash Hissyfilter, CPU inference at Nightwave's fixed strength.
 
 Nightwave's streaming adapter for the published network by mcnameface.
 https://huggingface.co/mcnameface/ACE-Music-v1-Flash-hissyfilter
@@ -55,7 +55,7 @@ def convolve(tensor, name, dilation=1, padding=0):
 
 
 @torch.inference_mode()
-def full_strength(stereo):
+def filter_stereo(stereo, strength):
     left, right = stereo.unbind(1)
     ms = torch.stack((left+right, left-right)) * .5
     spec = torch.stft(ms, 4096, 480, window=window, return_complex=True)
@@ -70,12 +70,15 @@ def full_strength(stereo):
         y = convolve(y.movedim(-1,1), key+'conv', (f,t), (f,t))
         x = x + convolve(fn.gelu(y), key+'mix')
     re, im = convolve(x, 'out', padding=1)[0].chunk(2)
-    # At strength 1.0 the predicted complex gain is applied without interpolation.
-    filtered = spec * (1 + torch.complex(re, im))
+    # Scale the model's magnitude and phase together, before the inverse STFT.
+    gain = 1 + torch.complex(re, im)
+    gain = torch.polar((gain.abs() + 1e-8).pow(strength), gain.angle() * strength)
+    filtered = spec * gain
     mid, side = torch.istft(filtered, 4096, 480, window=window, length=len(stereo))
     return torch.stack((mid+side, mid-side), 1)
 
 
+strength = float(sys.argv[1])
 while header := sys.stdin.buffer.read(4):
     frames, = struct.unpack('<I', header)
     if not 2048 < frames <= 480000:
@@ -83,6 +86,6 @@ while header := sys.stdin.buffer.read(4):
     data = bytearray(sys.stdin.buffer.read(frames*8))
     if len(data) != frames*8:
         raise EOFError('Truncated post-decoder audio')
-    result = full_strength(torch.frombuffer(data, dtype=torch.float32).view(-1, 2))
+    result = filter_stereo(torch.frombuffer(data, dtype=torch.float32).view(-1, 2), strength)
     sys.stdout.buffer.write(result.numpy().astype('<f4', copy=False).tobytes())
     sys.stdout.buffer.flush()

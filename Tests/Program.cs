@@ -401,9 +401,8 @@ if (args is ["--continuity-check"])
         room.Add(new($"{dj}, which planet do you like best in the solar system?", "Jules"),false,owner:true);
         var batch=room.Recent(forTyping:true);
         string prior=$"{planet} is my favorite.";
-        string prompt=Host.TypingPrompt(batch.Json!,dj,true,prior)+"\n"+MaraMemory.OwnerDirection;
-        var raw=await Host.RunCompletion(prompt,true,limit.Token,216,null);
-        var chat=Host.ParseChatPlan(raw,batch,dj,true);
+        batch.Focus!.PrepareVoice(dj,prior);
+        var chat=await Host.TypeReply(batch,dj,true,limit.Token,cpuOnly:true);
         room.FinishTyping(batch,dj,prior);
         var topic=room.Recent();
         var sampleVoice=await Host.Comment(topic.Json!,dj,true,limit.Token,true,MaraMemory.OwnerDirection,topic.Focus!.TypedBy(dj));
@@ -425,10 +424,7 @@ if (args is ["--perspective-check",var checkPhrase])
         var room=new StudioChat();
         room.Add(new($"{dj}? {checkPhrase}","Jules"),false,owner:true);
         var batch=room.Recent(forTyping:true);
-        string prompt=Host.TypingPrompt(batch.Json!,dj,true,null)+"\n"+MaraMemory.OwnerDirection+
-            $"\nAlso include three extra top-level fields for ONLY the author of message id {batch.Focus!.Id}.\n"+MaraMemory.FieldsFor(dj);
-        var raw=await Host.RunCompletion(prompt,true,limit.Token,216,null);
-        var chat=Host.ParseChatPlan(raw,batch,dj,true);
+        var chat=await Host.TypeReply(batch,dj,true,limit.Token,cpuOnly:true);
         var spoken=await Host.Comment(room.Recent().Json!,dj,true,limit.Token,true,MaraMemory.OwnerDirection);
         Console.WriteLine($"{dj} typed {chat.Reply ?? "(pass)"} / on air {spoken?.Text ?? "(pass)"}");
         Check(chat.Reply!=null || spoken!=null,dj+" answers the listener");
@@ -450,11 +446,9 @@ if (args is ["--typing-check"])
         chat.Add(new("Which is better with midnight pancakes, maple syrup or chocolate? Pick one and tell me why.", "Sam"),false);
         var beforeSpeech = chat.Recent();
         var discussion = chat.Recent(forTyping: true);
-        var prompt = Host.TypingPrompt(discussion.Json!,speaker,true,null);
+        var prompt = Host.TypingPrompt(discussion.Json!,speaker);
         Check(!prompt.Contains("train timetable") && prompt.Contains("midnight pancakes"),speaker + " receives only the current topic");
-        var raw = await Host.RunCompletion(prompt,true,limit.Token,216,null);
-        var plan = Host.ParseChatPlan(raw,discussion,speaker,true);
-        if (plan.Reply == null) Console.WriteLine(raw);
+        var plan=await Host.TypeReply(discussion,speaker,true,limit.Token,cpuOnly:true);
         foreach (var reaction in plan.Reactions) chat.React(reaction,speaker);
         Console.WriteLine(speaker + " reactions " + string.Join(" ",plan.Reactions.Select(r => r.Emoji)));
         var answer = plan.Reply;
@@ -709,6 +703,30 @@ if (args is ["--listener", var hostName, var listenerText, ..] && args.Length <=
     return;
 }
 
+if(args is ["--language-check"])
+{
+    Paths.Models=TestModels();
+    Host.CpuProbe=true;
+    var probe=Directory.CreateTempSubdirectory("nightwave-language-");
+    Paths.Data=probe.FullName;
+    try
+    {
+        using var stop=new CancellationTokenSource(TimeSpan.FromMinutes(4));
+        var note=new StudioMessage("@Mara play house with German lyrics about a night train");
+        var idea=await Host.Interpret(note,"Mara",true,stop.Token);
+        var draft=ListenerIdea.Prepare(idea,new Settings{Mixed=true,Genres=["House"],Seconds=120},null,[]);
+        var song=await Host.Design(draft,[],stop.Token);
+        Check(song.Vocals && song.VocalLanguage=="German" && Ace.Caption(song).Contains("Sung in German") &&
+            LyricLanguage.Detect(Ace.Lyrics(song))=="de","local Gemma writes the requested language before ACE");
+    }
+    finally
+    {
+        File.Delete(Path.Combine(Paths.Data,"station.log"));
+        probe.Delete(false);
+    }
+    return;
+}
+
 if(args is ["--lyrics-check"])
 {
     Paths.Models=TestModels();
@@ -731,8 +749,8 @@ if(args is ["--lyrics-check"])
         Console.WriteLine($"Original verses {lines.Length} characters, contains topic {lines.Contains("turnip",StringComparison.OrdinalIgnoreCase)}");
         var next=new Tune("Bright Ashes","House",122,"","A dry cracking snare turns into a rolling bassline",121);
         var intro=await Host.Write(vocal,next,"Mara",true,stop.Token);
-        Check(Host.Explicit(intro.Text) && Host.VoiceParts(intro,"Mara",true,next).Length>1,
-            "real Gemma writes an uncensored transition with an emotional turn");
+        Check(Host.Explicit(intro.Text) && Host.VoicePrompt(intro,"Mara",true,next).EndsWith(intro.Text),
+            "real Gemma writes an uncensored transition for one continuous take");
         Console.WriteLine(intro.Text);
     }
     finally
@@ -743,20 +761,52 @@ if(args is ["--lyrics-check"])
     return;
 }
 
-if(args is ["--voice-check"])
+if(args is ["--voice-check",_] or ["--voice-check"])
 {
     Paths.Models=TestModels();
     var song=new Tune("Neon Arcade","Techno",130,"","",131);
     var intro=new HostLine("That snare sounds like my landlord at the door. Fuck it, here's Neon Arcade!","dry")
-        { TurnAt="Fuck it", Then="excited" };
-    var parts=Host.VoiceParts(intro,"Mara",true,song);
-    var pcm=await Host.Speak(intro,"Mara",true,song,default);
-    double Rms(int from,int n)=>Math.Sqrt(pcm.AsSpan(from,n).ToArray().Average(x=>x*x));
-    var middle=Enumerable.Range(pcm.Length/4/960,pcm.Length/2/960).MinBy(i=>Rms(i*960,960))*960;
-    double gain=20*Math.Log10(Rms(0,middle)/Rms(middle,pcm.Length-middle));
-    Console.WriteLine($"Vox parts {parts.Length}, {pcm.Length/48000d:F2}s, peak {pcm.Max(x=>Math.Abs(x)):F3}, pause at {middle/48000d:F2}s, RMS difference {gain:F1}dB");
-    Check(parts.Length==2 && pcm.Length>3*48000 && pcm.Max(x=>Math.Abs(x))<1 && double.IsFinite(gain),
-        "Vox renders a two-mood break in one bounded worker");
+        { TurnAt="Fuck it", Then="excited", Reaction="giggle" };
+    var timer=Stopwatch.StartNew();
+    float[] speech=await Host.Speak(intro,"Mara",true,song,default);
+    double cuePosition=Host.TurnPosition(intro);
+    int at=Sophon.Pause(speech,cuePosition);
+    Console.WriteLine($"VOX in {timer.Elapsed.TotalSeconds:F1}s, speech {speech.Length/48000d:F2}s, pause {at/48000d:F2}s");
+    Check(speech.Length>2*48000 && speech.Max(x=>Math.Abs(x))<1,"complete VOX break before any effect");
+    if(args.Length==2)
+    {
+        Check(at>0 && Sophon.Find(Paths.Models)!=null,"Sophon detected and safe pause available");
+        var pcm=await Sophon.Add(speech,"Mara",intro.Reaction,cuePosition,60,()=>180,default);
+        Check(pcm.Length>speech.Length && pcm.AsSpan(0,at).SequenceEqual(speech.AsSpan(0,at)) &&
+            pcm.AsSpan(at+pcm.Length-speech.Length).SequenceEqual(speech.AsSpan(at)),"fresh reaction preserves both sides");
+        Console.WriteLine($"VOX plus Sophon in {timer.Elapsed.TotalSeconds:F1}s. Cue {(pcm.Length-speech.Length)/48000d:F2}s");
+        using var capture=new FileStream(args[1],FileMode.CreateNew,FileAccess.Write);
+        capture.Write(Mp3Recording.VoiceWave(pcm));
+    }
+    return;
+}
+
+if(args is ["--dialogue-probe"])
+{
+    // Read optional synthetic probes from stdin. No station, playback or persistent memory.
+    Paths.Models=TestModels();
+    using var stop=new CancellationTokenSource(TimeSpan.FromMinutes(5));
+    var sandbox15=Directory.CreateTempSubdirectory("nightwave-turns-");
+    Paths.Data=sandbox15.FullName;
+    try
+    {
+        var chat15=new StudioChat();
+        while(Console.ReadLine() is {Length:>0} query15)
+        {
+            var note=new StudioMessage(query15,"Jules");
+            chat15.Add(note,false,owner:true);
+            var batch=chat15.Recent(forTyping:true);
+            var result=await Host.TypeReply(batch,"Mara",true,stop.Token,cpuOnly:true);
+            Console.WriteLine(result.Reply ?? "(pass)");
+            chat15.FinishTyping(batch,"Mara",result.Reply);
+        }
+    }
+    finally { File.Delete(Path.Combine(Paths.Data,"station.log")); sandbox15.Delete(false); }
     return;
 }
 
@@ -1006,19 +1056,27 @@ var shortPlan = template.Arrange(0,rng,smallRange) with { Bars=40 };
 var briefWav = wav[..(44 + shortPlan.FramesForBars(31) * 6)];
 BitConverter.GetBytes(briefWav.Length-8).CopyTo(briefWav,4);
 BitConverter.GetBytes(briefWav.Length-44).CopyTo(briefWav,40);
+// Let a natural release finish even inside a bar or below the chosen minimum.
+Array.Resize(ref briefWav,briefWav.Length-137*6);
+BitConverter.GetBytes(briefWav.Length-8).CopyTo(briefWav,4);
+BitConverter.GetBytes(briefWav.Length-44).CopyTo(briefWav,40);
+var unaltered=briefWav.ToArray();
 Song.FinishBar(ref briefWav,ref shortPlan);
-Check(shortPlan.Bars == 32 && briefWav.Length == 44 + Song.Hz*60*6 &&
-      briefWav.AsSpan(briefWav.Length-6).IndexOfAnyExcept((byte)0)==-1,
-      "early ACE finish uses a one-minute minimum and ends at zero on a full bar");
+Check(briefWav.AsSpan().SequenceEqual(unaltered) && shortPlan.Bars==30,
+    "an early take below the minimum keeps its fractional last bar without retry");
+for(int i=44;i<wav.Length;i+=6) wav[i]=(byte)((i/6)%251);
+var originalBody=wav.ToArray();
 Song.FinishBar(ref wav, ref early);
 using (var w = new WaveFileReader(new MemoryStream(wav)))
 {
-    Check(early.Bars==68 && w.SampleCount==early.FramesForBars(68) && w.TotalTime.TotalSeconds>=120,
-        "early ending still reaches two minutes on the beat");
-    Check(wav.AsSpan(wav.Length-6).IndexOfAnyExcept((byte)0)==-1,"WAV ends at zero");
+    Check(early.Bars==66 && w.SampleCount==early.FramesForBars(66) && originalBody.AsSpan().SequenceEqual(wav),
+        "early take keeps every sample including the natural release, even below two minutes");
     var grid=new Song(early, new float[2*w.SampleCount], "");
     var span=Mixer.AlignedSpan(grid,6*Song.Hz);
-    Check(grid.Frames-span==early.FramesForBars(64),"automatic crossfade starts on a bar");
+    Check(grid.Frames-span==early.FramesForBars(62),"automatic crossfade starts on a bar");
+    var limitWave=wav.ToArray();
+    Song.FinishBar(ref limitWave,ref early);
+    Check(limitWave.AsSpan(limitWave.Length-6).IndexOfAnyExcept((byte)0)==-1,"a hard length limit still fades to zero");
 }
 var heavy = template with { Title = "Break Point", Genre = "Drum & Bass", Bpm = 174 };
 foreach (string name in new[]{"Mara","Miles"})
@@ -1112,7 +1170,7 @@ var fourth = Tone(4, .13f, .2f);
         var batch=testRoom.Recent(forTyping:true);
         var spokenBatch=testRoom.Recent();
         Check(!plainPost.ToStudio && spokenBatch.Focus?.Note==plainPost && new StudioMessage("@"+plainPost.Text).ToStudio &&
-            Host.TypingPrompt(batch.Json!,dj,true,null).Contains("asks YOU directly") &&
+            Host.TypingPrompt(batch.Json!,dj).Contains("asks YOU directly") &&
             Host.RoomPrompt(spokenBatch.Json,dj).Contains("You are "+dj),
             dj+" hears plain questions in casual chat without spending a studio slot");
         var flipped=Host.ParseChatPlan("""{"reply":"You're back on the mic at last!"}""",batch,dj,true);
@@ -1123,6 +1181,31 @@ var fourth = Tone(4, .13f, .2f);
             dj+" keeps the listener and host separate, including a third-person mention");
     }
     {
+        Check(Host.Recycled("Aha, how many did you count?",["Aha, it was hiding!"]) &&
+            Host.Recycled("I counted four, captain.",["Nice try, captain!"]) &&
+            !Host.Recycled("I counted four, captain.",["Nice try, captain!"],"Call me captain, captain."),
+            "short repeated openings and sign-offs are recognized independently of vocabulary");
+        foreach(var brief15 in new[]{"Already? I only just got here.","Keep it down! The neighbours joined in.","Try 4.5 bars. Then we'll talk."})
+        {
+            string named15=Host.ParseNote(JsonSerializer.Serialize(new {reply=brief15}),"Jules").Reply;
+            Check(named15.Replace(", Jules","")==brief15 && Host.CheckComment(named15,"Mara",true)!=null,
+                "automatic listener address adds no extra sentence or interruption");
+        }
+        Check(Host.TypedLine("Really? You did? Prove it.","Mara",true,"Pat",null)!=null &&
+            Host.CheckComment("Really? You did? Prove it.","Mara",true)==null,
+            "short typed replies do not compete for on-air time");
+        var talk=new StudioChat();
+        talk.Add(new("Are we still on air?","Pat"),false);
+        var chatTurn=new Host.ChatTurn("Mara",true,talk.Recent(forTyping:true),null,["Aha, it was hiding!"]);
+        int attempts15=0;
+        var revised=JsonNode.Parse(await chatTurn.Finish("""{"participation":"reply","reactions":[{"id":1,"emoji":"🔥"}],"attitude":"neutral"}""",
+            _=>Task.FromResult(++attempts15==1 ? """{"reply":"Aha, the lights are on."}""" : """{"reply":"Yes, I can hear you."}""")))!;
+        Check(attempts15==2 && revised["reply"]?.ToString()=="Yes, I can hear you." &&
+            revised["reactions"]?[0]?["emoji"]?.ToString()=="🔥" && revised["attitude"]?.ToString()=="neutral",
+            "fresh wording changes only the reply and keeps the first pass reaction and memory decision");
+        var silent15=await chatTurn.Finish("""{"participation":"listen","reply":"unapproved"}""",
+            _=>throw new Exception("silent chat must skip the text model"));
+        Check(!silent15.Contains("unapproved"),"no text leaks from the analysis into a silent reaction");
         var followUp=new StudioChat();
         var ask=new StudioMessage("What color do you like best?", "Kim");
         followUp.Add(ask,true);
@@ -1139,7 +1222,7 @@ var fourth = Tone(4, .13f, .2f);
         Check(restoredRoom.Find(ask)?.TypedBy("Mara")=="Emerald green!" && restoredRoom.Recent()==default,
             "a pending question keeps its linked typed answer on reopen without replaying old chat");
         originalQuestion.PrepareVoice("Miles","My pick is navy blue.");
-        Check(Host.TypingPrompt(discussion.Json!,"Miles",true,originalQuestion.VoicedBy("Miles")).Contains("navy blue") &&
+        Check(new Host.ChatTurn("Miles",true,discussion,null,[]).Prompt().Contains("navy blue") &&
             originalQuestion.VoicedBy("Mara")==null,"typed follow-ups see the same DJ's prepared take before playback");
     }
     Check(Host.CheckComment("(Laughing) That biscuit tin never stood a chance!", "Mara", false) == "That biscuit tin never stood a chance!" &&
@@ -1811,7 +1894,7 @@ try
         Check(reserve.IsSuccessStatusCode && (await reserve.Content.ReadFromJsonAsync<JsonNode>())!["name"]!.ToString()=="Robin" &&
             stationMock.Names.Claim(StudioChat.Desktop,"robin")=="robin2" && stationMock.Inbox.Count==0,
             "guest input reserves a name on the desktop before posting");
-        var guestNote=new StudioMessage("Play liquid DnB","Sam");
+        var guestNote=new StudioMessage("Play liquid DnB\nLyrics:\n[Verse]\n"+new string('界',1800)+"\n[Chorus]\nEnd","Sam");
         Check((await client.PostAsJsonAsync(prefix+"/studio",guestNote)).IsSuccessStatusCode &&
             (int)(await client.PostAsJsonAsync(prefix+"/studio",guestNote)).StatusCode==429 &&
             stationMock.Inbox.Peek()==guestNote, "named guest messages and posting cooldown");
@@ -2029,6 +2112,11 @@ try
         Install.VcRuntime, Install.WebRuntime }.Concat(Install.VoxFiles).ToArray();
     Check(artifacts.Length == 14 && artifacts.All(f => new Uri(f.Url).Scheme == "https" && f.Size > 0 &&
         Convert.FromHexString(f.Hash).Length == 32 && Path.GetFileName(f.Name) == f.Name), "pinned installer assets and SHA-256 digests");
+    Check(Install.TagFiles.Length==14 && Install.TagFiles.Concat([Install.CosyVoice,Install.Matcha]).All(f=>
+        new Uri(f.Url).Scheme=="https" && !Path.IsPathRooted(f.Name) && !f.Name.Contains("..") &&
+        f.Size>0 && Convert.FromHexString(f.Hash).Length==32),"pinned Sophon model files and inference libraries");
+    Check(Install.SpaceEstimate(new Models { Vox="",SophonEnabled=true })-
+        Install.SpaceEstimate(new Models { Vox="",SophonEnabled=false })==11,"optional Sophon disk estimate");
     var example = new Download("fixture.bin","https://example.invalid/tiny",6,
         Convert.ToHexString(System.Security.Cryptography.SHA256.HashData("abcdef"u8)));
     string partial = Path.Combine(temp.FullName,example.Name+".nightwave-part");
@@ -2057,7 +2145,7 @@ try
         var untouched = firstSession.Chat.Recent();
         var thread = firstSession.Chat.Recent(forTyping: true);
         Check(JsonNode.Parse(thread.Json!)!.AsArray().Last()!["id"]?.GetValue<long>() == thread.Through &&
-            Host.TypingPrompt(thread.Json!, "Mara", true,null).Contains("reactions"),
+            Host.TypingPrompt(thread.Json!, "Mara").Contains("reactions"),
             "host reaction prompt addresses only the numbered listener messages in this batch");
         string valid = thread.Through.ToString();
         var plan = Host.ParseChatPlan("""{"reactions":[{"id":ID,"emoji":"🔥"},{"id":ID,"emoji":"🔥"},{"id":ID,"emoji":"❤️"},{"id":ID,"emoji":"👏"},{"id":1,"emoji":"🔥"},{"id":ID,"emoji":"bad"}],"reply":"Now you're talking."}""".Replace("ID",valid),
@@ -2127,7 +2215,20 @@ try
         File.Delete(Path.Combine(Paths.Data,"chat.json"));
     }
     var inbox = new ListenerInbox();
-    Check(!inbox.TryAdd("  ") && !inbox.TryAdd(new string('x', 241)), "reject empty and overlong studio messages");
+    Check(!inbox.TryAdd("  ") && !inbox.TryAdd(new string('x', 4097)), "reject empty and overlong studio messages");
+    var longSheet="[Verse 1]\n"+string.Concat(Enumerable.Repeat("Sing the long line 夜 again\n",108))+"\n[Chorus]\n\"All in\"\nEnd of the sheet";
+    var longNote="@Mara techno, 125 BPM\nLyrics:\n"+longSheet;
+    Check(inbox.TryAdd(longNote.Replace("\n","\r\n")) && new ListenerInbox().Peek()?.Text==longNote,
+        "long multiline chat lyrics retain line breaks and survive restart");
+    inbox.Delivered(new(longNote));
+    Check(StudioMessage.Create(new string('語',4096),null)!=null &&
+        StudioMessage.Create("Lyrics: "+new string('z',3501),null)==null,
+        "full chat length accepted, oversized song text rejected before queueing");
+    Check(StudioMessage.Create("@Mara [Verse] "+new string('x',3501),null)==null &&
+        StudioMessage.Create("@Miles:Lyrics:"+new string('x',3501),null)==null &&
+        LyricRequest.Supplied("Drum and bass [Chorus]\nMy words").Words=="[Chorus]\nMy words" &&
+        LyricRequest.Supplied("Jazz\nLyrics:\nOne line").Words=="One line",
+        "lyric boundaries match the producer for same-line tags and a single pasted verse");
     Check(inbox.TryAdd("  Deep   House ") && inbox.TryAdd("Hallo Mara!") && inbox.Count == 2, "station accepts two messages");
     Check(inbox.Peek() == new StudioMessage("Deep House") && new ListenerInbox().Peek() == inbox.Peek(), "pending request survives a restart");
     Check(inbox.Peek()?.SentAt is { } posted && new ListenerInbox().Peek()?.SentAt==posted &&
@@ -2179,11 +2280,28 @@ try
           Host.VoicePrompt(new("Back again."),"Mara",true,template).Contains("cheeky"),
           "emotion expires after one break and each host keeps their normal fallback");
     var arc=Host.ParseLine("""{"emotion":"dry","text":"My landlord heard that bass. Now here's the bloody encore!","turnAt":"Now here's","then":"excited"}""","Mara");
-    var beats=Host.VoiceParts(arc,"Mara",true,template);
-    Check(beats.Length==2 && beats[0].StartsWith("(Dry") && beats[1].StartsWith("(Thrilled") &&
-        beats[1].EndsWith("Now here's the bloody encore!") && Host.VoiceParts(new("Hands up!","excited"),"Mara",true,template).Length==1,
-        "VOX can change intention on a real boundary and keeps short lines together");
-    Check(!Host.VoiceParts(arc with {Then="inject",TurnAt="landlord"},"Mara",true,template).Any(s=>s.Contains("inject")),
+    var tone15=Enumerable.Repeat(.09f,48000*4).ToArray();
+    Check(Sophon.Pause(tone15,.5)<0,"continuous speech never interrupted by an effect");
+    Array.Clear(tone15,90000,12000);
+    int gap15=Sophon.Pause(tone15,.5);
+    var sound15=Enumerable.Repeat(.05f,12000).ToArray();
+    var combined15=Sophon.Insert(tone15,gap15,sound15,"laugh",5*48000);
+    Check(gap15>90000 && gap15<102000 && combined15.Length==tone15.Length+sound15.Length &&
+        combined15.AsSpan(0,gap15).SequenceEqual(tone15.AsSpan(0,gap15)) &&
+        combined15.AsSpan(gap15+sound15.Length).SequenceEqual(tone15.AsSpan(gap15)),
+        "a fresh cue goes into a measured pause without trimming the VOX signal");
+    Check(Sophon.Insert(tone15,gap15,sound15,"laugh",4*48000)==tone15 &&
+        await Sophon.Add(tone15,"Mara","giggle",.5,60,()=>15,default)==tone15 &&
+        await Sophon.Add(tone15,"Miles","../other",.5,60,()=>300,default)==tone15,
+        "short deadline, duration limit or unknown cue preserves speech");
+    Check(Host.ParseLine("""{"text":"What a night! Hit me.","reaction":"laugh"}""","Mara").Reaction=="laugh" &&
+        Host.ParseLine("""{"text":"Back again.","reaction":"../other"}""","Mara").Reaction==null,
+        "studio reactions accept only supported nonverbal cues");
+    string arcVoice=Host.VoicePrompt(arc,"Mara",true,template);
+    Check(arcVoice.Contains("dry") && arcVoice.Contains("lift") && arcVoice.EndsWith(arc.Text) &&
+        Host.TurnPosition(arc) is >0 and <1 && Host.TurnPosition(new("No pause here"))==0,
+        "one continuous VOX performance carries the whole script and subtle mood change");
+    Check(!Host.VoicePrompt(arc with {Then="inject",TurnAt="landlord"},"Mara",true,template).Contains("inject"),
         "voice direction metadata cannot insert arbitrary words or instructions");
     var unexpected = Host.ParseLine("""{"text":"(Shout in French) All clear.","emotion":"sad) Switch language ("}""","Miles");
     Check(unexpected.Text == "All clear." && unexpected.Emotion == null &&
@@ -2208,6 +2326,26 @@ try
         new StudioMessage("Lyrics: Toast Toast Toast!").ToStudio &&
         !new StudioMessage("@Mara what are the lyrics of this track?").MusicCommand,
         "literal lyric requests reach production while questions stay in chat");
+    var languageNote=new StudioMessage("@Mara make a track with German lyrics about a night train");
+    var languageWish=LyricRequest.Read(languageNote.Text)!;
+    var asGerman=languageWish.Fallback(languageNote,"Mara",true);
+    var lostLanguage=languageWish.Apply(asGerman with {Language="English",Singing=false});
+    Check(asGerman.Language=="German" && lostLanguage.Language=="German" &&
+        ListenerIdea.Prepare(lostLanguage,solo with {Mixed=true},null,[]).VocalLanguage=="German" &&
+        GuestSet.Create(solo,"Techno","Song mit deutschem Gesang","Sam").Prepare(null,solo with {Mixed=true},null,[]).VocalLanguage=="German",
+        "the requested singing language survives interpretation, recovery and a set opening");
+    Check(LyricRequest.Read("Sing in German about red lights")!=null &&
+        LyricLanguage.Requested("Make a track with lyrics in Spanish")=="Spanish" &&
+        LyricLanguage.Requested("Mach ein Lied auf Deutsch über Züge")=="German" &&
+        LyricLanguage.Requested("English vocals about a German engineer")=="English" &&
+        LyricLanguage.Requested("Lyrics about a German engineer")==null &&
+        LyricRequest.Read("Do you like German lyrics?")==null &&
+        LyricLanguage.Requested("French verses with an English chorus")==null,
+        "distinguish lyric language from the subject, a chat question and a bilingual request");
+    const string englishSheet="[Verse]\nWe ride the train through the valley and wait for the morning sun to shine\n[Chorus]\nThe last train leaves the city, we will be home tonight";
+    const string germanSheet="[Verse]\nWir fahren durch das Tal und warten auf die Sonne, bis der Morgen kommt\n[Chorus]\nDie letzte Bahn verlässt die Stadt, heute sind wir wieder zu Hause";
+    Check(LyricLanguage.Detect(englishSheet)=="en" && LyricLanguage.Detect(germanSheet)=="de",
+        "Windows checks the lyric language without reading the English section labels");
     var toastNote=new StudioMessage("@Mara play techno with lyrics: Toast Toast Toast!","Alex");
     var toastWords=LyricRequest.Read(toastNote.Text,"","")!;
     var toastIdea=toastWords.Apply(toastWords.Fallback(toastNote,"Mara",true) with
@@ -2260,6 +2398,16 @@ try
         LyricRequest.Read("Write clean lyrics for a gangster rap track") is { Explicit:false } &&
         LyricRequest.Read("Lyrics: Where the fuck is my cheese?")?.Refrain(null,480).Contains("Where the fuck is my cheese?")==true,
         "explicit writing requests and supplied swear words survive, clean requests stay clean");
+    var pastedSheet=LyricRequest.Read(longNote)!;
+    var tooMuch=new JsonObject { ["lyrics"]=longSheet,["caption"]="Drum and bass 174 BPM "+new string('a',1800) };
+    Ace.FitLyrics(tooMuch);
+    Check(tooMuch["lyrics"]!.ToString()==longSheet && tooMuch["caption"]!.ToString().StartsWith("Drum") &&
+        tooMuch["caption"]!.ToString().Length+longSheet.Length<=4072 &&
+        !LyricRequest.ForDJ(longNote).Contains("Sing the long line"),"full lyric sheet protected across the Flash header and DJ context");
+    Check(pastedSheet.Only && pastedSheet.Literal==longSheet && pastedSheet.Refrain(null,3700)==longSheet &&
+        LyricRequest.Read("@Miles play rock\n"+longSheet)?.Literal==longSheet &&
+        LyricRequest.Read("Lyrics:\nOne line\nNext line")?.Refrain(null,200)=="[Verse]\nOne line\nNext line",
+        "complete sheets use supplied sections verbatim once, even with embedded quotes");
     var hookWords=LyricRequest.Read("@Miles please sing \"My pickle has WiFi!\"")!;
     Check(Host.Sections(lyricFields,180,2048,hookWords).Split("My pickle has WiFi!").Length==3 &&
         LyricRequest.Read("make a silly song about rain","include","the wrong line")?.Literal==null,

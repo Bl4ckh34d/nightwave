@@ -33,7 +33,7 @@ internal static class Tempo
     internal static Tune Radio(Tune draft)
     {
         if(draft.Listener is not {Music:true} idea) return draft;
-        int bpm=Requested(idea.Context?.Text??idea.Theme);
+        int bpm=Requested(LyricRequest.ForDJ(idea.Context?.Text??idea.Theme));
         return bpm>0 ? Lock(draft.WithTempo(bpm),bpm) : draft;
     }
 

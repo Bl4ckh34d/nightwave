@@ -50,6 +50,16 @@ internal static class ConversationChecks
             !JsonSerializer.Serialize(chat.Read(false)).Contains("sentAt") &&
             !JsonSerializer.Serialize(first).Contains("sentAt"),"message dates are private to model context, never added to either player");
         chat.FinishTyping(chat.Recent(forTyping:true),"Mara","Saturn. Its rings look like vinyl.");
+        var phrasing=chat.RecentLines("Mara");
+        check(phrasing.Length==1 && !phrasing[0].Contains("visit") && chat.RecentLines("Miles").Length==0,
+            "phrase history belongs to one DJ and excludes all listener text");
+        check(Host.Recycled("These rings look like VINYL!",phrasing) &&
+            !Host.Recycled("These rings look like vinyl!",phrasing,"These rings look like vinyl!") &&
+            !Host.Recycled("Have you heard the new record?",phrasing),
+            "reuse checks disregard case and punctuation while preserving requested words");
+        check(Host.Recycled("It's a fantastical orchestra!",["Our fantastical orchestra."]) &&
+            !Host.Recycled("It's a fantastical premiere!",["Our fantastical orchestra."]),
+            "distinctive pair detection works without a vocabulary list");
         check(chat.Recent(forReactions:true).Last?.Id==1,
             "typing alone leaves a separate emoji opportunity");
         chat.FinishReactions(chat.Recent(forReactions:true));

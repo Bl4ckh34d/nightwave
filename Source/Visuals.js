@@ -14,6 +14,11 @@ class NightwaveVisuals {
         this.floor.fill(.32);
         this.history = new Uint8Array(31*64);
         this.strike = this.drive = this.shimmer = this.sinceTick = 0;
+        this.rush = this.glide = this.rushSpeed = this.glideSpeed = 0;
+        this.reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+        this.colorBeats = this.heat = this.flares = 0;
+        this.build = this.drop = this.burst = this.breakdown = this.tone = 0;
+        this.shortPower = this.barPower = this.longPower = this.triggerLock = this.analysisAge = 0;
         this.age = 8;
         this.offset = this.beat = this.snap = this.volume = this.pulse = 0;
         this.onset = -1;
@@ -165,9 +170,69 @@ class NightwaveVisuals {
         this.pulse=Math.max(this.kick,Math.exp(-6*(this.beat-Math.floor(this.beat)))*Math.min(1,this.volume+this.bass));
         this.phase+=dt*(.27+hz*.19+.36*this.volume+.43*this.bass+.79*this.kick);
         this.drive+=dt*(.19+.16*hz+.79*this.bass+1.6*this.kick);
+        this.analyzeSection(dt,hz,lowNow,amp,bright);
+        this.advanceFlight(dt,hz,lowNow,amp);
         this.shimmer+=dt*(.3+.85*this.high+1.7*this.snap+.38*this.strike);
+        // Keep a continuous phrase clock through seeks and tempo changes.
+        // A sustained change of instrumentation shifts the light between accents.
+        if (!this.reducedMotion.matches) {
+            this.colorBeats+=dt*hz;
+            this.heat+=(this.bass-this.high-.26*this.mid-this.heat)*(1-Math.exp(-dt*2.2));
+            const light=Math.min(1,.51*this.snap+.53*this.strike+.43*this.pulse);
+            this.flares+=(light-this.flares)*(1-Math.exp(-dt*(light>this.flares?19:5)));
+        }
         this.time+=dt;
         this.draw();
+    }
+    // Compare a short accent with the surrounding bars. The same kick can
+    // launch a new scene after a break and leave a steady groove alone.
+    analyzeSection(dt,hz,low,amp,bright) {
+        const clip=x=>Math.min(1,Math.max(0,x));
+        const follow=(from,to,rate)=>from+(to-from)*(1-Math.exp(-dt*rate));
+        const power=.46*amp+.34*low+.12*this.mid+.08*bright;
+        if (this.analysisAge===0) this.shortPower=this.barPower=this.longPower=power;
+        this.analysisAge+=dt;
+        this.shortPower=follow(this.shortPower,power,18);
+        this.barPower=follow(this.barPower,power,hz*.56);
+        this.longPower=follow(this.longPower,power,hz*.079);
+        const quiet=clip((.46-this.barPower)*3.2+1.32*(this.longPower-this.barPower));
+        const brightness=clip(.47+1.1*(bright-low)+.31*(this.snap-this.kick));
+        const lift=clip(3.9*(this.barPower-this.longPower)+
+            .75*bright+.51*this.snap+.28*this.strike-.57*low-.085);
+        this.triggerLock=Math.max(0,this.triggerLock-dt*hz);
+        const rise=this.shortPower-Math.max(this.barPower,this.longPower*.87);
+        const hit=this.analysisAge>2 && !this.triggerLock && this.shortPower>.51 &&
+            rise>.146 && low>.38 && (this.kick>.22 || rise>.235);
+        if(hit) this.triggerLock=8;
+        const still=this.reducedMotion.matches;
+        // Ease the leading edge so a large drop can move geometry without teleporting it.
+        this.burst=still ? 0 : hit ? clip(.48+rise*2) : this.burst*Math.exp(-dt*1.87);
+        this.drop=still ? 0 : follow(this.drop,this.burst,38);
+        const rest=quiet*(1-clip(1.6*this.drop));
+        this.breakdown=follow(this.breakdown,still?0:rest,rest>this.breakdown?2.3:10);
+        this.tone=follow(this.tone,still?0:brightness,4.5);
+        this.build=follow(this.build,still?0:lift*(1-this.drop),this.drop>.36?10:1.85);
+    }
+    // Integrate distance, never multiply the playhead by a changing speed.
+    // Both cameras in a morph share the same two continuous flight paths.
+    advanceFlight(dt,hz,lowNow,amp) {
+        const pace=Math.min(1.38,Math.max(.64,Math.pow(hz*.5,.68)));
+        const load=.58*this.bass+.42*this.volume;
+        // Accents in quiet material should stay small. Let a real kick hit
+        // immediately, even when the low-frequency envelope is still rising.
+        const attack=Math.min(1,.77*lowNow+.56*amp);
+        const kick=attack*this.kick*this.kick;
+        const pulse=this.pulse*load;
+        const power=load*load;
+        const rush=Math.min(3.65,.115+pace*(1.64*power+.52*pulse+3.8*kick));
+        const glide=Math.min(2.48,.18+pace*(1.86*power+.32*load+.21*pulse+.48*kick));
+        const calm=this.reducedMotion.matches;
+        const before=this.rushSpeed, drift=this.glideSpeed;
+        const target=calm ? .18 : rush, cruise=calm ? .16 : glide;
+        this.rushSpeed+=(target-before)*(1-Math.exp(-dt*(target>before?51:12)));
+        this.glideSpeed+=(cruise-drift)*(1-Math.exp(-dt*(cruise>drift?9:4)));
+        this.rush+=dt*.5*(before+this.rushSpeed);
+        this.glide+=dt*.5*(drift+this.glideSpeed);
     }
     // Canvas fallback only. WebGL transforms two live scenes in its compositor.
     dissolve() {
@@ -214,7 +279,8 @@ class NightwaveVisuals {
         const level=i=>this.bands[Math.abs(i|0)%31]*.1;
         const wave=i=>this.wave[Math.abs(i|0)%96] || 0;
         const frac=x=>x-floor(x), rand=n=>frac(sin(n*13.143+14.22)*48319.8);
-        const hue=[169,31,323,157,199,272,183,336,198,9,169,35,212,26,272,351,182,194,152,163,323,195,24,146][id]+36*sin(clock*.079)+13*this.strike+7*this.snap;
+        const hue=[169,31,323,157,199,272,183,336,198,9,169,35,212,26,272,351,182,194,152,163,323,195,24,146][id]+
+            11.7*this.colorBeats+42*this.heat+26*this.flares;
         const col=(shift,light=60,a=1)=>'hsla('+(hue+shift)+',100%,'+light+'%,'+a+')';
         const point=(x,y,r,ink)=>{
             c.fillStyle=ink; c.beginPath(); c.arc(x,y,r,0,tau); c.fill();
@@ -336,7 +402,7 @@ class NightwaveVisuals {
                 return [x*(.96+z)*X,y];
             };
             for(let j=0;j<29;j++){
-                const depth=pow((j+frac(3*t))/28,2);
+                const depth=pow((j+frac(3*this.glide))/28,2);
                 trace(42,(_,i)=>terrain(i,depth),col(18-127*depth,57,.38+depth*.42),.005);
             }
             for(let i=0;i<43;i++) trace(30,u=>terrain(i,u*u),col(-92,58,.35),.004);
@@ -358,7 +424,7 @@ class NightwaveVisuals {
             const x=.43*sin(t*.7), y=.29*cos(t*.77);
             glow(x,y,.6,col(10,72,.28));
             for(let j=0;j<540;j++){
-                const a=rand(j)*tau+t*.15, z=frac(t*.34+rand(j+900)), r=2.4*z*z*z;
+                const a=rand(j)*tau+t*.15, z=frac(this.rush*.34+rand(j+900)), r=2.4*z*z*z;
                 const tail=r*(1.12+.19*b+.55*k)+.005;
                 c.beginPath(); c.moveTo(x+X*cos(a)*r,y+Y*sin(a)*r);
                 c.lineTo(x+X*cos(a+.012)*tail,y+Y*sin(a+.012)*tail);
@@ -368,7 +434,7 @@ class NightwaveVisuals {
         }
         case 5: { // Prism Tunnel: independently twisting wireframe portals.
             for(let j=0;j<36;j++){
-                const z=(j+frac(t*2))/36, a=t*.36+z*2.4+sin(t+z*6)*.46;
+                const z=(j+frac(this.rush*2))/36, a=t*.36+z*2.4+sin(t+z*6)*.46;
                 const radius=.045*pow(48,z)*(1+.1*b+.12*k);
                 trace(6,u=>[.37*sin(t+z*4)+radius*cos(a+tau*u),.25*cos(t*.7+z*4)+radius*sin(a+tau*u)],
                     col(z*142,55+z*17,.23+z*.62),.005+.006*z,j%4?0:.18);
@@ -427,6 +493,12 @@ class NightwaveVisuals {
             if (tile.width!==nx || tile.height!==ny) { tile.width=nx; tile.height=ny; this.pixels=null; }
             const tc=tile.getContext('2d');
             const pixels=this.pixels || (this.pixels=tc.createImageData(nx,ny));
+            // This scene writes pixels directly. Mix its three inks once per frame.
+            const ink=(offset)=>[0,120,240].map(channel=>{
+                const l=.5+.5*cos((hue+offset-channel)*PI/180);
+                return .04+.96*l*l;
+            });
+            const molten=ink(-9), rim=ink(48+37*this.flares), shadow=ink(-102);
             const blobs=Array.from({length:7},(_,j)=>[.79*sin(j*17+t*.51),.76*cos(j*33+t*.67),.033+.026*level(j*4)]);
             for(let y=0,p=0;y<ny;y++) for(let x=0;x<nx;x++){
                 let value=0;
@@ -435,9 +507,9 @@ class NightwaveVisuals {
                     value+=blob[2]/(.008+dx*dx+dy*dy);
                 }
                 const edge=1/(1+500*(value-.74)**2), v=Math.min(1,value), heat=Math.max(0,value-.75);
-                pixels.data[p++]=7+203*v*v+108*edge;
-                pixels.data[p++]=2+11*v+138*edge+86*heat;
-                pixels.data[p++]=20+82*sin(v*PI)**3+24*edge+28*heat;
+                const body=208*v*v, sheen=149*edge+76*heat, haze=88*sin(v*PI)**3;
+                for(let ch=0;ch<3;ch++)
+                    pixels.data[p++]=5+body*molten[ch]+sheen*rim[ch]+haze*shadow[ch]+24*heat;
                 pixels.data[p++]=255;
             }
             tc.putImageData(pixels,0,0);
@@ -581,7 +653,7 @@ class NightwaveVisuals {
                 const r=.13+u*u*2.55;
                 return [r*cos(a)+.21*sin(4*u+t),r*sin(a)*.38+.95-1.32*u+.076*level(28*u)];
             };
-            for(let i=0;i<38;i++) trace(96,u=>well((i+1-frac(t*1.46))/38,u*tau),col(i*2,59,.55),.005);
+            for(let i=0;i<38;i++) trace(96,u=>well((i+1-frac(this.rush*1.46))/38,u*tau),col(i*2,59,.55),.005);
             for(let i=0;i<56;i++) trace(56,u=>well(u,tau*i/56+u*2.7+t*.31),col(-66,57,.4),.004);
             glow(.2*sin(t),.8,.36+.1*k,col(18,52,.57)); break;
         }

@@ -1,6 +1,6 @@
 <Window x:Class="Nightwave.SetupWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:ClassModifier="internal" Title="Nightwave Setup" Style="{StaticResource Surface}"
- Width="556" Height="448" MinWidth="480" MinHeight="365" WindowStartupLocation="CenterScreen" ResizeMode="CanResize"
+ Width="556" Height="488" MinWidth="480" MinHeight="365" WindowStartupLocation="CenterScreen" ResizeMode="CanResize"
  WindowStyle="None" Closing="OnClosing">
   <WindowChrome.WindowChrome><WindowChrome CaptionHeight="0" ResizeBorderThickness="5" GlassFrameThickness="0" CornerRadius="0"/></WindowChrome.WindowChrome>
   <Border BorderBrush="{StaticResource Ridge}" BorderThickness="1" Background="{StaticResource Shell}" x:Name="SetupBoard">
@@ -27,11 +27,14 @@
           <TextBlock x:Name="Space" TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource Mint}"/>
           <TextBlock x:Name="Hardware" TextWrapping="Wrap" Margin="0,12,0,4" Text="Checking your graphics card…" Foreground="{StaticResource Amber}"/>
           <TextBlock x:Name="Components" TextWrapping="Wrap" Margin="0,8,0,0" Foreground="{StaticResource Text}"/>
+          <CheckBox x:Name="Effects" Content="Add Sophon sound effects for the hosts" Margin="0,8,0,0"
+                    Checked="Recheck" Unchecked="Recheck" Foreground="{StaticResource Text}"/>
           <TextBlock TextWrapping="Wrap" Margin="0,6,0,0" FontSize="13" Foreground="{StaticResource Soft}">
             Setup includes Python, PyTorch, CUDA libraries and FFmpeg. Windows may ask to install missing Microsoft Visual C++ and WebView2 runtimes. Your GPU driver stays unchanged. Review the
             <Hyperlink Click="License" Foreground="{StaticResource Mint}" Tag="ACE">ACE</Hyperlink>,
-            <Hyperlink Click="License" Foreground="{StaticResource Mint}" Tag="Gemma">Gemma</Hyperlink> and
-            <Hyperlink Click="License" Foreground="{StaticResource Mint}" Tag="Vox">VoxCPM2</Hyperlink> model terms before installing.
+            <Hyperlink Click="License" Foreground="{StaticResource Mint}" Tag="Gemma">Gemma</Hyperlink>,
+            <Hyperlink Click="License" Foreground="{StaticResource Mint}" Tag="Vox">VoxCPM2</Hyperlink> and
+            <Hyperlink Click="License" Foreground="{StaticResource Mint}" Tag="Sophon">Sophon</Hyperlink> model terms before installing.
           </TextBlock>
           <TextBlock x:Name="Status" TextWrapping="Wrap" Margin="0,12,0,4" Foreground="{StaticResource Mint}" AutomationProperties.LiveSetting="Polite"/>
         </StackPanel>

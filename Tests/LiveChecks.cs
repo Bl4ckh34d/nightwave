@@ -29,6 +29,7 @@ internal static class LiveChecks
 
     internal static async Task Levels(Action<bool,string> check)
     {
+        check(DecoderFeed.FilterStrength==1.5,"radio, sets and covers use Hissyfilter strength 1.5");
         const int hz=Song.Hz;
         var t=new Tune("Pulse","Techno",128,"","",1);
         var cover=t with {Listener=new("Techno","Blue beaches","Ok","Pilot"){ScoreGenre="Reggae"},SetKey="A minor"};
@@ -63,7 +64,7 @@ internal static class LiveChecks
             check(read==16*hz,"radio receives filtered decoder blocks while the next window renders");
             await radio.Accept(60*hz,true,Raw,default);
             byte[]? export=null;
-            var recorded=Song.FromWave(radio.Wave(),t with {Bars=32},(_,wav)=>export=wav);
+            var recorded=Song.FromWave(radio.Wave(),t with {Bars=32,Bounds=new SongRange(60,120)},(_,wav)=>export=wav);
             check(recorded.Frames==60*hz && read==60*hz && export?.Length==44+60*hz*6 &&
                 recorded.Pcm.All(float.IsFinite) && recorded.Pcm[240]>0 && Math.Abs(recorded.Pcm[240]+2*recorded.Pcm[241])<.00001f,
                 "streamed radio preserves full float headroom, stereo balance, bar length and the shared MP3 master");
@@ -174,10 +175,28 @@ internal static class LiveChecks
         using(var overlap=wallet.Open(id,tab))
         {
             overlap.Sent(true);
-            radio.Bus.Connect(ListenerNames.WebSession(tab,true),parallel);
+            // Same tab overlaps a request without the browser cookie and one with it.
+            radio.Bus.Connect(ListenerNames.WebSession(tab,true),parallel,id);
             var during=http.Roster();
-            check(during.Length==roster.Length && during.Single(row=>row.Reward!=null).Reward==ticket,
-                "a guest reconnect keeps one visible row and one usable reward");
+            check(during.Length==roster.Length && radio.Listeners==roster.Length &&
+                during.Single(row=>row.Reward!=null).Reward==ticket,
+                "a guest reconnect with a missing cookie keeps one row and one usable reward");
+            var view=await client.GetFromJsonAsync<JsonObject>(owner.Urls.Single()+"/state?audience=1");
+            check(view!["listeners"]!.GetValue<int>()==roster.Length &&
+                view["tunedIn"]!.AsArray().Count==roster.Length &&
+                view["rewards"]!.AsArray().Count(row=>row?["ticket"]!=null)==1,
+                "owner web roster, listener count and reward targets stay in sync through a mixed reconnect");
+            Action<byte[]> different=_=>{};
+            var otherBrowser=Guid.NewGuid();
+            using(var otherWallet=wallet.Open(otherBrowser,tab))
+            {
+                otherWallet.Sent(true);
+                radio.Bus.Connect(ListenerNames.WebSession(tab,true),different,otherBrowser);
+                check(http.Roster().Length==roster.Length && http.Roster().All(row=>row.Reward==null)
+                    && http.Reward(ticket)==null && wallet.Status(otherBrowser,tab).Balance==0,
+                    "a lease with conflicting cookies cannot be rewarded or link two wallets");
+                radio.Bus.Disconnect(different);
+            }
             radio.Bus.Disconnect(parallel);
         }
         async Task<int> Reward(bool privatePage)

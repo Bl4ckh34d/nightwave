@@ -329,7 +329,18 @@ def check_guest(browser):
     assert page.locator("#label").inner_text() == "Play"
     assert not page.locator("audio").get_attribute("src")
     assert posts == [{"name": "Sam", "text": "Hi Mara!"}]
-    assert [path for verb, path in requests if verb == "POST"] == ["studio"]
+    note=page.locator("#note")
+    sheet="@Mara play techno\nLyrics:\n[Verse]\n"+"Night line 語\n"*160+"[Chorus]\nFinal line"
+    initial_height=note.bounding_box()["height"]
+    note.fill("z"*4097)
+    assert page.locator("#submitNote").is_disabled() and len(note.input_value())==4097
+    note.fill(sheet)
+    assert note.bounding_box()["height"]>initial_height and note.evaluate("el=>el.scrollHeight>el.clientHeight")
+    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    page.locator("#submitNote").tap()
+    page.wait_for_function("document.querySelector('#note').value === ''")
+    assert posts[-1]=={"name":"Sam","text":sheet} and note.bounding_box()["height"]==initial_height
+    assert [path for verb, path in requests if verb == "POST"] == ["studio","studio"]
     assert not errors, errors
     page.close()
     print("PASS guest Play / Pause, disabled controls and named message on invite path")

@@ -46,47 +46,38 @@ def render(job):
         active = np.flatnonzero(np.abs(data) > .022*peak)
         return data[max(0,active[0]-4200):active[-1]+7500].copy()
 
-    # All turns share one Vox model and reference embedding. Trim only
-    # surplus silence at interior joins. Keep natural stress within each
-    # phrase and master the entire break once, never normalize each word.
-    parts = job.get("parts") or [job["text"]]
-    remaining = max_seconds*rate
-    takes = []
-    try:
-        for part in parts:
-            audio = take(part, remaining)
-            remaining -= len(audio)
-            takes.append(audio)
-        data = join_takes(takes)
-    except ValueError:
-        if len(parts) == 1:
-            raise
-        # A failed clause cannot leave a half-spoken transition on air.
-        data = take(job["text"], max_seconds*rate)
+    # A single target keeps the speaker and cadence continuous across sentences.
+    # Optional effects are placed only after the complete take has been checked.
+    data = take(job["text"], max_seconds*rate)
+    if bad_opening(data):
+        # Retry an invalid speech onset once without the style instruction.
+        neutral = job["text"].partition(") ")[2] if job["text"].startswith("(") else ""
+        data = take(neutral or job["text"], max_seconds*rate)
+        if bad_opening(data):
+            raise ValueError("Noisy speech onset")
     minimum = rate // 3 if max_seconds == 3 else rate
     if not minimum <= len(data) <= max_seconds*rate:
         raise ValueError("Empty or incomplete announcement")
     return finish(data)
 
-def join_takes(takes):
+def bad_opening(samples):
+    """Check sustained broadband noise before the first voiced syllable."""
     import numpy as np
-    if len(takes) == 1:
-        return takes[0]
-    levels = np.array([np.sqrt(np.mean(t*t)) for t in takes])
-    target = np.median(levels)
-    out = []
-    for i, (samples, level) in enumerate(zip(takes, levels)):
-        if len(samples) < 4800 or level < 1e-5:
-            raise ValueError("Incomplete speech clause")
-        # Only correct large level differences, at most 3 dB either way.
-        ratio = target / level
-        samples = samples * np.clip(ratio, .71, 1.41) if ratio < .79 or ratio > 1.26 else samples.copy()
-        if i:
-            samples[:240] *= np.sin(np.linspace(0, np.pi/2, 240))**2
-        if i+1 < len(takes):
-            samples[-480:] *= np.cos(np.linspace(0, np.pi/2, 480))**2
-        out.append(samples)
-    return np.concatenate(out)
+    # VOX can precede the first syllable with a short burst of static. Keep
+    # normal consonants and silence. Look for at least 140 ms of noisy audio.
+    if len(samples) < 24000:
+        return False
+    frames = samples[:19200].reshape(-1, 960)
+    power = abs(np.fft.rfft(frames * np.hanning(960))) ** 2
+    energy = power.sum(axis=1)
+    active = energy > max(.05, float(energy.max()) * .002)
+    high = power[:,100:].sum(axis=1) / (energy + 1e-12)
+    band = power[:,8:210] + 1e-12
+    flat = np.exp(np.log(band).mean(axis=1)) / band.mean(axis=1)
+    voiced = np.flatnonzero(active & (high < .23) & (flat < .18))
+    end = voiced[0] if len(voiced) else len(high)
+    return np.count_nonzero(active[:end] & ((high[:end] > .42) | (flat[:end] > .32))) >= 7
+
 
 def finish(data):
     """Reduce steady room noise from quiet frames while preserving consonants."""

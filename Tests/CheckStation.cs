@@ -63,6 +63,12 @@ internal static class CheckStation
         string extra=ListenerNames.WebSession("other",true);
         shared.Bus.Connect(extra,Reconnect,a);
         shared.Bus.Connect(publicTab,Guest,a);
+        shared.Bus.Connect(publicTab,Phone);
+        shared.Bus.Connect(extra,Laptop);
+        check(shared.Listeners==1 && shared.TunedIn().SequenceEqual(["Visitor"]),
+            "cookie-less retries on both guest tabs collapse into their one named browser");
+        shared.Bus.Disconnect(Phone);
+        shared.Bus.Disconnect(Laptop);
         shared.Bus.Connect("guest:else",Other,b);
         shared.Names.Claim("guest:else","Second");
         check(shared.Listeners==2 && shared.TunedIn().SequenceEqual(["Visitor","Second"]),
@@ -245,6 +251,12 @@ internal static class CheckStation
         var q=new ProgramQueue(first,null,null,false,false);
         check(replay.Candidate(entry,q,saved)?.Seed==912 && replay.Candidate(entry,q,options)==null &&
             replay.Candidate(entry,q,saved with { Genres=["Goa"] })==null,"only retained eligible genres can refill");
+        var unknownSinger=entry with { Row=past with {Prompt="Female lead vocal. Sung in French. Rolling bass."} };
+        check(replay.Candidate(unknownSinger,q,saved) is {Vocals:true,Lyrics:null} &&
+            replay.Candidate(entry with {Vocals=true},q,saved) is {Vocals:true,Lyrics:null} &&
+            replay.Candidate(entry with {Vocals=false},q,saved) is { Vocals:false } &&
+            replay.Candidate(unknownSinger with {Lyrics="[Verse]\nUn rayon de lune"},q,saved) is {Vocals:true,Lyrics:not null},
+            "replays recognize older singers and recover missing vocal flags from saved words");
         bus.Played.Enqueue((912,clock));
         replay.Record(bus);
         clock+=TimeSpan.FromMinutes(119).Ticks;
@@ -274,6 +286,12 @@ internal static class CheckStation
             var encoded=File.ReadAllBytes(songPath);
             check(encoded.AsSpan().IndexOf("USLT"u8)>=0 && encoded.AsSpan().IndexOf(System.Text.Encoding.UTF8.GetBytes(archived))>=0,
                 "the actual MP3 carries a standard UTF-8 lyrics frame alongside Nightwave metadata");
+            var id3Only=encoded.ToArray();
+            int offset=id3Only.AsSpan().IndexOf("\"Lyrics\":"u8);
+            id3Only[offset+1]=(byte)'X';
+            using(var standard=new MemoryStream(id3Only))
+                check(Mp3Recording.Inspect(standard,false)?.Lyrics==archived,
+                    "standard MP3 lyrics fill missing private text during archive loading");
             File.SetLastWriteTimeUtc(songPath,DateTime.UtcNow.AddHours(-3));
             var live=new Radio(saved);
             live.OpenArchive();

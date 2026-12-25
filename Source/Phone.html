@@ -232,11 +232,17 @@ dialog {
 dialog::backdrop { background: var(--ink); opacity: .85 }
 #program { height: 100%; display: flex; flex-direction: column }
 #studio { margin-top: var(--gap); display: grid; grid-template-columns: clamp(56px, 16%, 72px) minmax(0,1fr) 44px auto; gap: 8px }
-#studio input {
+#studio input, #studio textarea {
     min-width: 0; background: var(--ink); color: var(--text); border: 1px solid var(--field-edge);
     min-height: 44px; padding: 0 8px; border-radius: 3px; font: 16px var(--face);
 }
-#studio input::placeholder { color: var(--soft); font-size: 14px }
+#studio :is(input,textarea)::placeholder { color: var(--soft); font-size: 14px }
+#studio textarea {
+    resize: none; width: 100%; padding: 8px; line-height: 24px; align-self: center;
+    max-height: min(132px, 30dvh); scrollbar-color: var(--soft) var(--ink);
+}
+#studio > :is(input,button) { align-self: center }
+#chatLog p, #originalNote, #studioQueue li { white-space: pre-wrap }
 #studio input[aria-invalid="true"] { border-color: var(--amber) }
 #addressHost { padding: 0; color: var(--mint); font-size: 20px }
 #submitNote { padding: 0 12px; background: var(--amber); color: var(--ink) }
@@ -259,7 +265,7 @@ fieldset:disabled label { cursor: default; color: var(--soft); background: var(-
 .twins, .choices { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 0 8px }
 label { display: flex; align-items: center; gap: 8px; font-size: 15px; cursor: pointer; min-height: 44px; overflow-wrap: anywhere }
 input { accent-color: var(--mint) }
-input:focus-visible, select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
+input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
 input[type=checkbox],input[type=radio] { width: 18px; height: 18px; margin: 0; flex: none }
 .voice label, input[type=search], select {
     background: var(--ink); border: 1px solid var(--ridge); padding: 8px;
@@ -618,8 +624,9 @@ button[aria-busy="true"] { cursor: progress }
   <form id="studio">
     <input type="text" id="listenerName" aria-label="On-air name (optional)" placeholder="Name" title="Choose a name or leave blank for a numbered listener name"
            enterkeyhint="next" autocomplete="off" spellcheck="false" maxlength="32" aria-describedby="inbox">
-    <input type="text" id="note" aria-label="Song request or studio message" placeholder="Chat or request" title="Everyone in chat can read your message. It may be read on air."
-           enterkeyhint="send" autocomplete="off" maxlength="240" required>
+    <textarea id="note" rows="1" data-limit="4096" aria-label="Song request or studio message" placeholder="Chat or request"
+              title="Everyone in chat can read your message. Shift+Enter adds a line. Use 'Lyrics:' followed by up to 3,500 characters."
+              enterkeyhint="enter" autocomplete="off" aria-describedby="inbox" required></textarea>
     <button type="button" id="addressHost" title="Address the host directly" aria-label="Address the host">@</button>
     <button id="submitNote" type="submit" disabled>Send</button>
   </form>
@@ -1071,15 +1078,34 @@ async function reserveName() {
 }
 function inboxStatus() {
     byId('chatCount').textContent = queued ? queued + ' queued' : '';
-    submitNote.disabled = sending || !note.value.trim();
+    const length=note.value.length, limit=Number(note.dataset.limit);
+    const overflow=length>limit;
+    submitNote.disabled = sending || overflow || !note.value.trim();
+    note.setAttribute('aria-invalid',String(overflow));
+    if (length===0) note.style.height='';
     byId('addressHost').disabled = sending;
     inbox.textContent = noteError || (sending ? 'Sending…' : nameNotice || (queued >= 8 ? 'Requests full. Chat is still open.' :
         queued && !chat.open ? queued + ' queued for the studio' : ''));
+    if (overflow) inbox.textContent='Remove '+(length-limit)+' characters to fit the 4,096 limit.';
+    else if (!sending && !noteError && length>120) inbox.textContent=length+' / 4,096';
+}
+note.onkeydown = event => {
+    if(event.key==='Enter' && !event.isComposing && !event.shiftKey && !matchMedia('(pointer:coarse)').matches){
+        event.preventDefault();
+        if(!submitNote.disabled) note.form.requestSubmit();
+    }
+};
+function fitNote() {
+    const end=note.selectionEnd===note.value.length, y=note.scrollTop;
+    note.style.height='auto';
+    note.style.height=(note.scrollHeight+2)+'px';
+    note.scrollTop=end ? note.scrollHeight : y;
 }
 listenerName.onkeydown = event => {
     if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); note.focus(); }
 };
 listenerName.oninput = note.oninput = event => {
+    if(event.target===note) fitNote();
     nameNotice = '';
     if (event.target === listenerName) {
         restoreName = false;
@@ -1094,12 +1120,13 @@ listenerName.oninput = note.oninput = event => {
 byId('addressHost').onclick = () => {
     if (!/^[@/]/.test(note.value)) {
         const text = '@' + (state.host || 'DJ') + ' ' + note.value;
-        if (text.length > note.maxLength) {
+        if (text.length > Number(note.dataset.limit)) {
             noteError = "Shorten your message to make room for the host's name.";
             inboxStatus();
             return;
         }
         note.value = text;
+        fitNote();
         noteError = '';
         inboxStatus();
     }
@@ -1124,6 +1151,11 @@ byId('studio').onsubmit = async event => {
     inboxStatus();
     try {
         const result = await send('/studio',{text:note.value.trim(),name},sessionHeader);
+        if (result.status === 400) {
+            const details=await result.json().catch(()=>null);
+            noteError=details?.reason || 'Check the message and name, then try again.';
+            return;
+        }
         if (guest && result.status === 422) {
             note.value = '';
             noteError = '';

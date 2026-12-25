@@ -124,7 +124,9 @@ static class Review
                 var visitor=Guid.NewGuid();
                 radio.Names.Claim(lease,"Night Owl");
                 void Receiver(byte[] samples) { }
-                radio.Bus.Connect(lease,Receiver);
+                void Retry(byte[] samples) { }
+                radio.Bus.Connect(lease,Receiver,visitor);
+                radio.Bus.Connect(lease,Retry);
                 using var guestMeter=player.Rewards.Open(visitor,tab);
                 guestMeter.Sent(true);
                 player.ShowAudience();
@@ -183,6 +185,7 @@ static class Review
                 radio.Options=beforeRotation;
                 player.RefreshUI();
                 player.RefreshRotation();
+                radio.Bus.Disconnect(Retry);
                 radio.Bus.Disconnect(Receiver);
                 radio.Names.Release("fixture");
                 radio.Names.Release(StudioChat.Desktop);
@@ -452,6 +455,13 @@ static class Review
                     throw new Exception("Windows did not float independently");
                 Capture(chatWindow.Frame, Path.Combine(destination,"chat-window.png"));
                 Capture(listWindow.Frame, Path.Combine(destination,"playlist-window.png"));
+                var longDraft="Play techno\nLyrics:\n[Verse]\n"+string.Concat(Enumerable.Repeat("Long song line\n",150))+"[Chorus]\nFinal line";
+                player.FloatNote.Text=longDraft;
+                player.UpdateLayout();
+                chatWindow.UpdateLayout();
+                if(player.Note.Text.ReplaceLineEndings("\n")!=longDraft || player.Note.Height<=38 ||
+                    player.FloatNote.ExtentHeight<=player.FloatNote.ViewportHeight ||
+                    player.Note.ExtentHeight<=player.Note.ViewportHeight) throw new Exception("Multiline lyrics editor");
                 player.FloatNote.Text = "Updated draft";
                 if (player.Note.Text != "Updated draft" || !player.FloatSend.IsEnabled) throw new Exception("Two-way draft");
                 player.FloatSend.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

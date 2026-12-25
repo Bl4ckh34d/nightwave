@@ -46,6 +46,17 @@ internal record StudioMessage(string Text, string Name = "")
         }
     }
     public const int NameLimit = 32;
+    public const int TextLimit = 4096;
+    // WPF's CRLF and a browser textarea's LF count as the same line break.
+    internal static string? LengthError(string? text)
+    {
+        if(text==null) return null;
+        if(text.Length>2*TextLimit) return "Chat messages can have up to 4,096 characters.";
+        var body=text.ReplaceLineEndings("\n");
+        if(body.Length>TextLimit) return "Chat messages can have up to 4,096 characters.";
+        return LyricRequest.Supplied(Host.ForHost(body)).Words?.Length>LyricRequest.SheetLimit
+            ? "Use up to 3,500 characters of lyrics. ACE also needs room for the music description." : null;
+    }
     public const string NameHint = "Use a name or nickname with letters, numbers, spaces, dots, underscores, apostrophes or hyphens.";
     public static bool ValidName(string? name) => name is null || (name.Length <= NameLimit &&
         (name.Trim(' ').Length == 0 || (name.Any(char.IsLetterOrDigit) &&
@@ -53,10 +64,10 @@ internal record StudioMessage(string Text, string Name = "")
 
     public static StudioMessage? Create(string? text, string? name)
     {
-        if (string.IsNullOrWhiteSpace(text) || text.Length > 240 || !ValidName(name)) return null;
-        string message = Regex.Replace(text.Trim(), @"\s+", " ");
+        if (string.IsNullOrWhiteSpace(text) || LengthError(text)!=null || !ValidName(name)) return null;
+        string message = Regex.Replace(text.Trim().ReplaceLineEndings("\n"), @"[^\S\n]+", " ");
         string sender = Regex.Replace(name?.Trim() ?? "", " +", " ").Normalize();
-        return message.Any(char.IsControl) ? null : new(message, sender);
+        return message.Any(c=>c!='\n' && char.IsControl(c)) ? null : new(message, sender);
     }
 }
 
@@ -97,6 +108,7 @@ internal sealed partial class StudioChat(Func<long>? clock = null, Func<double>?
         internal Dictionary<string,HashSet<string>>? Votes;
         internal bool Direct => direct;
         internal bool FromHost => transition || chatTo != null;
+        internal string[] HostLines(string presenter)=>chat.RecentLines(presenter);
         internal bool StationOwner { get; init; }
         internal long ReadyAt { get; private set; }
         // Draw once per arrival, never on each scheduler poll.
@@ -624,6 +636,7 @@ internal record ListenerIdea(string Genre, string Theme, string Reply, string Na
     public string? Emotion { get; init; }
     internal string? TurnAt { get; init; }
     internal string? Then { get; init; }
+    public string? Reaction { get; init; }
     public bool? Singing { get; init; }
     public string Language { get; init; } = "";
     public string Voice { get; init; } = "";

@@ -55,6 +55,7 @@ public partial class Player : Window
         FloatName.LostKeyboardFocus += (_,_) => CompleteName();
         FloatNote.SetBinding(TextBox.TextProperty, new Binding(nameof(TextBox.Text))
             { Source = Note, Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
+        Note.ToolTip = FloatNote.ToolTip = "Everyone can read chat. Enter sends. Shift+Enter adds a line. Use 'Lyrics:' followed by up to 3,500 characters.";
         FloatName.SetBinding(TextBox.TextProperty, new Binding(nameof(TextBox.Text))
             { Source = ListenerName, Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
         LocationChanged += (_, _) => { CloseRotation(); FollowPanels(); };
@@ -141,7 +142,7 @@ public partial class Player : Window
         QueueScroll.Measure(available);
         double extra = post == null ? 0 : 2 + Math.Ceiling(OnAirName.DesiredSize.Height) + OnAirScroll.Height;
         if (waitingPosts.Length != 0) extra += Math.Min(QueueScroll.MaxHeight, Math.Ceiling(QueueScroll.DesiredSize.Height));
-        Chassis.Height = 386 + (extra <= 0 ? 0 : 20 + extra);
+        Chassis.Height = 386 + (ComposerRow.Height-42) + (extra <= 0 ? 0 : 20 + extra);
         Height = Chassis.Height * (compact ? .5 : 1);
         ArrangePanels();
     }
@@ -521,7 +522,7 @@ public partial class Player : Window
         if (!Note.Text.StartsWith('@') && !Note.Text.StartsWith('/'))
         {
             string addressed = "@" + name + " " + Note.Text;
-            if (addressed.Length > Note.MaxLength)
+            if (addressed.ReplaceLineEndings("\n").Length > StudioMessage.TextLimit)
             {
                 MessageBox.Show(this, "Shorten your message to make room for the host's name.", "Nightwave");
                 return;
@@ -533,6 +534,19 @@ public partial class Player : Window
     }
     void NoteChanged(object sender, RoutedEventArgs e)
     {
+        if(sender==Note && Note!=null && ComposerRow!=null)
+        {
+            string text=Note.Text.ReplaceLineEndings("\n");
+            bool expand=text.Length>48 || text.Contains('\n');
+            DraftStatus.Text=expand ? $"{text.Length:N0} / {StudioMessage.TextLimit:N0}   Shift+Enter for a line" : "Visible to listeners";
+            double height=expand?126:42;
+            if(ComposerRow.Height!=height)
+            {
+                ComposerRow.Height=height;
+                Note.Height=height-4;
+                SizePost();
+            }
+        }
         if (sender == ListenerName && ListenerName != null)
         {
             if (string.IsNullOrWhiteSpace(ListenerName.Text)) Station.Names.Release(StudioChat.Desktop);
@@ -554,6 +568,12 @@ public partial class Player : Window
     {
         if (!SendNote.IsEnabled) return;
         bool separate = Window.GetWindow((DependencyObject)sender) == ChatWindow && FloatingInput.IsVisible;
+        if (StudioMessage.LengthError(Note.Text) is { } error)
+        {
+            MessageBox.Show(this,error,"Nightwave");
+            (separate ? FloatNote : Note).Focus();
+            return;
+        }
         if (!StudioMessage.ValidName(ListenerName.Text))
         {
             MessageBox.Show(this, StudioMessage.NameHint, "Nightwave");
@@ -670,6 +690,8 @@ public partial class Player : Window
         {
             if (e.Key == Key.Enter)
             {
+                if ((Note.IsKeyboardFocusWithin || FloatNote.IsKeyboardFocusWithin) &&
+                    Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) return;
                 e.Handled = true;
                 if (FloatName.IsKeyboardFocusWithin) FloatNote.Focus();
                 else if (ListenerName.IsKeyboardFocusWithin) Note.Focus();

@@ -127,6 +127,31 @@ internal static class Mp3Recording
         if (!data.AsSpan().StartsWith(Owner)) return null;
         var info = JsonSerializer.Deserialize<Info>(data.AsSpan(Owner.Length));
         if (info == null || info.Voice != voice || info.Title is not { Length: > 0 and <= 128 } || info.Genre == null) return null;
+        // Earlier copies can have a standard lyric frame even when the
+        // private text field was lost. Only read bounded, plain UTF-8 USLT.
+        if(!voice && string.IsNullOrWhiteSpace(info.Lyrics) && tag-payload>=25)
+        {
+            int remaining=tag-10-payload;
+            var frames=new byte[remaining];
+            input.ReadExactly(frames);
+            for(int i=0;i<=remaining-10;)
+            {
+                int length=Size(frames.AsSpan(i+4,4));
+                if(length<=0 || length>remaining-i-10) break;
+                var body=frames.AsSpan(i+10,length);
+                if(frames.AsSpan(i,4).SequenceEqual("USLT"u8) && frames[i+8]==0 && frames[i+9]==0 &&
+                    length is >5 and <=32768 && body[0]==3 && body[4..].IndexOf((byte)0) is >=0 and var end)
+                {
+                    var words=Encoding.UTF8.GetString(body[(end+5)..]).TrimEnd('\0');
+                    if(!string.IsNullOrWhiteSpace(words))
+                    {
+                        info=info with {Lyrics=words,Vocals=true};
+                        break;
+                    }
+                }
+                i+=10+length;
+            }
+        }
         int frameSize = ValidateLength(info,input.Length-tag-10);
         input.Position = 10 + tag;
         input.ReadExactly(header[..4]);

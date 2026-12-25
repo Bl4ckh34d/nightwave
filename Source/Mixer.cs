@@ -85,18 +85,22 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
         // Resolve display preferences outside the audio lock.
         List<string> result=[];
         if(owner.Count>0) result.Add(names?.NamedSession(owner)??owner[0]);
-        // Guest identity never leaves the process. A cookie-less client
-        // can only be grouped by an actual session, never by name or IP.
-        foreach(var group in guests.GroupBy(s=>(s.Guest,Tab:s.Guest==Guid.Empty?s.Lease:"")))
+        // A reconnect can overlap an audio request without its cookie. Resolve
+        // each tab once before collapsing tabs from the same guest browser.
+        // This is display-only. RewardRow still checks the live wallet, and
+        // conflicting cookies on a lease never link two different wallets.
+        var byTab=guests.Where(s=>s.Lease.Length!=0).GroupBy(s=>s.Lease).Select(tab=>
         {
-            if(group.Key.Guest==Guid.Empty && group.Key.Tab=="")
-            {
-                foreach(var item in group) result.Add(item.Lease);
-                continue;
-            }
-            var tabs=group.Select(s=>s.Lease).Distinct().ToList();
+            var ids=tab.Select(s=>s.Guest).Where(id=>id!=Guid.Empty).Distinct().Take(2).ToArray();
+            return (Lease:tab.Key,Guest:ids.Length==1 ? ids[0] : Guid.Empty);
+        });
+        foreach(var group in byTab.GroupBy(s=>(s.Guest,Tab:s.Guest==Guid.Empty?s.Lease:"")))
+        {
+            var tabs=group.Select(s=>s.Lease).ToList();
             result.Add(tabs.Count>1 ? names?.NamedSession(tabs)??tabs[0] : tabs[0]);
         }
+        // Bare audio subscribers carry no identity and remain independent.
+        foreach(var item in guests) if(item.Lease.Length==0) result.Add(item.Lease);
         return result.ToArray();
     }
     public event Action<byte[]> PhoneMix
@@ -117,6 +121,19 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
     public int Audience(bool running) => AudienceSessions(running).Length;
     TaskCompletionSource? audience;
     bool held;
+    // Wall time to the specific radio handoff. Desktop pause can coexist
+    // with an active phone, so only a held station stops optional work.
+    internal double SecondsToBreak(Tune from)
+    {
+        lock(gate)
+        {
+            if(held || skip || setMode || now is not {Deck:null}) return 0;
+            double left=Math.Max(0,now.Frames-frame)/(double)Hz;
+            if(now.Track.Seed==from.Seed) return left;
+            return next is {Deck:null} && next.Track.Seed==from.Seed ? left+next.Length : 0;
+        }
+    }
+
     public bool StationPaused { get { lock (gate) return held; } }
     public void HoldStation(bool value)
     {
@@ -211,6 +228,12 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
         }
     }
     Announcement? secondVoice;
+    internal string[] PreparedWords(string host)
+    {
+        lock(gate)
+            return new[]{comment,live,pending,secondVoice}.Where(v=>v?.Host==host)
+                .Select(v=>v!.Script).OfType<string>().ToArray();
+    }
     bool narrator = true, explicitBanter = true;
     public ProgramQueue Production
     {

@@ -22,6 +22,7 @@ internal partial class SetupWindow : Window
     {
         existing = Result = models;
         InitializeComponent();
+        Effects.IsChecked = models.SophonEnabled;
         LocationBox.Text = string.IsNullOrEmpty(models.InstallFolder) ? Install.DefaultFolder : models.InstallFolder;
         Components.Text = Install.Ready(models)
             ? "Your music, text and speech engines were found. Setup will check them and add any missing streaming tools."
@@ -35,7 +36,7 @@ internal partial class SetupWindow : Window
         try
         {
             double free = Install.FreeGiB(LocationBox.Text.Trim());
-            int need = Install.SpaceEstimate(existing);
+            int need = Install.SpaceEstimate(existing with { SophonEnabled=Effects.IsChecked==true });
             Space.Text = $"{free:0.#} GB free. " + (need <= 1 ? "Using configured models." :
                 $"Allow about {need} GB for missing components and setup files.");
             Space.Foreground = (Brush)FindResource(free < need ? "Amber" : "Mint");
@@ -60,7 +61,8 @@ internal partial class SetupWindow : Window
         var cancel = work = new CancellationTokenSource();
         Status.Foreground = (Brush)FindResource("Mint");
         Status.Text = "Checking your installation…";
-        Choose.IsEnabled = LocationBox.IsEnabled = false;
+        bool effects = Effects.IsChecked==true;
+        Effects.IsEnabled = Choose.IsEnabled = LocationBox.IsEnabled = false;
         Manual.Visibility = Visibility.Collapsed;
         Progress.Visibility = Visibility.Visible;
         Progress.IsIndeterminate = true;
@@ -70,7 +72,7 @@ internal partial class SetupWindow : Window
         {
             bool web = NeedsWebView();
             var ready = await Task.Run(() => Install.Prepare(existing,folder,status,cancel.Token,
-                installWindowsComponents: true, needsWebView: web),cancel.Token);
+                installWindowsComponents: true, needsWebView: web, effects: effects),cancel.Token);
             cancel.Token.ThrowIfCancellationRequested();
             ready.Save();
             Paths.Models = Result = ready;
@@ -83,7 +85,7 @@ internal partial class SetupWindow : Window
             Status.Text = cancel.IsCancellationRequested ? "Stopped. Restart setup to continue." :
                 ex is OperationCanceledException ? "The download timed out. Retry to resume." : ex.Message;
             Go.Content = "Retry";
-            Choose.IsEnabled = LocationBox.IsEnabled = Go.IsEnabled = true;
+            Effects.IsEnabled = Choose.IsEnabled = LocationBox.IsEnabled = Go.IsEnabled = true;
             Manual.Visibility = Visibility.Visible;
             Progress.Visibility = Visibility.Collapsed;
             Progress.IsIndeterminate = false;
@@ -110,6 +112,7 @@ internal partial class SetupWindow : Window
     {
         string repo = ((Hyperlink)sender).Tag?.ToString() switch
         {
+            "Sophon" => "adventists-ai/tag-tts",
             "ACE" => "ACE-Music/ACE-Music-V1-Flash", "Gemma" => "unsloth/gemma-4-E4B-it-GGUF", _ => "openbmb/VoxCPM2"
         };
         try { Process.Start(new ProcessStartInfo("https://huggingface.co/" + repo) { UseShellExecute = true }); }

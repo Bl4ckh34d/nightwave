@@ -177,6 +177,11 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         app.Use(async (ctx, next) =>
         {
             var req = ctx.Request;
+            // Only the chat endpoint needs room for a full sheet, including
+            // six-byte JSON escapes. Keep the small limit on guest controls.
+            if (visitor && req.Path==prefix+"/studio" &&
+                ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is {IsReadOnly:false} size)
+                size.MaxRequestBodySize = 6*(StudioMessage.TextLimit+StudioMessage.NameLimit)+512;
             var host = req.Host.Host;
             bool landing = req.Path == prefix + "/";
             if (visitor && (!req.Path.StartsWithSegments(prefix, StringComparison.Ordinal) ||
@@ -376,6 +381,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
 
     async Task<IResult> Submit(StudioMessage note, bool visitor, string session, Guid browser, CancellationToken cancel)
     {
+        if(StudioMessage.LengthError(note.Text) is { } reason) return Results.BadRequest(new { reason });
         var message = StudioMessage.Create(note.Text, note.Name);
         if (message == null || session == "") return Results.BadRequest();
         if (visitor)

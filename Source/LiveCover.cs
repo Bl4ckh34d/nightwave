@@ -11,7 +11,21 @@ internal static partial class Ace
     {
         int used=t.SetKey==null ? Caption(t).Length : LiveCaption(t).Length;
         if(t.Listener?.ScoreGenre!=null) used=Math.Max(used+Adaptation(t).Length,ScoreCaption(t).Length);
-        return 4096-used;
+        return TextBudget-used;
+    }
+
+    // Flash checks caption + lyrics, then adds its own caption/lyric headings
+    // and truncates the combined LM prompt at 4096. Protect the final verse.
+    internal const int TextBudget=4096-24;
+    internal static void FitLyrics(JsonObject options)
+    {
+        var caption=options["caption"]!.GetValue<string>();
+        int remaining=TextBudget-(options["lyrics"]?.GetValue<string>().Length??0);
+        if(remaining<1) throw new InvalidDataException("Lyric budget exhausted");
+        if(caption.Length<=remaining) return;
+        int cut=caption.LastIndexOf(' ',remaining);
+        if(cut<remaining*3/4) cut=char.IsHighSurrogate(caption[remaining-1]) ? remaining-1 : remaining;
+        options["caption"]=caption[..cut].TrimEnd();
     }
 
     static string ScoreCaption(Tune track)
@@ -26,13 +40,15 @@ internal static partial class Ace
     // on the actual set deck. Do not transcribe a throwaway recording.
     internal static JsonObject ScoreOptions(Tune track)
     {
-        return new()
+        var options=new JsonObject
         {
             ["caption"]=ScoreCaption(track),
             ["lyrics"]=Lyrics(track),["music"]=false,["abc"]=true,["concurrency"]=1,
             ["duration"]=track.RenderSeconds(),["bpm"]=track.Bpm,["keyscale"]=track.SetKey,
             ["timesignature"]="4",["seed"]=track.Seed
         };
+        FitLyrics(options);
+        return options;
     }
 
     internal static bool FitsSet(string abc,Tune track)
@@ -115,6 +131,7 @@ internal static partial class Ace
     {
         options.Remove("score");
         options["caption"]=Adaptation(track)+options["caption"]?.ToString();
+        FitLyrics(options);
         status("Adapting "+track.Listener!.ScoreGenre);
     }
 

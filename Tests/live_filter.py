@@ -1,10 +1,14 @@
 """Run with the local Vox Python. Input and output are raw stereo float32."""
-import pathlib, subprocess, sys, tempfile, struct, time
+import os, pathlib, shutil, subprocess, sys, tempfile, struct, time
 import numpy as np
 
 script = pathlib.Path(__file__).resolve().parents[1] / 'Source' / 'hissy.py'
 with tempfile.TemporaryDirectory() as temp:
-    with subprocess.Popen([sys.executable, '-B', str(script)], cwd=temp,
+    # Reuse verified weights offline if the station has already fetched them.
+    cache = pathlib.Path(os.environ.get('LOCALAPPDATA', temp)) / 'Nightwave' / 'hissyfilter-514702c059ac.safetensors'
+    if cache.is_file():
+        shutil.copyfile(cache, pathlib.Path(temp) / cache.name)
+    with subprocess.Popen([sys.executable, '-I', '-B', str(script), '1.5'], cwd=temp,
                           stdin=subprocess.PIPE,stdout=subprocess.PIPE) as worker:
         def apply(x):
             worker.stdin.write(struct.pack('<I', len(x)) + x.tobytes())
@@ -21,5 +25,16 @@ with tempfile.TemporaryDirectory() as temp:
         diff=np.abs(y[132000:252000]-z[36000:-36000])
         print("4s worker seconds",round(time.monotonic()-start,3),"max seam delta",float(diff.max()))
         assert diff.max()<.0001
+        # Check the bundled worker actually uses its gain exponent. A 1.0
+        # worker or a clamped setting would give the same signal in this test.
+        def compare(strength):
+            packet = struct.pack('<I',len(x)) + x.tobytes()
+            data = subprocess.check_output([sys.executable, '-I', '-B', str(script), str(strength)],
+                                           cwd=temp, input=packet, timeout=45)
+            return np.frombuffer(data, '<f4').reshape(-1,2)
+        for other in (1.0, 2.5):
+            assert np.mean(np.abs(compare(other) - y)) > .00001, f"1.5 must differ from {other}"
+        assert np.max(np.abs(apply(np.zeros_like(z)))) < 1e-6
+        print("PASS 1.5 gain, stereo continuity and silence")
         worker.stdin.close()
         assert worker.wait(15)==0

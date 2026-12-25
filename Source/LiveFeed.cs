@@ -4,6 +4,8 @@ namespace Nightwave;
 // loudness-normalized PCM or MP3 back into this network.
 internal abstract class DecoderFeed(bool native,int capacity) : IDisposable
 {
+    // Native and local paths are mutually exclusive. One polar gain pass per render.
+    internal const double FilterStrength=1.5;
     protected const int Hz=Song.Hz;
     const int Slice=8*Hz, Context=3*Hz/4;
     Process? worker;
@@ -18,7 +20,8 @@ internal abstract class DecoderFeed(bool native,int capacity) : IDisposable
         if(native) return pcm;
         if(worker==null)
         {
-            worker=Local.Start(Paths.Vox,"-I","-B","-c",Encoding.UTF8.GetString(Local.Resource("hissy.py")));
+            worker=Local.Start(Paths.Vox,"-I","-B","-c",Encoding.UTF8.GetString(Local.Resource("hissy.py")),
+                FilterStrength.ToString(CultureInfo.InvariantCulture));
             errors=worker.StandardError.ReadToEndAsync();
         }
         using var quit=ct.Register(()=>Local.End(worker));

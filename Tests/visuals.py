@@ -5,6 +5,61 @@ import base64
 from playwright.sync_api import sync_playwright
 
 SOURCE = Path(__file__).resolve().parents[1] / "Source"
+# Only forward travel changes. A brighter beat or a different palette cannot pass this check.
+FLIGHT = """reduced => {
+    const v=new NightwaveVisuals(document.createElement('canvas'));
+    v.resize.disconnect(); v.draw=()=>{}; v.configure(4,0);
+    const fft=new Float32Array(31), pcm=new Float32Array(96);
+    const check=(ok,what)=>{if(!ok) throw Error(what);};
+    function run(fps,bpm) {
+        let tick=0;
+        function sample(low,amp,count) {
+            const start=v.rush,from=v.glide;
+            for(let i=0;i<count;i++){
+                const before=v.rush, was=v.glide;
+                fft.fill(1); fft.fill(low,0,6); pcm.fill(amp);
+                v.frame(fft,pcm,1000+1000*tick/fps,bpm,tick/fps);
+                const speed=(v.rush-before)*fps, drift=(v.glide-was)*fps;
+                check(speed>0 && speed<=4 && drift>0 && drift<=3,'camera jumped or reversed');
+                tick++;
+            }
+            return [(v.rush-start)*fps/count,(v.glide-from)*fps/count];
+        }
+        sample(1,.02,2*fps);
+        const [calm,slow]=sample(1,.02,fps);
+        const [hit,soft]=sample(9,.22,Math.round(fps*.1));
+        sample(7,.22,fps);
+        const [loud,cruise]=sample(7,.22,fps);
+        if(reduced) check(hit<=calm*1.01 && cruise<=slow*1.01,'surges in reduced motion');
+        else {
+            check(loud>3*calm && cruise>2*slow,'too little quiet/drop contrast');
+            check(hit>loud && hit>soft*1.5,'no quick kick response');
+        }
+        const old=v.rush;
+        v.frame(fft,pcm,1000+tick*1000/fps,95,999);
+        check(v.rush>old && v.rush-old<=4/fps,'seek changed distance');
+        return loud;
+    }
+    // Same bass hit in a break and in a steady groove should feel different.
+    const test=new NightwaveVisuals(document.createElement('canvas'));
+    test.resize.disconnect(); test.draw=()=>{}; test.configure(4,0);
+    for(let i=0;i<540;i++){
+        const loud=i>=180;
+        fft.fill(loud?8:0); pcm.fill(loud?.23:0);
+        test.frame(fft,pcm,1000+i*1000/60,120,i/60);
+        if(reduced) check(!(test.drop || test.build || test.breakdown || test.tone),'section changes in reduced motion');
+        else {
+            if(i===179) check(test.breakdown>.95 && !test.drop,'silence not detected');
+            if(i===191) check(test.drop>.65 && test.breakdown<.4,'no drop after break');
+            if(i>400) check(test.drop<.01,'steady bass retriggered a drop');
+        }
+    }
+    const slow=run(60,88), fast=run(60,176), phone=run(30,176);
+    if (!reduced) check(fast>slow*1.25,'tempo has no effect');
+    check(Math.abs(phone/fast-1)<.05,'phone/desktop pace');
+    return true;
+}"""
+
 PROBE = """([fallback,sheets]) => {
     const canvas = document.querySelector('canvas');
     const scene = new NightwaveVisuals(canvas, () => .5);
@@ -60,8 +115,26 @@ PROBE = """([fallback,sheets]) => {
             brush.drawImage(scene.surface,i%4*320,Math.floor(i%24/4)*180,320,180);
             if(i%24===23) snapshots.push(sheet.toDataURL('image/jpeg',.94).split(',')[1]);
         }
+        if (!fallback) {
+            const quiet=render(i,{...preview,breakdown:.95,build:0,drop:0,tone:.15});
+            const drop=render(i,{...preview,breakdown:0,build:.7,drop:.85,tone:.85});
+            if (difference(quiet,drop)<.5) throw Error("No section response in "+(i+1));
+        }
+        const colours=render(i,{...preview,colorBeats:preview.colorBeats+10});
+        if(difference(pic,colours)<1.) throw Error("Static palette in "+(i+1));
+        if(!fallback){
+            const beat=8+4*(i%3);
+            const before=render(i,{...preview,colorBeats:beat-.0001});
+            const after=render(i,{...preview,colorBeats:beat+.0001});
+            if(difference(before,after)>.25) throw Error("Palette jumped in "+(i+1));
+        }
         const light=pic.reduce((s,x,j)=>s+(j%4===3?0:x),0)/(pic.length*.75);
         results.push([i+1,scene.surface!==canvas,light,...[kick,snare,hat,silent,pic].map(a=>difference(flat,a))]);
+        const flights=fallback ? [3,5,6,19] : [3,5,6,7,9,11,13,16,17,19,20,22,23,26,29,30,32,33,34,35,36,38,41,43,46];
+        if(flights.includes(i+1)){
+            const shifted=render(i,{...preview,rush:preview.rush+.42,glide:preview.glide+.42});
+            if(difference(pic,shifted)<.2) throw Error("No forward motion in "+(i+1));
+        }
     }
     return {results,snapshots};
 }"""
@@ -129,6 +202,11 @@ def run():
                     return k==='webgl2'?null:get.call(this,k,...a);};}""")
         for module in ("Shaders.js","Visuals.js"):
             page.add_script_tag(path=str(SOURCE/module))
+        assert page.evaluate(FLIGHT,False)
+        page.emulate_media(reduced_motion="reduce")
+        assert page.evaluate(FLIGHT,True)
+        page.emulate_media(reduced_motion="no-preference")
+        print("PASS continuous camera travel, kick, sustained bass, tempo, seek, 30/60 fps and reduced motion")
         report=page.evaluate(PROBE,[opts.fallback,bool(opts.sheets)])
         if not opts.fallback:
             page.set_content('<canvas style="width:208px;height:117px"></canvas>')

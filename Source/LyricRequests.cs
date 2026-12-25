@@ -23,16 +23,49 @@ internal sealed record LyricRequest(string Brief,string? Literal,bool Only)
         @"\b(?:clean|radio edit|family friendly|no (?:swearing|profanity|explicit|cussing)|without (?:swearing|profanity)|ohne (?:fluchen|schimpfwörter))\b",Flags);
     internal bool Explicit => !Clean.IsMatch(Brief) && Dirty.IsMatch(Brief);
 
+    internal const int SheetLimit=3500;
+    // A complete sheet is data. Do not let the classifier paraphrase it, read
+    // commands from its verses, or mistake the first quoted line for the hook.
+    static readonly Regex SheetStart=new(
+        @"(?:^|\s)(?:lyrics?|songtext)[ \t]*[:=][ \t]*|(?:^|\s)(?=\[(?:intro|verse|chorus|bridge|hook|refrain|pre[- ]?chorus|outro|instrumental)\b[^\]\n]{0,60}\])",Flags);
+
+    internal static (string Direction,string? Words) Supplied(string text)
+    {
+        var m=SheetStart.Match(text);
+        if(m.Success)
+        {
+            var block=text[(m.Index+m.Length)..];
+            string sheet=block.Trim();
+            if(sheet.Length>0 && (block.Contains('\n') || sheet.StartsWith('[') || sheet.Length>240))
+                return (text[..m.Index].Trim(),sheet);
+        }
+        return (text,null);
+    }
+
+    internal static string ForDJ(string text)
+    {
+        var (direction,words)=Supplied(text);
+        // Leave context room for the response, including in non-Latin scripts.
+        if(direction.Length>1600)
+            direction=direction[..(char.IsHighSurrogate(direction[1599])?1599:1600)]+"…";
+        return words==null ? direction : direction+" (The listener supplied the exact lyrics separately.)";
+    }
+
     internal static LyricRequest? Read(string message,string? intent=null,string? words=null)
     {
         var body=Host.ForHost(message).Trim();
         if(body.Length==0 || Regex.IsMatch(body,@"^(?:what (?:are|were|do|did)|who (?:wrote|sang)|why (?:are|did)|was (?:sind|bedeuten)|wer hat)\b",Flags)) return null;
+        var supplied=Supplied(body);
+        if(supplied.Words!=null) return new(supplied.Direction,supplied.Words,true);
         var directive=Direction.Match(body);
         var topic=Topic.Match(body);
         var block=Label.Match(body);
         bool explicitWish=Dirty.IsMatch(body) && Regex.IsMatch(body,
             @"\b(play|write|make|sing|rappe|schreib\w*|spiel\w*|request|give me|lyrics|songtext|generate|drop)\b",Flags);
-        if(!block.Success && !directive.Success && !topic.Success && !explicitWish &&
+        bool languageWish=LyricLanguage.Requested(body)!=null &&
+            (Regex.IsMatch(body,@"\b(?:play|write|make|create|generate|give me|sing|rap|song|track|lied|spiel\w*|mach\w*|singe|rappe|schreib\w*|about|über|ueber)\b",Flags) ||
+            Regex.IsMatch(body,@"^\p{L}+\s+(?:lyrics?|vocals?|gesang|songtext)[.!]?$",Flags));
+        if(!languageWish && !block.Success && !directive.Success && !topic.Success && !explicitWish &&
             intent is not ("topic" or "include" or "only")) return null;
         if(!block.Success && !directive.Success && Regex.IsMatch(body,@"\b(?:(?:no|without|keine|ohne) (?:lyrics|vocals|gesang)|instrumental only)\b",Flags)) return null;
         var quote=Quoted.Match(body,block.Success?block.Groups["word"].Index:directive.Success?directive.Index:0);
@@ -58,6 +91,7 @@ internal sealed record LyricRequest(string Brief,string? Literal,bool Only)
     {
         var theme=DirectionFor(idea.Theme);
         return idea with { Singing=true, Words=this, Voice=DirectionFor(idea.Voice),
+            Language=LyricLanguage.Requested(Brief)??idea.Language,
             Theme=theme.Length>0?theme:"A distinctive melodic hook and rhythmic phrasing" };
     }
 
@@ -82,6 +116,12 @@ internal sealed record LyricRequest(string Brief,string? Literal,bool Only)
     {
         var subject=Topic.Match(Brief);
         var line=Literal??(subject.Success?subject.Groups[1].Value:string.IsNullOrWhiteSpace(topic)?Brief:topic);
+        if(Only && Literal!=null && (line.Contains('\n') || line.StartsWith('[') || line.Length>240))
+        {
+            var sheet=line.StartsWith('[') ? line : "[Verse]\n"+line;
+            if(sheet.Length>budget) throw new InvalidDataException("Lyric budget exhausted");
+            return sheet;
+        }
         string part="[Chorus]\n"+line;
         var text=part;
         for(int i=1;i<3 && text.Length+part.Length+24<=budget;i++)

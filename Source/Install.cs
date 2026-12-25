@@ -6,7 +6,7 @@ namespace Nightwave;
 // Model weights and third-party programs are acquired only after an explicit
 // choice in the setup window. These are versioned, upstream Windows x64 files.
 internal record Download(string Name, string Url, long Size, string Hash);
-internal static class Install
+internal static partial class Install
 {
     const string Releases = "https://github.com/";
     const string VoxUrl = "https://huggingface.co/openbmb/VoxCPM2/resolve/7936080b41163874f38610f46f438e2c0757f9fd/";
@@ -72,7 +72,8 @@ internal static class Install
     public static double FreeGiB(string root) => new DriveInfo(Path.GetPathRoot(Root(root))!).AvailableFreeSpace / 1073741824d;
     public static int SpaceEstimate(Models current) =>
         (Ready(current) || HasMusic(current.AceRoot) ? 0 : 26) + (File.Exists(current.Gemma) ? 0 : 5) +
-        (HasVoice(current.VoiceModel) ? 0 : 5) + (File.Exists(current.Vox) ? 0 : 6) + 1;
+        (HasVoice(current.VoiceModel) ? 0 : 5) + (File.Exists(current.Vox) ? 0 : 6) + 1 +
+        (current.SophonEnabled && Sophon.Find(current)==null ? 11 : 0);
 
     internal static async Task<bool> Verified(string path, Download file, CancellationToken ct)
     {
@@ -258,7 +259,7 @@ internal static class Install
     }
 
     public static async Task<Models> Prepare(Models current, string location, IProgress<string> log, CancellationToken ct,
-        bool installWindowsComponents = false, bool needsWebView = false)
+        bool installWindowsComponents = false, bool needsWebView = false, bool? effects = null)
     {
         var root = Root(location);
         Directory.CreateDirectory(root);
@@ -324,6 +325,20 @@ internal static class Install
         await Run(llama,root,ct,"--version");
         await Run(ffmpeg,root,ct,"-version");
         await Run(python,root,ct,"-B","-c","import torch, torchaudio, numpy, soundfile; from voxcpm import VoxCPM");
+        if(effects.HasValue) result=result with { SophonEnabled=effects.Value };
+        if(effects==true && Sophon.Find(result)==null)
+        {
+            try
+            {
+                uv ??= await Tool(Uv,"uv.exe",root,log,ct);
+                await PrepareEffects(root,uv,log,ct);
+                if(Sophon.Find(result)==null) throw new IOException("Sophon validation failed.");
+            }
+            catch(Exception e) when(!ct.IsCancellationRequested)
+            {
+                throw new IOException("Sophon setup failed. Uncheck sound effects to continue with VOX, or retry. "+e.Message,e);
+            }
+        }
         return result;
     }
 }

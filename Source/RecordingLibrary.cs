@@ -14,6 +14,9 @@ internal sealed class RecordingLibrary
     {
         internal bool Legacy => Path.EndsWith(".wav",StringComparison.OrdinalIgnoreCase);
         internal bool Voice => Row == null;
+        internal bool HasVocals => !string.IsNullOrWhiteSpace(Lyrics) || Vocals==true ||
+            Regex.IsMatch(Row?.Prompt??"", @"\b(?:sung in|lead vocals?|clear \p{L}+ singing)\b",
+                RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
     }
     sealed record Details(string Title, string Genre, int Bpm, string Prompt);
     readonly List<Entry> music = [], voices = [];

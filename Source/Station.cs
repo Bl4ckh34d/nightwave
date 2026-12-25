@@ -281,6 +281,7 @@ internal static class Paths
 internal record Models
 {
     public string InstallFolder { get; init; } = "";
+    public bool SophonEnabled { get; init; } = true;
     public string AceRoot { get; init; } = "";
     public string Ffmpeg { get; init; } = "";
     public string Ace { get; init; } = Path.Combine(Paths.Home, ".local", "bin", "acemusic.exe");
