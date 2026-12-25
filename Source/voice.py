@@ -75,10 +75,9 @@ def finish(data):
             result[i*hop:i*hop+size] += segment * window
         data = result[size:-size] / 1.5
     rms = np.sqrt(np.mean(data**2))
-    data = data * (.092 / max(.0001, rms))
-    # Linear on ordinary syllables, gentle limit only on large peaks.
-    peaks = np.abs(data) > .54
-    data[peaks] = np.sign(data[peaks]) * (.54 + .22 * np.tanh((np.abs(data[peaks]) - .54) / .22))
+    # Return linear, unclipped float PCM. The shared offline mastering stage
+    # in Nightwave handles sibilance and peaks before playback and export.
+    data = data * (.088 / max(.0001, rms))
     data[:400] *= np.linspace(0, 1, 400)
     data[-1500:] *= np.linspace(1, 0, 1500)
     return data.astype("<f4").tobytes()

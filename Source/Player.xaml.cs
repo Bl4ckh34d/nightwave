@@ -61,6 +61,7 @@ public partial class Player : Window
             // The owner must be visible before showing the saved panel group.
             if (!ChatWindow.IsVisible) ChatWindow.Toggle();
             if (!ListWindow.IsVisible) ListWindow.Toggle();
+            if (Station.Bus.ResumeDesktop && Station.Bus.Production.Now!=null) Begin();
             await ConfigurePhone();
         };
     }
@@ -195,12 +196,13 @@ public partial class Player : Window
         history?.Checkpoint();
         var state = Station.Bus.State;
         bool playing = !Station.Bus.StationPaused && state.Now != null && (Station.Bus.PhoneListening || (!state.Paused && !Station.Bus.Muted));
-        var interval = TimeSpan.FromMilliseconds(playing ? 41 : 250);
+        bool detailed = visualWindow != null && SystemParameters.ClientAreaAnimation;
+        var interval = TimeSpan.FromMilliseconds(playing ? (detailed ? 20 : 41) : 250);
         if (timer.Interval != interval) timer.Interval = interval;
         Bars.Show(Station.Bus, playing);
         visualWindow?.Push(Station.Options, Bars, playing && SystemParameters.ClientAreaAnimation,
             state.Now?.Track.Bpm ?? 0, state.Frame / (double)Song.Hz, state.Now?.Scene ?? 0);
-        if (!playing || ++lastUpdate % 4 == 0) RefreshUI();
+        if (!playing || ++lastUpdate % (detailed ? 8 : 4) == 0) RefreshUI();
     }
     static string Time(int n) => $"{n / 60:00}:{n % 60:00}";
     internal void RefreshUI()
@@ -275,7 +277,7 @@ public partial class Player : Window
         Position.IsEnabled = onAir && !bus.Mixing;
         Pause.IsEnabled = running && !Station.Bus.StationPaused && (!bus.Paused || (Station.Options.GuestKey.Length > 0 && Station.Bus.PhoneListening));
         Skip.IsEnabled = onAir && !bus.Mixing && !bus.Skip;
-        Stop.IsEnabled = running;
+        Stop.IsEnabled = running || song!=null && !Station.Stopping;
         DownloadButton.Tag = song?.Download.Id;
         string? download = Station.DownloadStatus(song?.Download);
         DownloadButton.IsEnabled = onAir && download == "Ready";
@@ -363,7 +365,7 @@ public partial class Player : Window
         }
         var message = StudioMessage.Create(Note.Text, ListenerName.Text);
         if (message?.Name.Length == 0) return;
-        if (message != null && Station.Inbox.Post(message, message.ToStudio))
+        if (message != null && Station.Inbox.Post(message, message.ToStudio, identity:ListenerInbox.DesktopProfile))
         {
             Note.Clear();
             if (ChatPanel.IsVisible)
@@ -375,7 +377,7 @@ public partial class Player : Window
             else Keyboard.ClearFocus();
         }
         else MessageBox.Show(this, Station.Inbox.Count >= ListenerInbox.Capacity
-            ? "The request queue is full. You can still chat." : "Could not send your message. Please try again.", "Nightwave");
+            ? "The request queue is full. You can still chat." : "You can queue two studio requests at a time. Regular chat stays open.", "Nightwave");
         RefreshInbox();
     }
     void PlayClick(object sender, RoutedEventArgs e) => Begin();
@@ -472,11 +474,11 @@ public partial class Player : Window
     }
     internal async Task ClearHistory()
     {
-        if (MessageBox.Show(ChatWindow, "Clear chat history for everyone? Pending studio requests will stay in the queue.",
+        if (MessageBox.Show(ChatWindow, "Clear chat history and Mara’s listener memories for everyone? Pending studio requests will stay in the queue.",
             "Nightwave", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
         Station.Inbox.Chat.Clear();
+        Station.Inbox.Mara.Clear();
         RefreshChat();
-        await Station.CloseArchive();
         if (history != null) await history.Flush();
     }
 
@@ -538,7 +540,8 @@ public partial class Player : Window
         await ConfigurePhone();
         ReleaseDevice();
         if (Station.Stopping) { while (Station.Stopping) await Task.Delay(75); }
-        else await Station.Stop();
+        else await Station.Stop(resumeOnOpen:true);
+        await Station.CloseArchive();
         if (history != null) await history.Flush();
         canClose = true;
         _ = Dispatcher.BeginInvoke(new Action(Close));

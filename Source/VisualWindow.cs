@@ -133,7 +133,7 @@ internal sealed class VisualWindow : Window
     }
 #if DEBUG
     internal Task<string> Inspect() => view.CoreWebView2.ExecuteScriptAsync(
-        "[scene.scene,scene.interval,scene.time,scene.bands.some(x=>x>0),scene.canvas.width]");
+        "[scene.scene,scene.interval,scene.time,scene.bands.some(x=>x>0),scene.surface.width,scene.surface!==scene.canvas]");
     internal Task Capture(Stream output) => view.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, output);
 #endif
 }

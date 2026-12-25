@@ -8,7 +8,7 @@ namespace Nightwave;
 internal static class Mp3Recording
 {
     static ReadOnlySpan<byte> Owner => "nightwave.radio/recording/1\0"u8;
-    internal sealed record Info(bool Voice, string Title, string Genre, int Bpm, int Samples, string? Prompt);
+    internal sealed record Info(bool Voice, string Title, string Genre, int Bpm, int Samples, string? Prompt, bool? Vocals=null);
 
     static int Size(ReadOnlySpan<byte> bytes)
     {

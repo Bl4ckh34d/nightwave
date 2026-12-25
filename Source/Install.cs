@@ -16,9 +16,9 @@ internal static class Install
     internal static readonly Download WebRuntime = new("WebView2-159.0.4402.72.exe",
         "https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/d12b912b-206f-4527-a4ae-0133f69b69e6/MicrosoftEdgeWebView2RuntimeInstallerX64.exe",295136992,
         "6CC7C2C8B4B220AAC1D593AA80B1BEC425933CFC5C57F2A0156409FC13580E01");
-    internal static readonly Download Ace = new("acemusic-0.1.2.zip",
-        Releases+"ACE-Music/ACE-Music-V1-Flash/releases/download/v0.1.2/acemusic-windows-amd64.zip", 4157744,
-        "94ade24914336d7b724b71d5c79c3fd58ea8a347d3b7f499ef311661af925288");
+    internal static readonly Download Ace = new("acemusic-0.4.1.zip",
+        Releases+"ACE-Music/ACE-Music-V1-Flash/releases/download/v0.4.1/acemusic-windows-amd64.zip", 7249325,
+        "3b6863b9007d60530636a2204b929ea6eccc04e0d21c31d02df9c6d6369b5a5f");
     internal static readonly Download Llama = new("llama-b11680.zip",
         Releases+"ggml-org/llama.cpp/releases/download/b11680/llama-b11680-bin-win-cpu-x64.zip",19565135,
         "fc9b053c9ba43a166bf193d4965a58f15ea10cb679aa18fd45f9089976dcf281");
@@ -159,7 +159,14 @@ internal static class Install
 
     internal static void EnvironmentFor(ProcessStartInfo info, string root)
     {
-        if (string.IsNullOrWhiteSpace(root)) return;
+        if (string.IsNullOrWhiteSpace(root))
+        {
+            // Upgraded standalone CLI installations can reuse ACE's own uv.
+            string uv = Path.Combine(Paths.Home,".local","share","acemusic","uv-0.13.12","uv.exe");
+            if (!info.Environment.ContainsKey("ACEMUSIC_UV") && File.Exists(uv))
+                info.Environment["ACEMUSIC_UV"] = uv;
+            return;
+        }
         info.Environment["ACEMUSIC_RUNTIME_DIR"] = Path.Combine(root,"ace-runtime");
         info.Environment["ACEMUSIC_UV"] = Path.Combine(root,"uv-0.13.12","uv.exe");
         info.Environment["UV_CACHE_DIR"] = Path.Combine(root,"uv-cache");

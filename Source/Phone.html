@@ -843,8 +843,24 @@ const player = byId('radio'), session = navigator.mediaSession;
 const listenerName = byId('listenerName'), note = byId('note'), submitNote = byId('submitNote'), inbox = byId('inbox');
 let sending = false, queued = 0, noteError = '', nameNotice = '', nameTimer, nameEdit = 0;
 let reserving = false, restoreName = true;
+const nicknameKey = guest ? 'nightwave-guest-name' : 'nightwave-private-name';
+try {
+    const preferred = localStorage.getItem(nicknameKey);
+    if (preferred && preferred.length <= 32 && !/^Listener\d*$/i.test(preferred)) {
+        listenerName.value = preferred;
+        restoreName = false;
+        nameTimer = setTimeout(reserveName,0);
+    }
+} catch {}
 function displayName(requested,assigned) {
     if (typeof assigned !== 'string') return;
+    // Remember the requested name. A temporary collision suffix belongs to this tab only.
+    if (requested !== listenerName.dataset.claimed || !assigned) {
+        try {
+            if (requested && !/^Listener\d*$/i.test(requested)) localStorage.setItem(nicknameKey,requested);
+            else localStorage.removeItem(nicknameKey);
+        } catch {}
+    }
     listenerName.value = listenerName.dataset.claimed = assigned;
     listenerName.title = assigned ? 'Chat name: ' + assigned : 'Leave blank for a numbered listener name';
     nameNotice = requested && requested.trim().replace(/ +/g,' ').normalize() !== assigned ?
@@ -934,7 +950,12 @@ byId('studio').onsubmit = async event => {
             return;
         }
         if (result.status === 429) { noteError = 'Please wait a few seconds and try again.'; return; }
-        if (result.status === 409) { noteError = 'Requests full. Chat is still open.'; return; }
+        if (result.status === 409) {
+            const reason = await result.json().catch(()=>({full:true}));
+            noteError = reason.full ?
+                'Requests full. Chat is still open.' : 'Two studio requests pending. Chat is still open.';
+            return;
+        }
         if (!result.ok) throw new Error();
         note.value = '';
         if (chat.open) { followChat = true; note.focus({preventScroll:true}); }
@@ -1042,7 +1063,7 @@ drawBars();
 function animate(now) {
     frame = requestAnimationFrame(animate);
     if (now < due) return;
-    const cadence = scene?.scene >= 24 ? (matchMedia('(pointer:coarse)').matches ? 1000/30 : 1000/60) : 41;
+    const cadence = !scene || scene.noGL ? 41 : (matchMedia('(pointer:coarse)').matches ? 1000/30 : 1000/60);
     due = Math.max(now, due + cadence);
     const dt = lastFrame ? Math.min(6,(now-lastFrame)/41) : 1;
     lastFrame = now;
@@ -1056,12 +1077,12 @@ function animate(now) {
                 while (start < binEnds[i]) power += 10**(db[start++]/10);
                 // Compensate the MP3 headroom and the analyser's Blackman window.
                 const value = Math.max(0,Math.min(10,(10*Math.log10(power+1e-10)+68.4)/4.5));
-                rawBands[i] = value;
+                rawBands[i] = Math.max(0,Math.min(10,(10*Math.log10(power+1e-10)+68.4)/6.1));
                 bands[i] = Math.max(value,bands[i]-.76*dt);
                 peaks[i] = Math.max(bands[i],peaks[i]-.3*dt);
             }
             analyser.getFloatTimeDomainData(pcm);
-            for (let i=0;i<wave.length;i++) wave[i] = pcm[i*8];
+            for (let i=0;i<wave.length;i++) wave[i] = pcm[pcm.length-(wave.length-i)*4];
             measured = true;
         } catch {
             // Keep the scene clock moving even if this browser blocks analysis.
@@ -1212,7 +1233,7 @@ async function connect() {
     retryAt = 0;
     paint(failures ? 'Reconnecting…' : 'Connecting…');
     enableMeter();
-    player.src = 'live.mp3?t=' + Date.now() + (guest ? '&session=' + playerSession : '') + (failures ? '&resume=1' : '');
+    player.src = 'live.mp3?t=' + Date.now() + '&session=' + playerSession + (failures ? '&resume=1' : '');
     try {
         await player.play();
         if (mine === attempt) update();

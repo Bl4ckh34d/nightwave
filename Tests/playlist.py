@@ -303,7 +303,8 @@ def check(browser, url, guest):
     post = page.locator('#chatLog li[data-id="4"]')
     assert "Mara" in post.locator(".reactions").inner_text()
     post.locator(".react").tap()
-    assert post.locator(".emoji-picker button").count() == 12
+    choices = post.locator(".emoji-picker button")
+    assert choices.count() == 14 and {"🖕", "💩"} <= set(choices.all_text_contents())
     post.get_by_role("button", name="Fire", exact=True).tap()
     post.locator('.reactions [aria-pressed="true"]').wait_for(timeout=4500)
     assert "2" in post.locator(".reactions").inner_text()
@@ -444,6 +445,11 @@ def unique_names(browser, urls):
         b.locator("#listenerName").fill("river")
         b.locator('#listenerName[data-claimed="river2"]').wait_for(timeout=4000)
         assert b.locator("#listenerName").input_value() == "river2"
+        a.reload()
+        a.locator('#listenerName[data-claimed="River"]').wait_for(timeout=5000)
+        assert a.evaluate("localStorage.getItem('nightwave-private-name')") == "River"
+        assert b.evaluate("localStorage.getItem('nightwave-guest-name')") == "river"
+        assert not a.evaluate("document.cookie.includes('nightwave-listener')")
         for page in (a,b):
             page.locator("#listenerName").fill("")
             page.locator("#note").fill("Anonymous test")

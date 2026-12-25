@@ -153,7 +153,8 @@ static class Review
                 }
                 var view = JsonNode.Parse(await visual.Inspect())!.AsArray();
                 if (view[0]!.GetValue<int>() != 47 || view[1]!.GetValue<int>() != 0 ||
-                    view[2]!.GetValue<double>() <= 0 || !view[3]!.GetValue<bool>()) throw new Exception("Native visual " + view.ToJsonString());
+                    view[2]!.GetValue<double>() <= 0 || !view[3]!.GetValue<bool>() || !view[5]!.GetValue<bool>())
+                    throw new Exception("Native visual " + view.ToJsonString());
                 using (var target = File.Create(Path.Combine(destination, "native-visual.png"))) await visual.Capture(target);
                 visual.Close();
                 KeyPress(Key.Home);
@@ -211,7 +212,7 @@ static class Review
                     !player.ChatPanel.IsVisible || !list.IsVisible) throw new Exception("Side panels");
                 if (player.Messages.Items[1] is not ChatLine { Reactions: [{ Hosts: "Mara", Count: 1 }] } item) throw new Exception("Host chip");
                 var buttons = player.ReactionChoices(item);
-                if (buttons.Children.Count != 12) throw new Exception("Emoji choices");
+                if (buttons.Children.Count != 14) throw new Exception("Emoji choices");
                 ((Button)buttons.Children[2]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 if (player.Messages.Items[1] is not ChatLine { Reactions: [{ Mine: true, Count: 2 }] }) throw new Exception("Tap host chip");
                 DockedSnapshot(player, 829, 193, Path.Combine(destination,"panels-compact.png"));

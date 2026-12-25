@@ -17,7 +17,7 @@ internal readonly record struct ProgramQueue(Song? Now, Song? Next, Song? Second
 }
 
 // One 48 kHz clock drives both decks and the mono voice. No model, file or UI work in Read.
-internal sealed class Mixer(StudioChat? chat = null) : ISampleProvider
+internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
 {
     const int Hz = Song.Hz;
     readonly object gate = new();
@@ -106,6 +106,7 @@ internal sealed class Mixer(StudioChat? chat = null) : ISampleProvider
     Announcement? pending, live, comment;
     StudioChat.Post? songPost, commentPost;
     bool commented;
+    int lastCommentFrame;
     int commentFrame;
     long timeline;
     string? Speaker => live?.Host ?? comment?.Host;
@@ -165,6 +166,10 @@ internal sealed class Mixer(StudioChat? chat = null) : ISampleProvider
     }
     int frame, lastFrame, fadeLength, elapsed, bridge, speechEnd, intro;
     bool paused, skip, waiting;
+    long lastSkip, refillUntil;
+    internal bool NeedsRefill { get { lock(gate) return refillUntil>Environment.TickCount64; } }
+    internal void Refilled() { lock (gate) refillUntil=0; }
+    internal readonly System.Collections.Concurrent.ConcurrentQueue<(int Seed,long Last)> Played=new();
     float gain = .45f, target = .45f;
     readonly float[] tap = new float[2048];
     int tapPos;
@@ -302,6 +307,7 @@ internal sealed class Mixer(StudioChat? chat = null) : ISampleProvider
             Release(ref pending);
             frame = lastFrame = elapsed = fadeLength = 0;
             held = paused = waiting = skip = false;
+            lastSkip=refillUntil=0;
             Array.Clear(tap);
             ForgetHistory();
         }
@@ -367,7 +373,7 @@ internal sealed class Mixer(StudioChat? chat = null) : ISampleProvider
         lock (gate)
         {
             if (!Listening || !narrator || now != track || next == null || retiring != null ||
-                commented || skip || waiting || frame < 22 * Hz) return null;
+                comment!=null || (commented && frame-lastCommentFrame<75*Hz) || skip || waiting || frame < 22 * Hz) return null;
             int introSpan = AlignedSpan(track, pending == null ? 6 * Hz : pending.Data.Length + 2 * Hz);
             int space = track.Frames - frame - introSpan;
             return space >= (reserveSeconds + Announcement.MaxCommentSeconds + 10) * Hz ? timeline : null;
@@ -384,16 +390,22 @@ internal sealed class Mixer(StudioChat? chat = null) : ISampleProvider
             return track.Frames - frame - introSpan > 12 * Hz;
         }
     }
-    public bool Comment(Song track, long window, Announcement line, StudioChat.Post post)
+    public bool Comment(Song track, long window, Announcement line, StudioChat.Post? post)
     {
         lock (gate)
         {
-            if (CommentWindow(track, 0) != window || post.FromHost || line.From != track.Track.Seed ||
+            if (CommentWindow(track, 0) != window || post?.FromHost==true || (post==null && chat==null) || line.From != track.Track.Seed ||
                 line.To != line.From || line.Data.Length is < 1 or > Announcement.MaxCommentSeconds * Hz ||
                 line.ExplicitBanter != explicitBanter) return false;
             if (string.IsNullOrWhiteSpace(line.Script)) return false;
             comment = line;
-            commentPost = post.StartComment(track.Track.Title, line);
+            if (post!=null) commentPost = post.StartComment(track.Track.Title, line);
+            else
+            {
+                commentPost = new StudioChat.Post(chat!,new(line.Script,line.Host),false,transition:true,midSong:true);
+                commentPost.Broadcast(track.Track.Title,line);
+            }
+            lastCommentFrame=frame;
             commentFrame = 0;
             commented = true;
             if (!keepHistory) commentPost.Heard();
@@ -455,6 +467,12 @@ internal sealed class Mixer(StudioChat? chat = null) : ISampleProvider
         }
         else
         {
+            if (skip)
+            {
+                long at=Environment.TickCount64;
+                if (second==null || lastSkip>0 && at-lastSkip<=180000) refillUntil=at+180000;
+                lastSkip=at;
+            }
             recent.Insert(0, retiring.Download);
             TrimRecent();
             commented = false;
@@ -473,6 +491,7 @@ internal sealed class Mixer(StudioChat? chat = null) : ISampleProvider
             WakeProducer();
             fadeLength = Math.Max(1, Math.Min(retiring.Frames - lastFrame,
                 skip && live == null ? 2 * Hz : wanted));
+            Played.Enqueue((retiring.Track.Seed,DateTime.UtcNow.AddSeconds((double)fadeLength/Hz+PhoneLeadSeconds).Ticks));
             skip = waiting = false;
         }
         vocalFade = live != null;

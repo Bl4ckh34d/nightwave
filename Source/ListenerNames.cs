@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace Nightwave;
 
 // A reservation belongs to a live player session, not to chat history or an account.
@@ -16,6 +18,36 @@ internal sealed class ListenerNames(Func<long>? clock = null)
             now - pair.Value.Seen >= 120000).Select(pair => pair.Key).ToArray())
             leases.Remove(id);
     }
+
+    // Identity and spelling are independent of Gemma's on-air pronunciation.
+    internal static string Eligible(string? value)
+    {
+        string name=value?.Trim()??"";
+        if (name.Length==0 || !StudioMessage.ValidName(name) || Regex.IsMatch(name,@"^Listener\d*$",RegexOptions.IgnoreCase) ||
+            AdReview.ForSpeech(name)!=name || StudioGuard.Override(name)) return "";
+        return name;
+    }
+
+    static readonly Dictionary<string,string> readings=new(StringComparer.Ordinal);
+    internal static string? Reading(string name)
+    {
+        if (Eligible(name).Length==0) return "";
+        lock (readings) return readings.GetValueOrDefault(name);
+    }
+    internal static string Remember(string name,string? suggestion)
+    {
+        string value=suggestion?.Trim()??"";
+        if (Eligible(name).Length==0) return "";
+        if (value.Length>38 || !Regex.IsMatch(value,@"\A[\p{L}\p{M}’'-]+(?: [\p{L}\p{M}’'-]+){0,3}\z") ||
+            StudioGuard.Override(value)) return "";
+        lock (readings)
+        {
+            if (readings.TryGetValue(name,out var saved)) return saved;
+            if (readings.Count>=256) readings.Remove(readings.Keys.First());
+            return readings[name]=value;
+        }
+    }
+    internal static void ClearReadings() { lock (readings) readings.Clear(); }
 
     internal string? Touch(string id)
     {

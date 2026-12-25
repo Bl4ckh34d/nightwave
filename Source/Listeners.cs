@@ -68,7 +68,7 @@ internal sealed record ChatLine(long Id, DateTimeOffset Time, string Name, strin
     public string Clock => Time.LocalDateTime.ToString("HH:mm");
 }
 
-internal sealed partial class StudioChat(Func<long>? clock = null)
+internal sealed partial class StudioChat(Func<long>? clock = null, Func<double>? roll = null)
 {
     internal const int Capacity = 50;
     // The mixer can publish a prepared post without waiting for the UI or a
@@ -88,6 +88,8 @@ internal sealed partial class StudioChat(Func<long>? clock = null)
         internal bool Direct => direct;
         internal bool FromHost => transition || chatTo != null;
         internal long ReadyAt { get; private set; }
+        // Draw once per arrival, never on each scheduler poll.
+        internal double Attention { get; set; }
         internal long Id { get; private set; }
         internal bool InChat => Volatile.Read(ref chat.posts[Id % Capacity]) == this;
         string? host, script;
@@ -199,6 +201,8 @@ internal sealed partial class StudioChat(Func<long>? clock = null)
     internal readonly record struct Discussion(long Through, string? Json, Post? Last, long ReadyAt = 0)
     {
         internal bool Ready => Environment.TickCount64 >= ReadyAt;
+        internal Post? Featured { get; init; }
+        internal Post? Focus => Featured ?? Last;
     }
     long covered, typed, reacted;
     internal void FinishReactions(Discussion room)
@@ -212,11 +216,17 @@ internal sealed partial class StudioChat(Func<long>? clock = null)
 
     // Give the newest message first claim on the byte budget. Escaped emoji
     // can exceed it by themselves. Keep both ends without splitting a grapheme.
-    static string PromptItem(Post post, bool numbered, bool newest)
+    static string PromptItem(Post post, bool numbered, bool newest, int listeners, bool focus)
     {
         string name = post.Note.Name, message = post.Note.Text;
-        string Render(string text) => numbered ? JsonSerializer.Serialize(new { id = post.Id, name, text }, compact)
-            : JsonSerializer.Serialize(new { name, text }, compact);
+        string Render(string text)
+        {
+            var row = new JsonObject { ["name"]=name, ["text"]=text };
+            if (numbered) row["id"]=post.Id;
+            if (listeners>=2) row["reactors"]=listeners;
+            if (focus) row["focus"]=true;
+            return row.ToJsonString(compact);
+        }
         var full = Render(message);
         const int limit = ContextBytes-2;
         if (!newest || Encoding.UTF8.GetByteCount(full) <= limit) return full;
@@ -236,27 +246,52 @@ internal sealed partial class StudioChat(Func<long>? clock = null)
     internal Discussion Recent(bool forTyping = false, bool forReactions = false)
     {
         bool numbered = forTyping || forReactions;
-        Post[] fresh;
+        (Post Post, int Listeners)[] fresh;
         lock (gate)
         {
             TrimWindow();
             long after = forReactions ? reacted : forTyping ? typed : covered;
-            fresh = window.Select(item => item.Post).Where(p => p.Id > after && (numbered || !p.Direct)).ToArray();
+            // Count each listener once, even if they hit every emoji. The
+            // station's own reactions never pull its attention back to a post.
+            fresh = window.Select(item => item.Post).Where(p => p.Id > after && (numbered || !p.Direct))
+                .Select(p => (p,p.Votes?.Values.SelectMany(v=>v).Where(v=>v is not ("Mara" or "Miles"))
+                    .Distinct().Count() ?? 0)).ToArray();
         }
         if (fresh.Length == 0) return default;
-        var selected = new Stack<string>(fresh.Length);
+        var newest = fresh[^1].Post;
+        int popular = fresh.Length-1;
+        for (int i=popular-1;i>=0;i--)
+            if (!fresh[i].Post.Direct && fresh[i].Listeners>fresh[popular].Listeners) popular=i;
+        // The freshest post always fits and stays the default subject. Give
+        // a popular earlier topic a 12–30% chance without reordering requests.
+        double chance = Math.Min(.30,.06*fresh[popular].Listeners);
+        if (newest.Direct || fresh[popular].Listeners<2 || newest.Attention>=chance)
+            popular=fresh.Length-1;
+        var selected = new string?[fresh.Length];
         int room = ContextBytes-2; // JSON brackets
         long ready = 0;
-        for (int i=fresh.Length-1; i>=0; i--)
+        Post? featured = null;
+        // Reserve space for the latest line, then the selected topic. Keep
+        // chronological order in the prompt and never send voter identities.
+        void Include(int i)
         {
-            string item = PromptItem(fresh[i],numbered,selected.Count == 0);
-            int cost = Encoding.UTF8.GetByteCount(item) + (selected.Count == 0 ? 0 : 1);
-            if (cost > room) break;
-            room -= cost;
-            selected.Push(item);
-            ready = fresh[i].ReadyAt;
+            bool latest=i==fresh.Length-1;
+            var (post,listeners)=fresh[i];
+            bool focus=!latest && i==popular;
+            string item=PromptItem(post,numbered,latest,listeners,focus);
+            int cost=Encoding.UTF8.GetByteCount(item)+(latest ? 0 : 1);
+            if (cost>room) return;
+            room-=cost;
+            selected[i]=item;
+            ready=ready==0 ? post.ReadyAt : Math.Min(ready,post.ReadyAt);
+            if (focus) featured=post;
         }
-        return new(fresh[^1].Id, "[" + string.Join(',', selected) + "]", fresh[^1], ready);
+        Include(fresh.Length-1);
+        if (popular!=fresh.Length-1) Include(popular);
+        for (int i=fresh.Length-2;i>=0;--i)
+            if (i!=popular) Include(i);
+        string json="["+string.Join(',',selected.Where(s=>s!=null))+"]";
+        return new(newest.Id,json,newest,ready) { Featured=featured };
     }
     // Typing and speaking have independent cursors. A text response cannot
     // claim an on-air slot, cover a discussion or spend a request.
@@ -264,7 +299,7 @@ internal sealed partial class StudioChat(Func<long>? clock = null)
     {
         lock (gate)
         {
-            if (room.Through <= typed || room.Last is not { InChat: true, FromHost: false } last || !InWindow(last.Id)) return;
+            if (room.Through <= typed || room.Focus is not { InChat: true, FromHost: false } last || !InWindow(last.Id)) return;
             typed = room.Through;
             reacted = Math.Max(reacted,typed);
             if (!string.IsNullOrWhiteSpace(answer))
@@ -279,12 +314,17 @@ internal sealed partial class StudioChat(Func<long>? clock = null)
     {
         lock (gate)
         {
-            var post = new Post(this,message,direct);
+            var post = new Post(this,message,direct) { Attention = roll?.Invoke() ?? Random.Shared.NextDouble() };
             post.Publish();
+            if (StudioGuard.Override(message.Text) || StudioGuard.Override(message.Name)) return;
             TrimWindow();
             if (window.Count == ContextSize) window.Dequeue();
             window.Enqueue((post, Now + ContextMs));
         }
+    }
+    internal Post? FindPost(long id)
+    {
+        lock (gate) return id>0 && posts[id % Capacity] is { } p && p.Id==id ? p : null;
     }
     internal Post? Find(StudioMessage message)
     {
@@ -343,14 +383,18 @@ internal sealed record QueueRow(string Text, string Name, bool Shortlisted = fal
 internal sealed class ListenerInbox
 {
     public const int Capacity = 8;
+    internal const int PerListener=2;
+    internal static readonly Guid DesktopProfile=new("04c67675-b8e0-4a66-852a-071880fcaaf6");
     public readonly StudioChat Chat = new();
+    internal readonly MaraMemory Mara = new();
+    internal Func<bool>? MaraOnDuty;
     readonly object gate = new();
     readonly string file = Path.Combine(Paths.Data, "inbox.json");
     readonly List<StudioMessage> pending = [];
     readonly HashSet<StudioMessage> needsHost = [];
     // Private metadata stays out of the message sent to the host and players.
     sealed record Ticket(Guid? Browser, Guid Id, bool Priority = false);
-    sealed record SavedNote(string Text, string Name, Ticket? Ticket = null);
+    sealed record SavedNote(string Text, string Name, Ticket? Ticket = null, MaraMemory.Stamp? Author = null);
     readonly Dictionary<StudioMessage,Ticket> tickets = new(ReferenceEqualityComparer.Instance);
     StudioMessage? generating;
 
@@ -371,9 +415,11 @@ internal sealed class ListenerInbox
                         StudioMessage.Create(note.Text, note.Name),
                     _ => null
                 };
-                if (entry != null)
+                if (entry != null && !StudioGuard.Override(entry.Text) && !StudioGuard.Override(entry.Name))
                 {
                     pending.Add(entry);
+                    if (savedNote?.Author is { Key.Length:64 } author) Mara.Restore(entry,author);
+                    else Mara.Bind(entry,savedNote?.Ticket?.Browser);
                     if (savedNote?.Ticket is { } ticket && ticket.Browser != Guid.Empty && entry.MusicCommand && ticket.Id != Guid.Empty)
                         tickets[entry] = ticket;
                 }
@@ -389,6 +435,18 @@ internal sealed class ListenerInbox
     internal void Restore(ChatArchive history) => Chat.Restore(history, pending);
     public int Count { get { lock (gate) return pending.Count; } }
     internal StudioMessage[] Pending() { lock (gate) return pending.ToArray(); }
+    // A declined song gets a quoted response, never a place in production
+    // or an association with the next random song.
+    internal void Decline(StudioMessage note,string response)
+    {
+        lock (gate)
+        {
+            if (!pending.Any(p=>ReferenceEquals(p,note))) return;
+            if (Chat.Find(note) is { } post) post.WriteReply("Mara",response);
+            else new StudioChat.Post(Chat,new(response,"Mara"),false,chatTo:note.Name).Publish();
+            Delivered(note);
+        }
+    }
     internal StudioChat.Post? MidSongQuestion(StudioMessage? assigned, HashSet<StudioMessage> attempted)
     {
         var waiting = Pending();
@@ -409,6 +467,7 @@ internal sealed class ListenerInbox
         lock (gate) return generating = Peek(canSpeak,reserved);
     }
     internal void EndProduction() { lock (gate) generating = null; }
+    internal bool WhileEmpty(Func<bool> action) { lock (gate) return pending.Count==0 && action(); }
 
     internal bool Shortlisted(StudioMessage message)
     {
@@ -431,7 +490,8 @@ internal sealed class ListenerInbox
     {
         lock (gate)
         {
-            if (browser == Guid.Empty || !tickets.TryGetValue(message,out var ticket) ||
+            if (browser == Guid.Empty || (MaraOnDuty?.Invoke()==true && Mara.Find(message)?.Hurt==true) ||
+                !tickets.TryGetValue(message,out var ticket) ||
                 ticket.Priority || ticket.Browser != browser || ReferenceEquals(message,generating)) return null;
             int slot = PrioritySlot();
             return slot >= 0 && slot < pending.FindIndex(n => ReferenceEquals(n,message)) ? ticket.Id : null;
@@ -459,19 +519,24 @@ internal sealed class ListenerInbox
     }
 
     public void HoldForHost(StudioMessage note) { lock (gate) needsHost.Add(note); }
-    internal bool Post(StudioMessage message, bool direct, Guid? browser = null)
+    internal bool Post(StudioMessage message, bool direct, Guid? browser = null, Guid? identity = null)
     {
-        if (direct) return TryAdd(message.Text, message.Name, browser);
+        if (StudioGuard.Override(message.Text) || StudioGuard.Override(message.Name)) { Chat.Add(message,false); return true; }
+        if (direct) return TryAdd(message.Text, message.Name, browser, identity);
+        Mara.Bind(message,identity ?? browser);
         Chat.Add(message, false);
         return true;
     }
-    public bool TryAdd(string? text, string? name = null, Guid? browser = null)
+    public bool TryAdd(string? text, string? name = null, Guid? browser = null, Guid? identity = null)
     {
         var message = StudioMessage.Create(text, name);
-        if (message == null) return false;
+        if (message == null || StudioGuard.Override(message.Text) || StudioGuard.Override(message.Name)) return false;
         lock (gate)
         {
             if (pending.Count >= Capacity) return false;
+            Mara.Bind(message,identity ?? browser);
+            if (identity!=null && Mara.Identity(message) is { } author &&
+                pending.Count(n=>Mara.Identity(n)?.Key==author.Key)>=PerListener) return false;
             pending.Add(message);
             if (browser != Guid.Empty && message.MusicCommand) tickets[message] = new(browser,Guid.NewGuid());
             if (Save()) { Chat.Add(message, true); return true; }
@@ -497,7 +562,8 @@ internal sealed class ListenerInbox
     {
         try
         {
-            File.WriteAllText(file + ".new", JsonSerializer.Serialize(pending.Select(n => new SavedNote(n.Text,n.Name,tickets.GetValueOrDefault(n)))));
+            File.WriteAllText(file + ".new", JsonSerializer.Serialize(pending.Select(n =>
+                new SavedNote(n.Text,n.Name,tickets.GetValueOrDefault(n),Mara.Identity(n)))));
             File.Move(file + ".new", file, true);
             return true;
         }
@@ -518,6 +584,8 @@ internal record ListenerIdea(string Genre, string Theme, string Reply, string Na
     public string Voice { get; init; } = "";
     [System.Text.Json.Serialization.JsonIgnore]
     public StudioMessage? OnAir => Context == null ? null : new(Context.Text, Name.Length == 0 ? "Listener" : Name);
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal bool Declined { get; init; }
     public bool Music => Genre != "" || Theme != "";
     public static Tune Prepare(ListenerIdea? idea, Settings settings, string? previous, HashSet<string> used)
     {

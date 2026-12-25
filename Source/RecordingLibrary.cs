@@ -10,7 +10,7 @@ internal sealed class RecordingLibrary
     static readonly Regex Filename = new(
         @"^(?<time>[0-9]{8}-[0-9]{6}-[0-9]{3}) - (?<title>.{1,72}) - (?<seed>-?[0-9]{1,10})\.(?:mp3|wav)$",
         RegexOptions.CultureInvariant);
-    internal sealed record Entry(string Path, long Size, long Stamp, PlaylistRow? Row)
+    internal sealed record Entry(string Path, long Size, long Stamp, PlaylistRow? Row,bool? Vocals=null)
     {
         internal bool Legacy => Path.EndsWith(".wav",StringComparison.OrdinalIgnoreCase);
         internal bool Voice => Row == null;
@@ -55,7 +55,7 @@ internal sealed class RecordingLibrary
             if (file.Length > 26_000_000 || Mp3Recording.Inspect(input,voice) is not { } info) return null;
             PlaylistRow? saved = voice ? null : new("Saved songs",info.Title,info.Genre,info.Bpm,
                 info.Samples / Song.Hz,id ?? Guid.NewGuid(),"Ready",info.Prompt);
-            return new(path,file.Length,file.LastWriteTimeUtc.Ticks,saved);
+            return new(path,file.Length,file.LastWriteTimeUtc.Ticks,saved,info.Vocals);
         }
         // Original PCM recordings, with or without the 1.11 nwpl metadata chunk.
         using var reader = new BinaryReader(input);
@@ -115,6 +115,12 @@ internal sealed class RecordingLibrary
         return file.Exists && !file.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
             file.Length == entry.Size && file.LastWriteTimeUtc.Ticks == entry.Stamp;
     }
+
+    // Archive IDs are session-local. Match a saved deck to its original recording
+    // on startup so the queue does not duplicate it or lose its download button.
+    internal static bool Matches(Entry entry,Tune track) =>
+        entry.Row is { } row && row.Title==track.Title && row.Bpm==track.Bpm && row.Genre==track.Genre &&
+        Path.GetFileNameWithoutExtension(entry.Path).EndsWith(" - "+track.Seed.ToString(CultureInfo.InvariantCulture),StringComparison.Ordinal);
 
     internal static FileStream Open(Entry entry)
     {

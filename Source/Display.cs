@@ -46,7 +46,7 @@ public sealed class Spectrum : FrameworkElement
     internal float[] Levels { get; } = new float[Count];
     internal void SampleWave(float[] wave)
     {
-        for (int i = 0; i < wave.Length; i++) wave[i] = pcm[i * 8];
+        for (int i = 0; i < wave.Length; i++) wave[i] = pcm[pcm.Length - (wave.Length - i) * 4];
     }
     internal void Show(Mixer bus, bool play)
     {
@@ -69,8 +69,11 @@ public sealed class Spectrum : FrameworkElement
             float energy = 0;
             if (play)
                 for (int k = start; k < end; k++) energy += fft[k].X * fft[k].X + fft[k].Y * fft[k].Y;
-            float v = Math.Clamp((10 * MathF.Log10(energy + 1e-10f) + 65f) / 45f, 0, 1) * 10;
-            Levels[i] = v;
+            float db = 10 * MathF.Log10(energy + 1e-10f);
+            float v = Math.Clamp((db + 65f) / 45f, 0, 1) * 10;
+            // The meter saturates early for readability. Give the visuals
+            // another 16 dB of attack headroom for kicks and loud passages.
+            Levels[i] = Math.Clamp((db + 65f) / 6.1f, 0, 10);
             float level = Math.Max(v, bands[i] - .76f);
             float peak = Math.Max(level, peaks[i] - .3f);
             changed |= (int)level != (int)bands[i] || (int)peak != (int)peaks[i];

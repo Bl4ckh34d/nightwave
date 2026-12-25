@@ -14,6 +14,12 @@
 **/inbox.json.new
 **/chat.json
 **/chat.json.new
+**/mara-memory.json
+**/mara-memory.json.new
+**/resume.nw
+**/resume.nw.new
+**/recent-plays.json
+**/recent-plays.json.new
 **/credits.json
 **/credits.json.new
 *.gguf

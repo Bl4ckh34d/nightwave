@@ -8,16 +8,106 @@ static void Check(bool condition, string label)
     Console.WriteLine("PASS " + label);
 }
 
+static Models TestModels()
+{
+    var m = Models.Load();
+    return Environment.GetEnvironmentVariable("NIGHTWAVE_TEST_GGUF") is { Length: >0 } file
+        ? m with { Gemma=Path.GetFullPath(file) } : m;
+}
+
+// Raw fixture loopback for local listening tests. No station, files from
+// the library or host configuration are accessed by this command.
+if (args is ["--master-check", var pcmPath, var masterPath, var channelsText])
+{
+    int channels = int.Parse(channelsText);
+    var sourceBytes = File.ReadAllBytes(pcmPath);
+    var samples = new float[sourceBytes.Length / 4];
+    Buffer.BlockCopy(sourceBytes,0,samples,0,sourceBytes.Length);
+    AudioMaster.Process(samples,channels);
+    Buffer.BlockCopy(samples,0,sourceBytes,0,sourceBytes.Length);
+    using var masterOutput = File.Open(masterPath,FileMode.CreateNew);
+    masterOutput.Write(sourceBytes);
+    return;
+}
+
+if (args is ["--handover",var songsFolder,var output] && output is "desktop" or "paused")
+{
+    await LegacyHandover.Prepare(songsFolder,output=="desktop");
+    return;
+}
+
+if (args is ["--pronounce-check"])
+{
+    Paths.Models=TestModels();
+    using var limit=new CancellationTokenSource(TimeSpan.FromMinutes(3));
+    string[] handles=["St4rl1ght","16Bit_","Aurora","R4v3n","DJ_Night-Owl"];
+    await Host.PrepareNames(handles,limit.Token);
+    foreach (var handle in handles) Console.WriteLine(handle+" => "+ListenerNames.Reading(handle));
+    var crowd=new Presence.Batch([new(Guid.NewGuid(),handles[0],true,1),new(Guid.NewGuid(),handles[1],true,1),
+        new(Guid.NewGuid(),handles[2],false,1)]);
+    var greeting=await Host.Greet(crowd,"Mara",true,limit.Token,false);
+    Console.WriteLine("Group => "+greeting?.Text);
+    return;
+}
+
+if (args is ["--rapport-check"])
+{
+    Paths.Models=TestModels();
+    var sandbox=Directory.CreateTempSubdirectory("nightwave-rapport-");
+    Paths.Data=sandbox.FullName;
+    try
+    {
+        var memory=new MaraMemory();
+        using var limit=new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        foreach(var phrase in new[]{
+            "@Mara, that sound just made my cat file a noise complaint.",
+            "@Mara I personally despise you. You are a worthless piece of trash.",
+            "@Mara, I hate you. You are a pathetic, worthless excuse for a person.",
+            "@Mara you are garbage and I genuinely wish you would disappear forever.",
+            "@Mara play some techno",
+            "@Mara, I'm really sorry I was so mean to you. I went too far. Please forgive me."})
+        {
+            var msg=new StudioMessage(phrase,"Lee");
+            memory.Bind(msg,null);
+            if(phrase=="@Mara play some techno")
+            {
+                var decision=await Host.Interpret(msg,"Mara",true,limit.Token,memory:memory);
+                Check(decision.Declined && !decision.Music,"host declines an unwanted request");
+            }
+            else
+            {
+                var result=await Host.Classify(msg,"Mara",true,limit.Token,true,false,memory);
+                Console.WriteLine($"{result.Note["attitude"]} rapport {memory.Find(msg)?.Rapport}");
+            }
+        }
+        var follow=new StudioMessage("@Mara play some techno","Lee");
+        memory.Bind(follow,null);
+        Check(memory.Find(follow) is { Hurt:false } && memory.Decline(follow,"Mara")==null,"local model recognizes a personal apology");
+        foreach (string mood in new[]{"sassy","flirty"})
+        {
+            var reply=await Host.DirectComment(new($"@Mara, give me a {mood} greeting. Sound very {mood}!", "Lee"),"Mara",true,limit.Token,false);
+            Console.WriteLine($"{mood} => {reply?.Emotion}");
+            Check(reply?.Emotion==mood,"requested voice direction "+mood);
+        }
+    }
+    finally
+    {
+        foreach (string ext in new[]{"",".new"}) File.Delete(Path.Combine(sandbox.FullName,"mara-memory.json"+ext));
+        sandbox.Delete();
+    }
+    return;
+}
+
 if (args is ["--ads-check"])
 {
-    Paths.Models = Models.Load();
+    Paths.Models = TestModels();
     await CheckAds.Model(Check);
     return;
 }
 
 if (args is ["--emotion-check"])
 {
-    Paths.Models = Models.Load();
+    Paths.Models = TestModels();
     using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(165));
     var testTrack = new Tune("Glass Arcade", "Techno", 136, "tense", "dry kick and bass", 803);
     foreach (var (djName, message) in new[] {
@@ -34,7 +124,7 @@ if (args is ["--emotion-check"])
 
 if (args is ["--text-check"])
 {
-    Paths.Models = Models.Load();
+    Paths.Models = TestModels();
     if (!Host.CudaInstalled || await Install.NvidiaMemory(CancellationToken.None) is not { } gpu ||
         Host.GpuMargin(gpu.Total, gpu.Free) is not int margin)
         throw new InvalidOperationException("Check requires a CUDA llama.cpp build and enough available memory");
@@ -53,7 +143,7 @@ if (args is ["--text-check"])
 if (args is ["--typing-check"])
 {
     // One synthetic room, no chat files, no real requests, no TTS and no GPU.
-    Paths.Models = Models.Load();
+    Paths.Models = TestModels();
     using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(75));
     foreach (string speaker in new[] { "Mara", "Miles" })
     {
@@ -89,7 +179,7 @@ if (args is ["--typing-check"])
 if (args is ["--comment-check"] or ["--direct-comment-check"])
 {
     // A real short voice over a silent test track. No station, saved messages or audio files.
-    Paths.Models = Models.Load();
+    Paths.Models = TestModels();
     var scratch = Directory.CreateTempSubdirectory("Nightwave-Comment-");
     Paths.Data = scratch.FullName;
     try
@@ -152,7 +242,7 @@ if (args is ["--comment-check"] or ["--direct-comment-check"])
 
 if (args is ["--room-check"])
 {
-    Paths.Models = Models.Load();
+    Paths.Models = TestModels();
     var discussion = new StudioChat();
     discussion.Add(new("That kick sounds like the last train home.", "Alex"), false);
     discussion.Add(new("Then I'm missing my stop. The bass is too good.", "Sam"), false);
@@ -174,7 +264,7 @@ if (args is ["--playlist-server"])
 {
     // Short-lived, loopback-only fixture for the mobile download test. No real inbox or station.
     bool realAds = Environment.GetEnvironmentVariable("NIGHTWAVE_REAL_AD_TEST") == "1";
-    if (realAds) Paths.Models = Models.Load();
+    if (realAds) Paths.Models = TestModels();
     var previewFolder = Directory.CreateTempSubdirectory("Nightwave-Playlist-");
     try
     {
@@ -284,7 +374,7 @@ if (args is ["--compare-hosts", _, ..])
 
 if (args is ["--reply", var presenter, var questionText, ..])
 {
-    Paths.Models = Models.Load();
+    Paths.Models = TestModels();
     var sample = new StudioMessage(questionText, "Alex");
     bool explicitMode = !args.Contains("--clean");
     var reply = await Host.Interpret(sample, presenter, explicitMode, CancellationToken.None);
@@ -305,7 +395,7 @@ if (args is ["--reply", var presenter, var questionText, ..])
 
 if (args is ["--listener", var hostName, var listenerText, ..] && args.Length <= 4)
 {
-    Paths.Models = Models.Load();
+    Paths.Models = TestModels();
     var start = new Tune("Open Sky", "Space Ambient", 68, "spacious", "Soft gliding pads and sparkling bells", 802);
     var note = new StudioMessage(listenerText, args.Length == 4 ? args[3] : "");
     var idea = await Host.Interpret(note, hostName, true, CancellationToken.None);
@@ -321,7 +411,7 @@ if (args is ["--listener", var hostName, var listenerText, ..] && args.Length <=
 
 if (args is ["--audition", var host] && host is "Mara" or "Miles")
 {
-    Paths.Models = Models.Load();
+    Paths.Models = TestModels();
     var outgoing = new Tune("Reactor Room", "Techno", 134, "", "A metallic hi-hat riff winding around a distorted kick", 102);
     var incoming = new Tune("Break Point", "Drum & Bass", 174, "", "A chopped breakbeat, rolling snares and a heavy Reese bass drop", host == "Mara" ? 125 : 126);
     var words = await Host.Write(outgoing, incoming, host, true, CancellationToken.None);
@@ -350,7 +440,7 @@ if (args is ["--setup-check"])
 }
 if (args is ["--vocal-check"] or ["--short-check"])
 {
-    Paths.Models = Models.Load();
+    Paths.Models = TestModels();
     bool shortTrack = args[0] == "--short-check";
     var wish = new ListenerIdea("Bossa Nova", "A train ride through a rainy city", "Enjoy the ride!", "")
         { Singing = true, Language = "French", Voice = "smoky female alto, intimate delivery" };
@@ -358,6 +448,8 @@ if (args is ["--vocal-check"] or ["--short-check"])
         Genres = ["Techno"], Seconds = shortTrack ? 0 : 120, RandomRange = new(60,75)
     }, null, []);
     var plan = await Host.Design(draft, [], CancellationToken.None);
+    Console.WriteLine($"Plan {plan.Genre} / {plan.Vocals} / {Ace.Caption(plan).Length + Ace.Lyrics(plan).Length} chars / " +
+        string.Join(' ', (plan.Lyrics ?? "").Split('\n').Where(l=>l.StartsWith('[')).Select(l=>l.Split(']')[0]+"]")));
     Check(plan.Genre == "Bossa Nova" && plan.Vocals && plan.Lyrics?.Contains("[Chorus]") == true &&
         Ace.Caption(plan).Length + Ace.Lyrics(plan).Length <= 4096, "local vocal brief and sectioned lyrics");
     string stage = "";
@@ -376,7 +468,7 @@ if (args is ["--vocal-check"] or ["--short-check"])
 if (args is ["--broadcast", var voice])
 {
     Directory.CreateDirectory(Paths.Data);
-    Paths.Models = Models.Load();
+    Paths.Models = TestModels();
     var settings = new Settings { Male = voice == "Miles", Narrator = voice != "off", Volume = 45, Seconds = 120 };
     var station = new Radio(settings);
     var timer = Stopwatch.StartNew();
@@ -605,11 +697,56 @@ Check(Genre.Valid(rotation).Length == Genre.All.Length, "every genre appears onc
 var solo = initial with { Genres = ["Space Ambient"], Male = true, Narrator = false };
 Check(Tune.Pick(solo, "Space Ambient", seen).Genre == "Space Ambient", "single-genre rotation");
 const int hz = Song.Hz;
+// The same offline dynamics protect speech, music and exports. Keep an
+// ordinary passage untouched, then exercise treble and broadband peaks.
+foreach (int channels in new[] { 1, 2 })
+{
+    var probe = new float[channels*(hz+37)];
+    for (int i=0;i<probe.Length/channels;i++)
+    {
+        float value = .1f*MathF.Sin(2*MathF.PI*i*(i<hz/2 ? 450 : 8500)/hz);
+        for (int ch=0;ch<channels;ch++) probe[i*channels+ch]=ch==0 ? value : -value*.5f;
+    }
+    var reference = probe.ToArray();
+    AudioMaster.Process(probe,channels);
+    int speech = channels*hz/4, sharp = channels*hz*3/4;
+    Check(probe.AsSpan(speech,240).SequenceEqual(reference.AsSpan(speech,240)) &&
+        Math.Abs(probe[sharp+channels]) < Math.Abs(reference[sharp+channels])*.83f &&
+        Math.Abs(probe[sharp+channels]) > Math.Abs(reference[sharp+channels])*.42f,
+        $"transparent midrange and selective treble control ({channels} channels)");
+    if (channels==2)
+        Check(Enumerable.Range(0,probe.Length/2).All(i=>Math.Abs(probe[i*2]*.5f+probe[i*2+1])<1e-6f),
+            "stereo-linked dynamics preserve the image");
+    Array.Fill(probe,.04f);
+    probe[hz/2*channels]=1.9f;
+    probe[^1]=-1.8f;
+    AudioMaster.Process(probe,channels);
+    Check(probe.All(x=>float.IsFinite(x)&&Math.Abs(x)<=(channels==1 ? .621f : .821f)) &&
+        probe[(hz/2-70)*channels]<.038f && probe[0]==.04f &&
+        Math.Abs(probe[hz*3/4*channels]-.04f)<.001f, "peak lookahead, release and partial final block");
+}
 Song Tone(int id, float l, float r)
 {
     var pcm = new float[hz * 2 * 40];
     for (int i = 0; i < pcm.Length; i += 2) { pcm[i] = l; pcm[i + 1] = r; }
     return new(new("Song " + id, "Techno", 132, "", "", id), pcm, "");
+}
+{
+    // Reproducible broadband noise with and without a 40 ms periodic defect.
+    var randomGrid=new Random(4096);
+    var grid=new float[hz*2*16];
+    for (int i=0;i<grid.Length;i++) grid[i]=(float)(randomGrid.NextDouble()-.5)*.16f;
+    Check(!AudioMaster.ReduceGrid(grid), "unmodulated recordings bypass grid correction");
+    for (int i=0;i<grid.Length;i++) grid[i]*=1+.12f*MathF.Cos(2*MathF.PI*((i/2)%1920)/240);
+    double Line()
+    {
+        double sum=0;
+        for (int i=0;i<grid.Length;i++) sum+=grid[i]*grid[i]*Math.Cos(2*Math.PI*((i/2)%1920)/240);
+        return Math.Abs(sum);
+    }
+    double modulationBefore=Line();
+    Check(AudioMaster.ReduceGrid(grid) && Line()<.65*modulationBefore,
+        "coherent treble modulation at a multiple of 25 Hz is reduced");
 }
 var one = Tone(1, .18f, .14f);
 var two = Tone(2, .10f, .22f);
@@ -641,6 +778,34 @@ var fourth = Tone(4, .13f, .2f);
     Check(airedRows[^1].Name == "Mara" && airedRows[^1].Text == introLine.Script &&
         airedRows[0].Text == demo.Text && airedRows.Count(p => p.Text == introLine.Script || p.Reply == introLine.Script) == 1,
         "late spoken reply appears once at the live end of a long chat");
+    var fans = new StudioChat(roll: () => .13);
+    fans.Add(new("I vote for the cat on drums.","Lee"),false);
+    fans.Add(new("Did anyone hear the bass?","Sam"),false);
+    foreach (string emoji in new[] {"💩","🖕","🔥"})
+        Check(fans.React(new(1,emoji,true),"voter-A")==200,"new reactions work on an active listener post");
+    fans.React(new(1,"🔥",true),"Mara");
+    fans.React(new(1,"🖕",true),"Miles");
+    Check(fans.Recent().Focus?.Id==2,"a single listener and the hosts cannot inflate a topic");
+    fans.React(new(1,"🔥",true),"voter-B");
+    Check(fans.Recent().Focus?.Id==2,"two votes give a smaller boost than three");
+    fans.React(new(1,"🔥",true),"voter-C");
+    var focusRoom=fans.Recent(forTyping:true);
+    Check(focusRoom.Focus?.Id==1 && focusRoom.Through==2 && fans.Recent().Focus?.Id==1 &&
+          focusRoom.Json!.Contains("\"reactors\":3") && focusRoom.Json.Contains("\"focus\":true") &&
+          focusRoom.Json.Contains("bass") && !focusRoom.Json.Contains("voter") && fans.Recent(forTyping:true)==focusRoom,
+          "popular topic can win without hiding the fresh post, exposing voters or rerolling on polls");
+    fans.FinishTyping(focusRoom,"Mara","The cat keeps better time than me.");
+    Check(fans.Read(false)[^1] is { ChatTo:"Lee", Quote.Name:"Lee" } &&
+        fans.Recent(forTyping:true)==default && fans.Recent().Through==2,
+        "crowd favorite gets the correct quote and independent spoken opportunity");
+    var quietRoom = new StudioChat(roll: () => .31);
+    quietRoom.Add(new("Older popular post","Lee"),false);
+    for(int j=0;j<10;j++) quietRoom.React(new(1,"👏",true),"viewer-"+j);
+    quietRoom.Add(new("Quiet newcomer","Kim"),false);
+    Check(quietRoom.Recent().Focus?.Note.Name=="Kim", "unreacted fresh posts retain priority most of the time");
+    quietRoom.Add(new("@Mara, chocolate or vanilla?","Pat"),true);
+    Check(quietRoom.Recent(forTyping:true).Focus?.Note.Name=="Pat","direct chat takes precedence over popularity");
+
     var longChat = new StudioChat();
     for (int i=1; i<=200; i++) longChat.Add(new("Line " + i,"Lou"),false);
     foreach (var snapshot in new[] { longChat.Recent(), longChat.Recent(forTyping:true), longChat.Recent(forReactions:true) })
@@ -1016,6 +1181,7 @@ var temp = Directory.CreateTempSubdirectory("Nightwave-Checks-");
 try
 {
     Paths.Data = temp.FullName;
+    await CheckStation.Run(one,two,third,Check);
     await CreditChecks.Run(one, two, third, Check);
     await CheckAds.Run(Check);
     long clock = 0;
@@ -1106,6 +1272,7 @@ try
             (int)(await client.GetAsync(open+"/listen/"+PhoneServer.NewInvite()+"/state")).StatusCode == 404 &&
             (int)(await client.GetAsync(open+"/live.mp3")).StatusCode == 404, "guest routes require an invitation");
         Check((await client.GetStringAsync(prefix+"/")).Contains("<body data-guest>") &&
+            (await client.GetStringAsync(owner+"/")).Contains("<body>") &&
             (await client.GetStringAsync(prefix+"/Visuals.js")).Contains("class NightwaveShaders") &&
             !(await client.GetStringAsync(owner+"/settings")).Contains(invitation), "guest page, shader bundle and private key isolation");
         var visitorState = JsonNode.Parse(await client.GetStringAsync(prefix+"/state"))!;
@@ -1572,6 +1739,12 @@ try
           Host.VoicePrompt(gleeful,"Mara",true,template).Contains("excitement") &&
           Host.VoicePrompt(gleeful,"Mara",false,template).EndsWith(") " + gleeful.Text),
           "emotion reaches Vox separately from the transcript even with clean banter");
+    foreach (string dj in new[] { "Mara", "Miles" })
+    {
+        var sassyLine = Host.ParseLine("""{"text":"Oh, you thought you ate.","emotion":"sassy"}""",dj);
+        Check(sassyLine.Emotion=="sassy" && Host.VoicePrompt(sassyLine,dj,true,template).StartsWith("(Sassy") &&
+              sassyLine.Text=="Oh, you thought you ate.", dj+" can choose a sassy delivery");
+    }
     var softLine = Host.ParseLine("""{"text":"Lean in.","emotion":"quiet"}""","Miles");
     Check(Host.VoicePrompt(softLine,"Miles",false,template).Contains("whisper") &&
           Host.VoicePrompt(softLine,"Miles",false,template).Contains("male radio DJ speaking English") &&
@@ -1605,6 +1778,11 @@ try
         Ace.Lyrics(noSinging) == "[Instrumental]", "mixed respects listener vocals and the instrumental switch");
     Check(!Host.LyricForm(60).Contains("Verse 2") && Host.LyricForm(120).Contains("Verse 2"),
         "short vocal tracks get a compact arrangement below two minutes");
+    const string lyricFields = """{"verse":["First","Line"],"verse2":["Second","Line"],"chorus":["Chorus","Line"],"outro":["Final","Line"]}""";
+    Check(Host.Sections(lyricFields,75,2048).Split("[Chorus]").Length==2 &&
+        Host.Sections(lyricFields,180,2048).Split("[Chorus]").Length==3 &&
+        !Host.Sections(lyricFields,75,2048).Contains("[Verse 2]"),
+        "Nightwave controls ACE lyric tags even if the model writes in a different language");
     var words = Host.CleanLyrics("Title\n[Verse]\nUne lumiere\nUn regard\nUn feu\n[Chorus]\nEncore\n" + new string('x',4100), 4096 - Ace.Caption(sung).Length);
     Check(words.StartsWith("[Verse]") && words.EndsWith("Encore") && Ace.Lyrics(sung with { Lyrics = words }) == words &&
         !JsonSerializer.Serialize(sung with { Lyrics = words }).Contains("Encore"), "structured lyrics stay in the ACE budget and out of WAV metadata");
@@ -1752,7 +1930,7 @@ finally
     if (File.Exists(Paths.SettingsFile)) File.Delete(Paths.SettingsFile);
     var inboxPath = Path.Combine(temp.FullName, "inbox.json");
     if (File.Exists(inboxPath)) File.Delete(inboxPath);
-    foreach (string leaf in new[] {"fixture.bin","fixture.bin.nightwave-part","station.log","chat.json","chat.json.new"})
+    foreach (string leaf in new[] {"fixture.bin","fixture.bin.nightwave-part","station.log","chat.json","chat.json.new","mara-memory.json","recent-plays.json","resume.nw"})
     {
         var path = Path.Combine(temp.FullName,leaf);
         if (File.Exists(path)) File.Delete(path);

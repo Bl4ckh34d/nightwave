@@ -14,16 +14,18 @@ Nightwave prepares up to two songs ahead. Pausing holds your place. A fresh inst
 2. Choose a model folder in **Nightwave setup**. Check available storage and VRAM, then click **Install missing tools**. Allow about 43 GB of free space for a fresh setup. The estimate varies with the GPU and installed tools. Keep the PC online during installation. Cancel and retry in the same folder to reuse completed files and resume supported downloads.
 3. Press **Play**. Give the station time to generate the first song. Open the wrench to choose genres, song length, singing and a host. To check existing installations, use **Local models → Run setup**. Select **Use local files** to configure your own engines.
 
-Automatic setup targets Windows x64 with a [supported NVIDIA GPU and working driver](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/v0.1.2/docs/INSTALL.md). The player includes its .NET runtime. Setup checks for Microsoft Visual C++ and Edge WebView2, installs missing runtimes and prepares Python, PyTorch, CUDA libraries and FFmpeg. Windows may ask for permission. Your GPU driver stays unchanged.
+Automatic setup targets Windows x64 with a [supported NVIDIA GPU and working driver](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/v0.4.1/docs/INSTALL.md). The player includes its .NET runtime. Setup checks for Microsoft Visual C++ and Edge WebView2, installs missing runtimes and prepares Python, PyTorch, CUDA libraries and FFmpeg. Windows may ask for permission. Your GPU driver stays unchanged.
 
 ## Music and voices
 
 ![Genre pool, song length and host controls](docs/settings.png)
 
 - **Random genre pool** has 2,240 choices including the [MusicBrainz genre list](https://musicbrainz.org/genres). Search for `dnb`, `jazz` or a different style. **Selected only** shows your rotation. **Original eight** restores Techno, Electro, Post-rock, Space Ambient, Trance, Goa Trance, Drum & Bass and Dubstep.
-- **Mixed** is the default. Each unprompted track has an even chance of singing. The local language model can write original verses and choruses and suggest a language, voice and delivery. [ACE Music](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/v0.1.2/docs/PROMPTING.md) renders the performance. **Instrumental only** takes priority over requests for singing.
+- **Mixed** is the default. Each unprompted track has an even chance of singing. The local language model can write original verses and choruses and suggest a language, voice and delivery. [ACE Music](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/v0.4.1/docs/PROMPTING.md) renders the performance. **Instrumental only** takes priority over requests for singing.
 - Choose **Random** under **Track length** to set a minimum and maximum from **1:00 to 10:00** in 15-second steps. The range starts at **2:00–10:00**. Nightwave picks a whole number of bars within your range for each new track. Switching to a fixed length keeps your range for later. Songs already rendering or queued keep their original length. The generated performance can drift from the planned beat.
 - **Enable narrator** and **Explicit banter** control the hosts separately from song vocals. Mara and Miles answer in English and can talk about the genre, instruments and change of pace. They use production notes. The music director sees up to five recent ideas to help vary the songs.
+
+Nightwave checks new music for a repeating 40 ms pattern in the treble reported in [ACE Music issue 111](https://github.com/ACE-Music/ACE-Music-V1-Flash/issues/111). When the pattern persists across independent sections, the player applies a small correction to that frequency band. Both songs and announcements get dynamic de-essing and smooth peak control before playback and MP3 export. The player leaves existing recordings alone. Some roughness can remain in the generated voice.
 
 ### Side panels
 
@@ -60,26 +62,36 @@ Set **Music** and **Narrator** independently on the PC or in the private web pla
 
 On upgrade, the previous **Last 10** music setting becomes **Last 100**. All and None stay as selected. Older enabled checkboxes map to All and disabled checkboxes map to None. Nightwave applies the selected limits and converts retained Nightwave WAVs to MP3 in the background. It verifies each replacement before removing the original. If conversion fails, the WAV stays in place. Unfinished conversions resume the next time you open Nightwave.
 
-Stop clears the live queue. Retained songs remain downloadable across restarts and never rejoin the playback queue automatically. The web player can show the original music prompt stored with a song. A saved announcement can include a listener's name or request. If an export would leave less than 1 GB free, or the folder is unwritable, the PC shows a save error and playback continues.
+**Close** saves the playback position, crossfade, current song, up to two prepared songs and their recorded breaks in a one-use local `resume.nw` file. Playback resumes on the PC if its speakers were playing. Otherwise press Play to continue. Closing needs enough free space for the queued PCM audio, up to about 1 GB. The player consumes the file at startup even with retention set to None. An unfinished render needs to restart. **Stop** deliberately clears the live queue.
+
+**After rapid skips** the producer can fill one empty slot with a retained MP3 from the selected genres and give it a fresh introduction. A pending studio request always takes priority. A two-hour exclusion window follows playback across restarts. Instrumental mode excludes older recordings whose vocal status is unknown. With music retention set to None, the producer always generates fresh tracks.
+
+Retained songs remain downloadable across restarts. The web player can show the original music prompt stored with a song. A saved announcement can include a listener's name or request. If an export would leave less than 1 GB free, or the folder is unwritable, the PC shows a save error and playback continues.
 
 ### Talk to the studio
 
 Enter an optional **Name** and a message on either player. Press **Enter** or **Send**. Leave the name blank for **Listener1**, **Listener2** and so on. The station reserves names across active players without accounts. If another listener has the same name, even with different capitalization, the station adds a number. Mara and Miles are reserved. A disconnected browser's reservation expires after two minutes without a check-in. Everyone with station access can read the chat.
 
+The web player remembers your chosen name locally. An HTTP-only browser cookie lets Mara recognize a listener after a rename. A new browser or cleared site data creates a new identity. This is a convenience for regulars, not account authentication. Gemma chooses a natural spoken pronunciation for handles. The original spelling stays in chat.
+
+- **Joining and leaving.** The DJ can greet several named listeners together or comment on departures, mid-song or in a transition. A working audio stream counts as listening. A brief reconnect gets an 18-second grace period. A host can skip the greeting, and a listener who drops out before recording is removed from the welcome.
+- **Mara’s memory.** Mara keeps up to three brief memories and a rapport score for each of up to 256 listeners. Repeated personal attacks can make her decline a song request until an apology. Jokes, swearing and criticism of the music are allowed. This has no effect on credits or access to the stream.
+
 - **Read along.** Each spoken line appears once as a new chat post when the host comes on air, including after **Next**. Replies quote the listener when the original message is still available. The phone follows the buffered stream. Only listener posts go into future host discussions.
 - **Chat with other listeners.** Mara and Miles can pick up a shared joke or conversation when they write a voice break. Mara and Miles see a rolling window of up to five listener messages from the last three minutes, with a 768-byte limit on the chat JSON. The window excludes host posts and clears on Stop or restart. Direct requests stay in the separate studio queue until handled. Ordinary chat stays out of music generation and leaves the request queue free.
-- **React to a message.** Use the smile button to pick one or more emojis. Tap a reaction again to remove yours. Everyone sees the count and which host joined in. Your own reactions are highlighted on this device.
+- **React to a message.** Use the smile button to pick one or more emojis. Tap a reaction again to remove yours. Everyone sees the count and which host joined in. Your own reactions are highlighted on this device. The picker includes 🖕 and 💩.
 - **Look for replies.** With the narrator enabled, a listener tuned in and both upcoming tracks ready, Mara or Miles can react and write back several times during a song. The host considers fresh posts after a short random delay. Emoji-only checks have a 15–30 second cooldown. Written replies have a 35–60 second cooldown. The host can pass, use several emojis, write a reply, or do both. Music production and spoken breaks take priority. Reactions and typing leave the messages available for a spoken reply.
-- **Listen for a reply during a song.** Once one upcoming song is ready, the host can answer a queued question or pick up the room conversation over lowered music. After the first 22 seconds, the host can speak once per song for up to two sentences and 12 seconds, leaving room for the next transition. Attempts are spaced 35–55 seconds apart. If the answer airs, its message leaves the queue. If it runs long or the opportunity passes, the question stays queued for a later break. Song wishes and combined requests stay in the music queue.
+- **Crowd favorites** get an occasional second look within the same recent conversation. If an older comment attracts more people than the newest one, two or more distinct listeners give it a 12–30% chance of becoming the host's focus. Multiple emojis from one person count once. Host reactions do not count. A new direct message keeps priority. The host can still reply to posts with no reactions.
+- **Listen for a reply during a song.** Once one upcoming song is ready, the host can answer a queued question or pick up the room conversation over lowered music. After the first 22 seconds, the host can speak for up to two sentences and 12 seconds. Spoken interruptions are spaced at least 75 seconds apart on the song clock and leave room for the transition. Attempts are spaced 35–55 seconds apart. If the answer airs, its message leaves the queue. If it runs long or the opportunity passes, the question stays queued for a later break. Song wishes and combined requests stay in the music queue.
 - **Address the host.** Tap **@** to add the current host's name, or type “@Mara, chocolate or vanilla? Tell me why.” Clear requests such as “Play liquid DnB” also go directly to the studio. Use **@** for an unusual theme, a message in another language or a question you want answered individually. For example, “@Miles Bitte Bossa Nova mit rauer Frauenstimme auf Französisch über den letzten Zug nach Paris.”
-- **Suggest a mood.** Try “@Mara, whisper a secret about the night shift” or “@Miles, tell me about your morning in your driest voice.” The local language model picks a delivery for each spoken break, including mid-song replies. VoxCPM2 keeps the host's voice and speaks English. The effect varies by line. You see only the spoken words in the transcript. A mood request leaves song vocals and future breaks alone.
+- **Suggest a mood.** Try “@Mara, whisper a secret about the night shift” or “@Miles, tell me about your morning in your driest voice.” Try **sassy** for a cheeky comeback or **flirty** for a playful delivery. The local language model picks a delivery for each spoken break, including mid-song replies. VoxCPM2 keeps the host's voice and speaks English. The effect varies by line. You see only the spoken words in the transcript. A mood request leaves song vocals and future breaks alone.
 - **To studio** marks a message sent to the host. The queue counts messages, including comments and questions. Only music requests influence the next song. Mentioning Mara or Miles by name or explaining “you have to write @Mara” stays in ordinary chat. Use **@Mara**, **@Miles**, **@DJ**, **@studio**, **/dj** or **/request** to address the studio. The current host handles them.
 
 A song request can use a genre outside your rotation for the **next new generation**. It leaves your checkboxes alone. Songs already rendering or ready to play stay in order. Greetings and questions wait for a host when narration is off. Sending a message keeps an idle station asleep.
 
 The current listener message is pinned in mint below the player. Scroll it to read more than five lines. The separate queue below it shows names and requests already assigned to upcoming songs, followed by pending requests in arrival order.
 
-Nightwave saves the last 50 posts with their reactions, replies and announcements. Everyone with station access can read this history after Stop or restart. To clear it, right-click the **Studio chat** title bar on Windows and choose **Clear chat history**. The separate inbox keeps up to eight pending requests with up to 240 characters and an optional 32-character name. Restarting does not resubmit old chat to the host.
+Nightwave saves the last 50 posts with their reactions, replies and announcements. Everyone with station access can read this history after Stop or restart. To clear it, right-click the **Studio chat** title bar on Windows and choose **Clear chat history**. This also clears Mara’s private notebook. The separate inbox keeps up to eight pending requests, at most two per listener, with up to 240 characters and an optional 32-character name. Restarting does not resubmit old chat to the host. The PC stores the timeline in `%LOCALAPPDATA%\Nightwave\chat.json`, pending messages in `inbox.json`, Mara’s notes in `mara-memory.json` and temporary replay exclusions in `recent-plays.json`. Keep these files private.
 
 All listeners, including guests, can read queued messages and names. The current message follows the phone's audio buffer.
 
@@ -89,11 +101,13 @@ Press **V** or click the spectrum on the desktop. Double-click the visual or pre
 
 Choose from **48 presets** under **Settings → Visuals**. Turn **Shuffle** off to keep one scene. With Shuffle enabled, use **− / +** for 15, 30, 60, 120 or 300 seconds, or enable **Change on new song**. Song mode gives each incoming track one preset from a shuffled set. The phone follows its buffered copy, so it switches when the track reaches that listener. Pausing and seeking keep the same effect.
 
-The first 24 use Canvas. The next 24 use WebGL 2 shaders with adaptive resolution. If WebGL 2 is unavailable, the canvas visuals continue. The animation follows tempo, playback position, bass attacks, high-frequency transients and signal level. It keeps following playback when reduced motion is enabled; that preference still suppresses incidental interface motion such as button presses and reward transitions.
+All 48 scenes run locally in WebGL 2. Kick drums, midrange hits and treble attacks move different parts of each scene. A rolling two-second spectrum drives effects such as the ridges in Vector Peaks and the glowing sea pens in Bioluminescence. Light trails and bloom follow the motion. Resolution adapts to the device. Browsers without WebGL 2 use 24 Canvas effects.
 
-![The original 24 Nightwave effects reacting to music](docs/visuals.jpg)
+The phone analyzes the sound as you hear it. Animation can continue with the playback clock if the browser blocks audio analysis. The reduced motion preference still suppresses incidental interface animation.
 
-![The 24 additional WebGL effects from Quicksilver to Lotus Engine](docs/shaders.jpg)
+![Nightwave presets from Solar Bloom to Oscilloscope](docs/visuals.jpg)
+
+![Nightwave presets from Quicksilver to Lotus Engine](docs/shaders.jpg)
 
 ## Listen on Android
 
@@ -123,7 +137,7 @@ Use the separate guest port. Keep the player on **17864** private. Anyone with t
 2. On the PC, reopen **Settings → Phone** and check **Allow guests via Tailscale Funnel**. Choose **Copy invite** beside **Funnel guest link**, save settings and share the entire link privately. A guest needs a browser. The bare hostname does not open the station.
 3. **New link** followed by **Save settings** revokes the old invitation. Clear the guest checkbox and save to stop guest access. To remove this Funnel route, run `tailscale funnel --https=10000 off`.
 
-Guests can chat even when the eight-slot studio queue is full. The guest link accepts up to eight ordinary chat messages in five seconds and one direct studio request every five seconds. The four streams are shared between guests and private listeners. While sharing, use **Pause station** on the private web player or Pause on the PC to hold the station for everyone. Audio already buffered may still play briefly. The private web player's regular Play and Pause buttons only affect that device.
+Guests can chat even when the eight-slot studio queue is full. Each guest browser can send up to eight messages in five seconds, including at most one direct studio request. Aggregate request limits protect the station. Guests have four audio slots separate from the four private streams. Browser limits can be reset by clearing cookies. Keep the invite within your intended audience and rotate it if it spreads. Obvious attempts to change a host’s instructions stay visible in chat and are filtered from studio context. This filter can miss disguised instructions. While sharing, use **Pause station** on the private web player or Pause on the PC to hold the station for everyone. Audio already buffered may still play briefly. The private web player's regular Play and Pause buttons only affect that device.
 
 ### Guest chat and advertising
 
@@ -176,7 +190,7 @@ If a stream drops, leave the player page open. The browser automatically tunes b
 
 | Component | Setup configuration |
 | --- | --- |
-| Music | [ACE Music V1 Flash](https://github.com/ACE-Music/ACE-Music-V1-Flash) v0.1.2 with its own environment and GPU-specific weights. Nightwave starts the service or reuses it on `127.0.0.1:23765`. |
+| Music | [ACE Music V1 Flash](https://github.com/ACE-Music/ACE-Music-V1-Flash) v0.4.1 with its own environment and GPU-specific weights. Nightwave starts the service or reuses it on `127.0.0.1:23765`. If you manage an older CLI separately, [update ACE](https://github.com/ACE-Music/ACE-Music-V1-Flash/releases/tag/v0.4.1) to get its [recovery for stuck music generation](https://github.com/ACE-Music/ACE-Music-V1-Flash/issues/17). |
 | Text | [llama.cpp](https://github.com/ggml-org/llama.cpp) b11680 with the `llama.exe serve` command and [Gemma 4 E4B Instruct Q4_K_M](https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF). |
 | Speech | [VoxCPM2](https://huggingface.co/openbmb/VoxCPM2), VoxCPM 2.0.3, Python 3.12 and PyTorch 2.10 CPU. The two synthetic voice profiles are embedded in the player. |
 | Streaming | [FFmpeg](https://ffmpeg.org/download.html) with `libmp3lame`. Setup reuses an installation on PATH or downloads the Windows tools. |
@@ -194,6 +208,8 @@ On Windows x64, install the .NET 8 SDK and run `./build.ps1` from the checkout. 
 ```powershell
 dotnet run --project Tests/Checks.csproj -c Release
 python -B Tests/voice_levels.py
+python -B Tests/visuals.py
+python -B Tests/visuals.py --fallback
 python -B Tests/phone_spectrum.py
 python -B Tests/playlist.py
 ```

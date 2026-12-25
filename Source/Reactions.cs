@@ -15,7 +15,8 @@ internal sealed partial class StudioChat
     {
         ["❤️"]="Love", ["😂"]="Laugh", ["🔥"]="Fire", ["🤘"]="Rock on",
         ["👍"]="Thumbs up", ["👎"]="Thumbs down", ["😮"]="Wow", ["😢"]="Sad",
-        ["💀"]="Dead", ["🎶"]="Music", ["🤯"]="Mind blown", ["👏"]="Clap"
+        ["💀"]="Dead", ["🎶"]="Music", ["🤯"]="Mind blown", ["👏"]="Clap",
+        ["🖕"]="Middle finger", ["💩"]="Poo"
     };
 
     // Voters stay on the station. A client sees only totals, its own choices

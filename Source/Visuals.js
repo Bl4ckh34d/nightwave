@@ -9,6 +9,11 @@ class NightwaveVisuals {
         this.phase = 0;
         this.bass = this.mid = this.high = this.kick = 0;
         this.raw = new Float32Array(31);
+        this.floor = new Float32Array(31);
+        this.floor.fill(.32);
+        this.history = new Uint8Array(31*64);
+        this.strike = this.drive = this.shimmer = this.sinceTick = 0;
+        this.age = 8;
         this.offset = this.beat = this.snap = this.volume = this.pulse = 0;
         this.onset = -1;
         this.bands = new Float32Array(31);
@@ -45,9 +50,9 @@ class NightwaveVisuals {
         const next=this.bag[this.bag.length-1];
         // Link the next GPU program ahead of the switch, on devices that
         // support async compilation. The old scene stays visible until ready.
-        if (next>=24 && !this.noGL) {
+        if (!this.noGL) {
             const gpu=this.getGPU();
-            if (gpu?.parallel) gpu.prepare(next-24);
+            if (gpu?.parallel) gpu.prepare(next);
         }
         if (this.elapsed<this.interval) return;
         this.elapsed%=this.interval;
@@ -79,7 +84,7 @@ class NightwaveVisuals {
             const p=this.packet, age=Math.max(0,now-p.at);
             if (document.hidden || age>260) { this.stop(); return; }
             this.raf=requestAnimationFrame(loop);
-            if (this.last && now-this.last<(this.scene>=24 ? 14 : 30)) return;
+            if (this.last && now-this.last<(this.noGL ? 30 : 14)) return;
             this.frame(p.bands,p.wave,now,p.tempo,p.position+age*.001);
         };
         this.raf=requestAnimationFrame(loop);
@@ -91,27 +96,46 @@ class NightwaveVisuals {
         this.playing = true;
         this.advance(dt);
         this.wave.set(wave);
-        let low=0,mid=0,high=0,transient=0,power=0,treble=0;
-        const decay=Math.exp(-dt*10);
+        // Adapt each bin to its local noise floor. Keep absolute energy as
+        // well, so a rest stays dark and sustained notes retain their weight.
+        let low=0,mid=0,high=0,transient=0,body=0,treble=0,power=0;
+        const decay=Math.exp(-dt*10), follow=1-Math.exp(-dt*.95);
         for(let i=0;i<31;i++){
             const x=Math.max(0,Math.min(1,bands[i]*.1));
-            const rise=Math.max(0,x-this.raw[i]);
+            const rise=Math.max(0,x-this.raw[i]-.012);
             this.raw[i]=x;
-            this.bands[i]=Math.max(10*x,this.bands[i]*decay);
-            if (i<6) { low+=x*x; transient+=rise; }
-            else if (i<20) mid+=x*x;
-            else { high+=x*x; treble+=rise; }
+            this.floor[i]+=(x-this.floor[i])*follow;
+            const y=Math.min(1,.65*x+.35*x/(.32+this.floor[i])+Math.max(0,x-this.floor[i])*.47);
+            this.bands[i]=Math.max(10*y,this.bands[i]*decay);
+            if (i<6) {low+=y*y; transient+=rise;}
+            else if (i<20) {mid+=y*y; body+=rise;}
+            else {high+=y*y; treble+=rise;}
         }
+        // One two-second spectrogram shared by every preset, even during
+        // shuffle. Decouple row spacing from device refresh rate.
+        this.sinceTick+=dt;
+        const rows=Math.floor(this.sinceTick*32);
+        if(rows){
+            this.history.copyWithin(31*rows,0);
+            this.sinceTick-=rows/32;
+        }
+        for(let i=0;i<31;i++) this.history[i]=Math.round(25.5*this.bands[i]);
+        for(let i=1;i<rows;i++) this.history.copyWithin(i*31,0,31);
         for(let i=0;i<wave.length;i++)power+=wave[i]*wave[i];
         const amp=Math.min(1,Math.sqrt(power/wave.length)*3.7);
         const lowNow=Math.sqrt(low/6), bright=Math.sqrt(high/11);
-        const smooth=(x,y)=>x+(y-x)*(1-Math.exp(-dt*(y>x?24:7)));
+        const smooth=(x,y)=>x+(y-x)*(1-Math.exp(-dt*(y>x?27:7)));
         this.volume=smooth(this.volume,amp);
         this.bass=smooth(this.bass,lowNow);
         this.mid=smooth(this.mid,Math.sqrt(mid/14));
         this.high=smooth(this.high,bright);
-        this.kick=Math.max(this.kick*Math.exp(-dt*8.5),Math.min(1,transient*.62));
-        this.snap=Math.max(this.snap*Math.exp(-dt*14),Math.min(1,treble*.49));
+        // Spectral flux catches sharp attacks that are shorter than a beat.
+        // Three exponential releases keep movement smooth between FFT packets.
+        const kick=Math.min(1,transient*1.06);
+        this.age=kick>.44 && this.age>.16 ? 0 : Math.min(8,this.age+dt);
+        this.kick=Math.max(this.kick*Math.exp(-dt*8.5),kick);
+        this.strike=Math.max(this.strike*Math.exp(-dt*10),Math.min(1,body*.57));
+        this.snap=Math.max(this.snap*Math.exp(-dt*14),Math.min(1,treble*.71));
         // Tempo predicts the next pulse. Bass onsets correct small offsets
         // between the requested bar grid and what the generator really played.
         const hz=Math.max(40,Math.min(260,tempo||120))/60;
@@ -129,6 +153,8 @@ class NightwaveVisuals {
         this.beat=grid+this.offset;
         this.pulse=Math.max(this.kick,Math.exp(-6*(this.beat-Math.floor(this.beat)))*Math.min(1,this.volume+this.bass));
         this.phase+=dt*(.27+hz*.19+.36*this.volume+.43*this.bass+.79*this.kick);
+        this.drive+=dt*(.19+.16*hz+.79*this.bass+1.6*this.kick);
+        this.shimmer+=dt*(.3+.85*this.high+1.7*this.snap+.38*this.strike);
         this.time+=dt;
         this.draw();
     }
@@ -151,15 +177,17 @@ class NightwaveVisuals {
     draw() {
         const c=this.ctx, canvas=this.canvas, width=canvas.clientWidth, height=canvas.clientHeight;
         if (!width || !height) return;
+        const gpu=this.getGPU(), now=this.last||0;
         if (this.visible!==this.scene) {
-            if (this.visible>=24 && this.surface!==canvas)
-                this.gpu.render(this.visible-24,this,width,height,this.last||0,true);
+            // A composited WebGL drawing buffer may already be discarded.
+            // Reuse the last presented texture for the outgoing still.
+            if (this.surface!==canvas) gpu.showLast();
             this.dissolve();
             this.visible=this.scene;
         }
-        if (this.scene>=24) {
-            const gpu=this.getGPU();
-            if (gpu?.render(this.scene-24,this,width,height,this.last||0,!this.playing)) return;
+        if (gpu?.render(this.scene,this,width,height,now,!this.playing)) {
+            this.fresh=false;
+            return;
         }
         this.gpu?.hide();
         const ratio=Math.min(devicePixelRatio || 1, 1600/Math.max(width,height), Math.sqrt(1200000/(width*height)));
@@ -169,11 +197,11 @@ class NightwaveVisuals {
         }
         const R=Math.min(W,H)/2, X=W/(2*R), Y=H/(2*R);
         const {sin,cos,pow,abs,sqrt,floor,PI}=Math, tau=PI*2;
-        const id=this.scene%24, t=this.phase+1.61, clock=this.time, b=this.bass, m=this.mid, h=Math.min(1,this.high+.28*this.snap), k=this.pulse;
+        const id=this.scene%24, t=this.phase+1.61, clock=this.time, b=this.bass, m=Math.min(1,this.mid+.39*this.strike), h=Math.min(1,this.high+.38*this.snap), k=this.pulse;
         const level=i=>this.bands[Math.abs(i|0)%31]*.1;
         const wave=i=>this.wave[Math.abs(i|0)%96] || 0;
         const frac=x=>x-floor(x), rand=n=>frac(sin(n*13.143+14.22)*48319.8);
-        const hue=[169,31,323,157,199,272,183,336,198,9,169,35,212,26,272,351,182,194,152,163,323,195,24,146][id]+36*sin(clock*.079);
+        const hue=[169,31,323,157,199,272,183,336,198,9,169,35,212,26,272,351,182,194,152,163,323,195,24,146][id]+36*sin(clock*.079)+13*this.strike+7*this.snap;
         const col=(shift,light=60,a=1)=>'hsla('+(hue+shift)+',100%,'+light+'%,'+a+')';
         const point=(x,y,r,ink)=>{
             c.fillStyle=ink; c.beginPath(); c.arc(x,y,r,0,tau); c.fill();
@@ -227,6 +255,23 @@ class NightwaveVisuals {
         c.globalCompositeOperation='lighter';
         c.save();
         glow(0,0,1.28+b*.4,col(12,32,still?.17:.028+.031*this.volume));
+        // Canvas fallback for devices without WebGL. Filaments follow the
+        // real spectrum with a different winding and palette for each scene.
+        c.rotate(.018*sin(id+t)*m);
+        for(let layer=0;layer<3;layer++){
+            const f=layer/3;
+            trace(156,(u,i)=>{
+                const a=tau*u+.7*f+.047*this.drive;
+                const radius=.45+.44*f+.16*cos((id%7+3)*a+t*.41)+.14*b+.08*k
+                    +.17*level(30-30*abs(2*u-1))+.28*m*sin(3*a-t+f)+.08*wave(i);
+                return [cos(a)*radius*X,sin(a)*radius*Y];
+            },col(layer*55+id*12,55+h*20,.16+.15*h),.002+.004*h,.3);
+        }
+        for(let i=0;i<132;i++){
+            const z=frac(rand(i*8)+.09*this.drive), a=tau*rand(i+1)+.09*this.shimmer+z*id*.13;
+            const d=(z*z*1.48+.09)*(.94+.1*k);
+            point(X*cos(a)*d,Y*sin(a)*d,.001+z*.005*(1+h),col(i%118-50,76,z*(1-z)*(.65+1.65*h)));
+        }
         switch(id) {
         case 0: { // Solar Bloom: winding interference petals around a hot core.
             stars(180);

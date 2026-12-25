@@ -15,10 +15,10 @@ internal sealed class Song
     public int Frames => Pcm.Length / 2;
     public double Length => Frames / (double)Hz;
 
-    internal Song(Tune tune, float[] pcm, string file)
+    internal Song(Tune tune, float[] pcm, string file, Guid? restoreId = null)
     {
         Track = tune; Pcm = pcm; FileName = file;
-        Download = new(tune, (int)Length);
+        Download = new(tune, (int)Length, restoreId);
     }
 
     static int Sample24(byte[] bytes, int p) =>
@@ -94,6 +94,11 @@ internal sealed class Song
         if (tune.Bars > 0) FinishBar(ref wave, ref tune);
         using var mem = new MemoryStream(wave, false);
         var song = Decode(mem, tune, "");
+        // ACE's PCM24 master feeds the MP3 exporter. Use the very same
+        // finished signal that is going to air, before the station crossfade.
+        if (completed != null && tune.Bars > 0)
+            for (int i=0; i<song.Pcm.Length; ++i)
+                Set24(wave,44+3*i,song.Pcm[i]*8388608d);
         completed?.Invoke(tune, wave);
         return song;
     }
@@ -175,8 +180,9 @@ internal sealed class Song
             Array.Copy(data, start * 2, data, 0, (end - start) * 2);
             Array.Resize(ref data, (end - start) * 2);
         }
-        float gain = (float)Math.Clamp(.149 / rms, .08, 22);
+        float gain = (float)Math.Clamp(.134 / rms, .08, 22);
         for (int i = 0; i < data.Length; i++) data[i] *= gain;
+        AudioMaster.Process(data,2);
         return new Song(track, data, path);
     }
 }

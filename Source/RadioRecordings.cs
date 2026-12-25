@@ -22,6 +22,9 @@ internal sealed partial class Radio
         }
     }
 
+    internal bool ResumeSession() => Bus.RestoreResume(Options,track=>
+        archive?.Available.Values.FirstOrDefault(e=>RecordingLibrary.Matches(e,track))?.Row?.Id);
+
     public void Update(Settings options)
     {
         var previous = Options;
@@ -133,7 +136,7 @@ internal sealed partial class Radio
 
     internal string? DownloadStatus(TrackFile? file) => file == null ? null : !Options.KeepMusic ? "Off" :
         preparing.ContainsKey(file.Id) ? "Encoding" :
-        archive != null && !archive.Available.ContainsKey(file.Id) ? "Off" : file.Status;
+        archive == null ? file.Status : archive.Available.ContainsKey(file.Id) ? "Ready" : "Off";
 
     internal async Task<TrackFile?> Download(Guid id, CancellationToken stop)
     {

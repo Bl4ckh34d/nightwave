@@ -15,6 +15,9 @@
     <Compile Include="../Source/GuestPlayback.cs" />
     <Compile Include="../Source/Playlist.cs;../Source/Magnets.cs;../Source/RecordingLibrary.cs;../Source/Mp3Recording.cs" />
     <Compile Include="../Source/Install.cs" />
+    <Compile Include="../Source/AudioMaster.cs" />
+    <Compile Include="../Source/MaraMemory.cs;../Source/Presence.cs;../Source/StudioGuard.cs;../Source/GuestLimits.cs" />
+    <Compile Include="../Source/Resume.cs;../Source/Replay.cs" />
     <Compile Include="../Source/Listeners.cs;../Source/ListenerNames.cs;../Source/ChatHistory.cs;../Source/Reactions.cs" />
     <Compile Include="../Source/Catalogue.cs" />
     <EmbeddedResource Include="../Source/Phone.html;../Source/Visuals.js;../Source/Shaders.js">

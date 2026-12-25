@@ -46,6 +46,7 @@ public partial class App : Application
             var player = new Player();
             player.Station.OpenArchive();
             player.EnableChatHistory();
+            player.Station.ResumeSession();
             MainWindow = player;
             player.Show();
         }

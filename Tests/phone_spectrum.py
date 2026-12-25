@@ -83,7 +83,7 @@ def check(browser, mode):
             for (let j=0;j<48;j++) {
                 rows.add(v.scene);
                 v.frame(Array(31).fill(4),Array(96).fill(.02),20+j);
-                if (v.scene >= 24 && v.surface!==gpu.surface) throw Error("Shader " + v.scene);
+                if (v.surface!==gpu.surface) throw Error("Shader " + v.scene);
                 frames.add(v.surface.toDataURL());
                 v.advance(15);
             }
@@ -101,9 +101,9 @@ def check(browser, mode):
     page.wait_for_function("document.querySelector('audio').currentTime > 0.65", timeout=5000)
     if mode in ("unavailable", "no-analyser"):
         assert all(b["off"] for b in page.evaluate(SAMPLE))
-        before = page.evaluate("document.querySelector('#scene').toDataURL()")
+        before = page.locator("#stage").screenshot()
         page.wait_for_timeout(250)
-        after = page.evaluate("document.querySelector('#scene').toDataURL()")
+        after = page.locator("#stage").screenshot()
         assert page.evaluate("scene.playing && scene.time > 0.1"), "visuals stopped without Web Audio"
         assert before != after, "visuals stayed frozen without Web Audio"
     else:

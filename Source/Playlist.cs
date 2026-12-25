@@ -18,13 +18,16 @@ internal sealed class TrackFile
     internal readonly string? Prompt;
     internal readonly int Bpm, Length;
     internal string Name => "Nightwave - " + SafeTitle(Title) + ".mp3";
+    readonly bool? vocals;
     volatile byte[]? audio;
     volatile bool failed;
     internal byte[]? Audio => audio;
     internal string Status => audio != null ? "Ready" : failed ? "Unavailable" : "Encoding";
 
-    internal TrackFile(Tune track, int length)
+    internal TrackFile(Tune track, int length, Guid? restoreId = null)
     {
+        if (restoreId is Guid id) Id=id;
+        vocals=track.Vocals;
         Title = track.Title;
         Genre = track.Genre;
         Prompt = track.Prompt;
@@ -101,7 +104,7 @@ internal sealed class TrackFile
                     throw new IOException("MP3 encoding failed. " + Local.Tail(await errors));
                 ct.ThrowIfCancellationRequested();
                 audio = Mp3Recording.Tag(output.GetBuffer().AsSpan(0,(int)output.Length),
-                    new(voice,Title,Genre,Bpm,samples,voice ? null : Prompt));
+                    new(voice,Title,Genre,Bpm,samples,voice ? null : Prompt,voice ? null : vocals));
             }
             finally { Local.End(process); }
         }
