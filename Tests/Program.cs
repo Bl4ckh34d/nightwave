@@ -36,6 +36,39 @@ if (args is ["--handover",var songsFolder,var output] && output is "desktop" or 
     return;
 }
 
+if (args is ["--owner-check"])
+{
+    Paths.Models=TestModels();
+    var scratch=Directory.CreateTempSubdirectory("nightwave-owner-");
+    Paths.Data=scratch.FullName;
+    try
+    {
+        using var stop=new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        var memory=new MaraMemory();
+        var prompt=new StudioMessage("@Mara, what is my job here at Nightwave?","Jules");
+        memory.Bind(prompt,null,owner:true);
+        var result=await Host.DirectComment(prompt,"Mara",true,stop.Token,false,memory);
+        Console.WriteLine("Owner => "+result?.Text);
+        Check(result!=null && (result.Text.Contains("boss",StringComparison.OrdinalIgnoreCase) ||
+            result.Text.Contains("owner",StringComparison.OrdinalIgnoreCase) ||
+            result.Text.Contains("Nightwave",StringComparison.OrdinalIgnoreCase)),"private owner receives a role-aware answer");
+        var bossWish=new StudioMessage("@Mara, please play some orchestral dubstep with marching snares!", "Jules");
+        memory.Bind(bossWish,null,owner:true);
+        var idea=await Host.Interpret(bossWish,"Mara",true,stop.Token,memory:memory);
+        Console.WriteLine("Song => "+idea.Reply);
+        Check(idea.Reply.Contains("Jules",StringComparison.OrdinalIgnoreCase) && idea.Music &&
+            !idea.Reply.Contains(", Mara",StringComparison.OrdinalIgnoreCase),"DJ tag cannot replace the author of a song request");
+        memory.Clear();
+    }
+    finally
+    {
+        foreach(string file in new[]{"mara-memory.json","mara-memory.json.new","station.log"})
+            File.Delete(Path.Combine(scratch.FullName,file));
+        scratch.Delete(false);
+    }
+    return;
+}
+
 if (args is ["--pronounce-check"])
 {
     Paths.Models=TestModels();
@@ -1412,6 +1445,11 @@ try
         Check((await client.PostAsJsonAsync(owner+"/studio",guestNote)).IsSuccessStatusCode &&
             conversation.Read(false).Select(p=>p.Id).Distinct().Count() == 2,
             "identical requests retain separate identities");
+        var privatePost=stationMock.Inbox.Pending().Last();
+        Check(stationMock.Inbox.Mara.IsOwner(privatePost) && !stationMock.Inbox.Mara.IsOwner(entry) &&
+            stationMock.Inbox.Mara.Direction(privatePost,"Mara").Contains("boss") &&
+            !sharedState.ToJsonString().Contains("stationOwner",StringComparison.OrdinalIgnoreCase),
+            "same nickname is owner only on the private route and role metadata is private");
         var requestSong = new Song(two.Track, two.Pcm, "") { ChatPost = conversation.Find(entry) };
         stationMock.Inbox.Delivered(entry);
         var response = new Announcement(1, 2, "Miles", new float[hz], Script:"Here comes the bass, Sam!");

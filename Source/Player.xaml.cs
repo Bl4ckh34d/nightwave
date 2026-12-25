@@ -365,7 +365,7 @@ public partial class Player : Window
         }
         var message = StudioMessage.Create(Note.Text, ListenerName.Text);
         if (message?.Name.Length == 0) return;
-        if (message != null && Station.Inbox.Post(message, message.ToStudio, identity:ListenerInbox.DesktopProfile))
+        if (message != null && Station.Inbox.Post(message, message.ToStudio, owner:true))
         {
             Note.Clear();
             if (ChatPanel.IsVisible)

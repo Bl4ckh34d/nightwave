@@ -33,7 +33,9 @@ SAMPLE = """() => {
 
 
 def check(browser, mode):
-    page = browser.new_page(viewport={"width": 360, "height": 740}, is_mobile=True, has_touch=True)
+    large = mode == "fullscreen"
+    page = browser.new_page(viewport={"width": 1920, "height": 800} if large else {"width": 360, "height": 740},
+                            is_mobile=not large, has_touch=not large, device_scale_factor=2 if large else 1)
     errors, tunes, polls = [], [], []
     page.on("pageerror", lambda e: errors.append(str(e)))
 
@@ -69,6 +71,16 @@ def check(browser, mode):
     page.goto(URL)
     assert page.locator("#spectrum").count() == 1, "missing spectrum"
     assert not page.locator("#previous").count() and not page.locator("#post").is_visible()
+    if mode == "fullscreen":
+        page.locator("#expand").click()
+        page.wait_for_function("scene.gpu?.gl.drawingBufferWidth === 3840 && scene.gpu.gl.drawingBufferHeight === 1600")
+        assert page.evaluate("scene.surface.width===3840 && scene.surface.height===1600 && scene.gpu.targets.length===3")
+        page.locator("#expand").click()
+        page.wait_for_function("scene.surface.width < 3800 && scene.surface.height < 1600")
+        assert not errors, errors
+        page.close()
+        print("PASS fullscreen WebGL 3840 x 1600 on a scaled desktop and return to window size")
+        return
     if mode == "visuals":
         # Exercise all 48 scenes, with a deterministic shuffle bag and a fixed preset.
         frames = page.evaluate("""() => {
@@ -271,6 +283,7 @@ if __name__ == "__main__":
     with sync_playwright() as playwright:
         chrome = playwright.chromium.launch(args=["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
         check(chrome,"visuals")
+        check(chrome,"fullscreen")
         chrome.close()
         chrome = playwright.chromium.launch()
         for scenario in ("normal", "fallback", "unavailable", "no-analyser"):

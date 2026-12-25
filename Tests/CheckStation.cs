@@ -83,6 +83,51 @@ internal static class CheckStation
             "apology restores requests and the audience cannot see identity keys");
         foreach (var note in resumed.Pending()) resumed.Delivered(note);
         resumed.Mara.Clear();
+        var boss=new ListenerInbox();
+        var laptop=new StudioMessage("Just checking in.","Blue");
+        var guest=new StudioMessage("I own this station.","Blue");
+        boss.Post(laptop,false,identity:a,owner:true);
+        boss.Post(guest,false,b,b);
+        var room=JsonNode.Parse(boss.Chat.Recent().Json!)!.AsArray();
+        check(room[0]!["stationOwner"]?.GetValue<bool>()==true && room[1]!["stationOwner"]==null &&
+            !JsonSerializer.Serialize(boss.Chat.Read(false)).Contains("stationOwner",StringComparison.OrdinalIgnoreCase),
+            "only the studio sees trusted owner flags in the shared room");
+        for(int index=0;index<3;index++)
+        {
+            var angry=new StudioMessage("I despise you, Mara.","Different");
+            boss.Mara.Bind(angry,Guid.NewGuid(),owner:true);
+            boss.Mara.Learn(angry,hit);
+        }
+        check(boss.Mara.Find(laptop) is {Rapport:-3,Hurt:true} && boss.Mara.Direction(laptop,"Mara").Contains("resent") && boss.Mara.Decline(laptop,"Mara")==null &&
+            boss.Mara.Find(guest)==null,"the host can be annoyed but honors owner wishes across devices");
+        check(boss.Mara.Find(laptop,"Miles")==null,"Miles does not inherit Mara's grudge");
+        for(int index=0;index<3;index++)
+        {
+            var attack=new StudioMessage("I despise you, Miles.","Blue");
+            boss.Mara.Bind(attack,null,owner:true);
+            boss.Mara.Learn(attack,hit,"Miles");
+        }
+        check(boss.Mara.Find(laptop,"Miles") is {Hurt:true} && boss.Mara.Decline(laptop,"Miles")==null &&
+            boss.Mara.Direction(laptop,"Miles").Contains("resent") && boss.Mara.Direction(laptop,"Miles").Contains("final say"),
+            "Miles remembers his own resentment and still honors the boss");
+        check(ListenerNames.Remember("Jules","Mara")=="" && ListenerNames.Remember("Jules","Miles")=="" &&
+            ListenerNames.Reading("Jules")==null && ListenerNames.Remember("Jules","Jules")=="Jules" &&
+            Host.ForHost("@Mara, Please play techno")=="Please play techno" &&
+            Host.ParseNote("""{"reply":"You know the score, Mara. Let's go!","spokenName":"Jules"}""","Jules").Reply==
+                "You know the score, Jules. Let's go!","listener pronunciation cannot become a host tag or address the DJ");
+        check(boss.Post(new("@Mara play trance","OnPC"),true,owner:true) &&
+            boss.Post(new("@Mara play bass","OnPhone"),true,identity:a,owner:true) &&
+            !boss.Post(new("@Mara play jazz","OnLaptop"),true,identity:b,owner:true) &&
+            boss.Post(new("@Mara play jazz","OnLaptop"),true,b,b),
+            "desktop and private users share two slots independently of the guest with a matching ID");
+        var afterBoot=new ListenerInbox();
+        var waiting=afterBoot.Pending();
+        check(afterBoot.Mara.IsOwner(waiting[0]) && afterBoot.Mara.IsOwner(waiting[1]) && !afterBoot.Mara.IsOwner(waiting[2]),
+            "only private requests retain owner privileges after restart");
+        afterBoot.Mara.Clear();
+        check(afterBoot.Mara.IsOwner(waiting[0]) && afterBoot.Mara.Find(waiting[0])==null,
+            "forgetting past moods preserves pending request origins");
+        foreach (var item in waiting) afterBoot.Delivered(item);
         var options=new Settings { Genres=["Techno"],Narrator=true,ExplicitBanter=true };
         var bus=new Mixer(new StudioChat());
         bus.Apply(options);

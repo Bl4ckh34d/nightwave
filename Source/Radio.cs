@@ -216,7 +216,7 @@ internal sealed partial class Radio
                         string spoken=ListenerNames.Reading(note.Name)??"";
                         string address = spoken == "" ? "You got it" : $"You got it, {spoken}";
                         idea = new(requested.Name, "", $"{address}! Let's hear some {requested.Name}.", note.Name)
-                        { Context = new(note.Text, selected.Host, selected.ExplicitBanter, "request", "", "") };
+                        { Context = new(note.Text, selected.Host, selected.ExplicitBanter, "request", "", "",Inbox.Mara.IsOwner(note)) };
                     }
                     Paths.Log("Studio interpretation " + e.GetType().Name);
                 }

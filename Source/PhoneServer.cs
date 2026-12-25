@@ -95,8 +95,9 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         return new Guid(System.Security.Cryptography.SHA256.HashData(id.ToByteArray()).AsSpan(0,16));
     }
     static Guid Browser(HttpRequest req) => BrowserId(req.Cookies[CreditCookie]);
-    const string PrivateCookie="nightwave-listener";
-    static Guid Identity(HttpRequest req,bool visitor)=>visitor ? Browser(req) : BrowserId(req.Cookies[PrivateCookie]);
+    // All private streams share one owner presence. Guest credentials are never elevated.
+    readonly Guid privatePresence=Guid.NewGuid();
+    Guid Identity(HttpRequest req,bool visitor)=>visitor ? Browser(req) : privatePresence;
     bool Playing => radio.Running && !radio.Stopping && radio.Bus.StreamingMusic;
 
     internal static string? FindEncoder(string configured) => File.Exists(configured) ? configured :
@@ -215,10 +216,10 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         {
             // Reopening a shared invite from a messaging site is a top-level
             // GET. Keep the existing cookie there. Writes still require same-origin.
-            if (Identity(ctx.Request,visitor) == Guid.Empty)
-                ctx.Response.Cookies.Append(visitor ? CreditCookie : PrivateCookie,Guid.NewGuid().ToString("N"),new CookieOptions
+            if (visitor && Browser(ctx.Request)==Guid.Empty)
+                ctx.Response.Cookies.Append(CreditCookie,Guid.NewGuid().ToString("N"),new CookieOptions
                 {
-                    HttpOnly = true, SameSite = SameSiteMode.Lax, Path = visitor ? "/listen/" : "/", MaxAge = TimeSpan.FromDays(365),
+                    HttpOnly = true, SameSite = SameSiteMode.Lax, Path = "/listen/", MaxAge = TimeSpan.FromDays(365),
                     Secure = ctx.Request.IsHttps || ctx.Request.Host.Host.EndsWith(".ts.net",StringComparison.OrdinalIgnoreCase)
                 });
             return Results.Bytes(visitor ? guestPage : page, "text/html; charset=utf-8");
@@ -334,7 +335,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
             if (name == null) return Results.StatusCode(429);
             // With cookies disabled only the current tab can be recognised.
             var identity=browser==Guid.Empty ? Guid.ParseExact(session,"N") : browser;
-            if (!radio.Inbox.Post(message with { Name=name }, direct, visitor ? browser : null, identity))
+            if (!radio.Inbox.Post(message with { Name=name }, direct, visitor ? browser : null, identity,owner:!visitor))
                 return Results.Json(new { full=radio.Inbox.Count>=ListenerInbox.Capacity },statusCode:409);
             radio.Audience.Rename(browser,session,name);
             if (visitor && Playing) credits.Comment(browser,session);
@@ -492,7 +493,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
                 await ctx.Response.Body.FlushAsync(ct);
                 if (!joined && Playing && session.Length!=0 && browser!=Guid.Empty)
                 {
-                    radio.Audience.Open(browser,session,radio.Names.Touch(session));
+                    radio.Audience.Open(browser,session,radio.Names.Touch(session),owner:!visitor);
                     joined=true;
                 }
                 meter?.Sent(Playing);

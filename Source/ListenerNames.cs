@@ -23,7 +23,7 @@ internal sealed class ListenerNames(Func<long>? clock = null)
     internal static string Eligible(string? value)
     {
         string name=value?.Trim()??"";
-        if (name.Length==0 || !StudioMessage.ValidName(name) || Regex.IsMatch(name,@"^Listener\d*$",RegexOptions.IgnoreCase) ||
+        if (name.Length==0 || !StudioMessage.ValidName(name) || Regex.IsMatch(name,@"^(?:Listener|Mara|Miles)\d*$",RegexOptions.IgnoreCase) ||
             AdReview.ForSpeech(name)!=name || StudioGuard.Override(name)) return "";
         return name;
     }
@@ -38,7 +38,8 @@ internal sealed class ListenerNames(Func<long>? clock = null)
     {
         string value=suggestion?.Trim()??"";
         if (Eligible(name).Length==0) return "";
-        if (value.Length>38 || !Regex.IsMatch(value,@"\A[\p{L}\p{M}’'-]+(?: [\p{L}\p{M}’'-]+){0,3}\z") ||
+        if (value.Length>38 || Eligible(value).Length==0 || Regex.IsMatch(value,@"\b(?:Mara|Miles)\b",RegexOptions.IgnoreCase) ||
+            !Regex.IsMatch(value,@"\A[\p{L}\p{M}’'-]+(?: [\p{L}\p{M}’'-]+){0,3}\z") ||
             StudioGuard.Override(value)) return "";
         lock (readings)
         {

@@ -156,6 +156,19 @@ static class Review
                     view[2]!.GetValue<double>() <= 0 || !view[3]!.GetValue<bool>() || !view[5]!.GetValue<bool>())
                     throw new Exception("Native visual " + view.ToJsonString());
                 using (var target = File.Create(Path.Combine(destination, "native-visual.png"))) await visual.Capture(target);
+                // Exercise the full physical drawing buffer without moving the window onto the user's screen.
+                var scale=VisualTreeHelper.GetDpi(visual);
+                visual.WindowStyle=WindowStyle.None;
+                visual.ResizeMode=ResizeMode.NoResize;
+                visual.Width=3840/scale.DpiScaleX;
+                visual.Height=1600/scale.DpiScaleY;
+                visual.UpdateLayout();
+                await Task.Delay(650);
+                var dimensions=JsonNode.Parse(await visual.InspectSize())!.AsArray().Select(n=>n!.GetValue<int>()).ToArray();
+                if (dimensions[0]<3836 || dimensions[1]<1596 || dimensions[0]!=dimensions[2] || dimensions[1]!=dimensions[3] ||
+                    dimensions[0]!=dimensions[4] || dimensions[1]!=dimensions[5])
+                    throw new Exception("Native WebGL size "+string.Join(",",dimensions));
+                File.WriteAllText(Path.Combine(destination,"render-size.txt"),string.Join(" x ",dimensions.Take(2)));
                 visual.Close();
                 KeyPress(Key.Home);
                 if (radio.Bus.State.Frame != 0) throw new Exception("Restart");

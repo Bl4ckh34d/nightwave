@@ -87,6 +87,7 @@ internal sealed partial class StudioChat(Func<long>? clock = null, Func<double>?
         internal Dictionary<string,HashSet<string>>? Votes;
         internal bool Direct => direct;
         internal bool FromHost => transition || chatTo != null;
+        internal bool StationOwner { get; init; }
         internal long ReadyAt { get; private set; }
         // Draw once per arrival, never on each scheduler poll.
         internal double Attention { get; set; }
@@ -222,6 +223,7 @@ internal sealed partial class StudioChat(Func<long>? clock = null, Func<double>?
         string Render(string text)
         {
             var row = new JsonObject { ["name"]=name, ["text"]=text };
+            if (post.StationOwner) row["stationOwner"]=true;
             if (numbered) row["id"]=post.Id;
             if (listeners>=2) row["reactors"]=listeners;
             if (focus) row["focus"]=true;
@@ -310,11 +312,11 @@ internal sealed partial class StudioChat(Func<long>? clock = null, Func<double>?
     {
         if (through > 0) lock (gate) covered = Math.Max(covered, through);
     }
-    internal void Add(StudioMessage message, bool direct)
+    internal void Add(StudioMessage message, bool direct, bool owner=false)
     {
         lock (gate)
         {
-            var post = new Post(this,message,direct) { Attention = roll?.Invoke() ?? Random.Shared.NextDouble() };
+            var post = new Post(this,message,direct) { StationOwner=owner, Attention = roll?.Invoke() ?? Random.Shared.NextDouble() };
             post.Publish();
             if (StudioGuard.Override(message.Text) || StudioGuard.Override(message.Name)) return;
             TrimWindow();
@@ -384,7 +386,6 @@ internal sealed class ListenerInbox
 {
     public const int Capacity = 8;
     internal const int PerListener=2;
-    internal static readonly Guid DesktopProfile=new("04c67675-b8e0-4a66-852a-071880fcaaf6");
     public readonly StudioChat Chat = new();
     internal readonly MaraMemory Mara = new();
     internal Func<bool>? MaraOnDuty;
@@ -490,7 +491,7 @@ internal sealed class ListenerInbox
     {
         lock (gate)
         {
-            if (browser == Guid.Empty || (MaraOnDuty?.Invoke()==true && Mara.Find(message)?.Hurt==true) ||
+            if (browser == Guid.Empty || (MaraOnDuty?.Invoke()==true && !Mara.IsOwner(message) && Mara.Find(message)?.Hurt==true) ||
                 !tickets.TryGetValue(message,out var ticket) ||
                 ticket.Priority || ticket.Browser != browser || ReferenceEquals(message,generating)) return null;
             int slot = PrioritySlot();
@@ -519,27 +520,27 @@ internal sealed class ListenerInbox
     }
 
     public void HoldForHost(StudioMessage note) { lock (gate) needsHost.Add(note); }
-    internal bool Post(StudioMessage message, bool direct, Guid? browser = null, Guid? identity = null)
+    internal bool Post(StudioMessage message, bool direct, Guid? browser = null, Guid? identity = null,bool owner=false)
     {
         if (StudioGuard.Override(message.Text) || StudioGuard.Override(message.Name)) { Chat.Add(message,false); return true; }
-        if (direct) return TryAdd(message.Text, message.Name, browser, identity);
-        Mara.Bind(message,identity ?? browser);
-        Chat.Add(message, false);
+        if (direct) return TryAdd(message.Text, message.Name, browser, identity,owner);
+        Mara.Bind(message,identity ?? browser,owner);
+        Chat.Add(message, false,owner);
         return true;
     }
-    public bool TryAdd(string? text, string? name = null, Guid? browser = null, Guid? identity = null)
+    public bool TryAdd(string? text, string? name = null, Guid? browser = null, Guid? identity = null,bool owner=false)
     {
         var message = StudioMessage.Create(text, name);
         if (message == null || StudioGuard.Override(message.Text) || StudioGuard.Override(message.Name)) return false;
         lock (gate)
         {
             if (pending.Count >= Capacity) return false;
-            Mara.Bind(message,identity ?? browser);
-            if (identity!=null && Mara.Identity(message) is { } author &&
+            Mara.Bind(message,identity ?? browser,owner);
+            if ((owner || identity!=null) && Mara.Identity(message) is { } author &&
                 pending.Count(n=>Mara.Identity(n)?.Key==author.Key)>=PerListener) return false;
             pending.Add(message);
             if (browser != Guid.Empty && message.MusicCommand) tickets[message] = new(browser,Guid.NewGuid());
-            if (Save()) { Chat.Add(message, true); return true; }
+            if (Save()) { Chat.Add(message, true,owner); return true; }
             tickets.Remove(message);
             pending.RemoveAt(pending.Count - 1);
             return false;
@@ -571,7 +572,7 @@ internal sealed class ListenerInbox
     }
 }
 
-internal record ReplyContext(string Text, string Host, bool Banter, string Mode, string First, string Second);
+internal record ReplyContext(string Text, string Host, bool Banter, string Mode, string First, string Second,bool StationOwner=false);
 
 internal record ListenerIdea(string Genre, string Theme, string Reply, string Name)
 {

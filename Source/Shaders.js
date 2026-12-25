@@ -15,16 +15,13 @@ class NightwaveShaders {
             event.preventDefault();
             this.hide();
             this.programs.clear();
-            this.post=this.targets=this.spectrum=null;
+            this.post=this.targets=this.spectrum=this.fence=null;
         });
         this.surface.addEventListener('webglcontextrestored', () => {
             this.parallel = gl.getExtension('KHR_parallel_shader_compile');
         });
         base.after(this.surface);
-        this.mobile = matchMedia('(pointer:coarse)').matches;
-        this.budget = this.mobile ? 310000 : 920000;
-        this.maxPixels = this.mobile ? 640000 : 2073600;
-        this.samples = this.elapsed = 0;
+        this.maxEdge = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE),gl.getParameter(gl.MAX_RENDERBUFFER_SIZE));
     }
     link(fragment) {
         const gl=this.gl, program=gl.createProgram();
@@ -116,26 +113,24 @@ class NightwaveShaders {
             }
             pass.loc = ['res','audio','rhythm','clock','bands[0]','wave[0]','accents','spectra'].map(n=>gl.getUniformLocation(program,n));
         }
-        // Control fill cost without readPixels, gl.finish or per-frame GPU queries.
-        // Long stalls (tab switches, program linking) don't count as slow frames.
+        // A 75 Hz display or a 30 fps phone is not evidence of GPU overload.
+        // Keep framebuffer size tied to physical pixels, never to requestAnimationFrame cadence.
         const delta=now-this.lastTime;
-        this.lastTime=now;
-        if (delta>0 && delta<180 && this.lastId===id) {
-            this.elapsed+=delta;
-            if (++this.samples>=24) {
-                const avg=this.elapsed/this.samples;
-                const target=this.mobile?33.4:17;
-                if (avg>target*1.28) this.budget=Math.max(105000,Math.floor(this.budget*.69));
-                else if (avg<target*1.07) this.budget=Math.min(this.maxPixels,Math.round(this.budget*1.18));
-                this.elapsed=this.samples=0;
-            }
-        }
         const switched=this.lastId!==id;
-        this.lastId=id;
-        const scale=Math.min(devicePixelRatio||1,2100/Math.max(width,height),Math.sqrt(this.budget/(width*height)));
+        const scale=scene.pixelScale(width,height,this.maxEdge);
         const w=Math.max(1,Math.round(width*scale)), h=Math.max(1,Math.round(height*scale));
         const surface=this.surface;
         const resized=w!==surface.width || h!==surface.height || !this.targets;
+        // At large sizes keep only one outstanding frame. Let the last completed
+        // image stay visible while the GPU is busy instead of reducing resolution.
+        if (this.fence) {
+            if (!force && !resized && !switched && !scene.fresh &&
+                gl.clientWaitSync(this.fence,0,0)===gl.TIMEOUT_EXPIRED) return true;
+            gl.deleteSync(this.fence);
+            this.fence=null;
+        }
+        this.lastId=id;
+        this.lastTime=now;
         if (resized) {
             surface.width=w; surface.height=h;
             this.setup(w,h);
@@ -176,6 +171,7 @@ class NightwaveShaders {
         gl.activeTexture(gl.TEXTURE0);
         this.front=next;
         this.showLast();
+        if (w*h>2000000 && scene.playing) this.fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
         if (surface.style.display!=='block') surface.style.display='block';
         return true;
     }

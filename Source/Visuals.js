@@ -3,6 +3,7 @@
 class NightwaveVisuals {
     constructor(canvas, random = Math.random) {
         this.canvas = canvas;
+        this.mobile=matchMedia('(pointer:coarse)').matches;
         this.ctx = canvas.getContext('2d', {alpha:false});
         this.random = random;
         this.time = 0;
@@ -21,8 +22,16 @@ class NightwaveVisuals {
         this.bag = [];
         this.configure(0,30);
         this.draw();
-        this.resize = new ResizeObserver(() => { if (!this.playing) this.draw(); });
+        this.resize = new ResizeObserver(() => {
+            // A paused or throttled window still needs an immediate native-size image.
+            this.fade?.remove(); this.fade=null; this.fresh=true;
+            this.draw();
+        });
         this.resize.observe(canvas);
+    }
+    pixelScale(width,height,edge=8192) {
+        const cap=this.mobile ? 1440*3200 : 4096*2160;
+        return Math.min(devicePixelRatio||1,edge/Math.max(width,height),Math.sqrt(cap/(width*height)));
     }
     configure(index,seconds) {
         if (this.start === index && this.interval === seconds) return;
@@ -73,7 +82,7 @@ class NightwaveVisuals {
         this.playing = false;
         this.last = 0;
         if(this.raf) cancelAnimationFrame(this.raf);
-        this.raf=0;
+        this.raf=this.due=0;
     }
     // WPF sends only one outstanding analysis packet. Interpolate its clock
     // locally on the WebView's animation frames, never queue up GPU draws.
@@ -84,7 +93,9 @@ class NightwaveVisuals {
             const p=this.packet, age=Math.max(0,now-p.at);
             if (document.hidden || age>260) { this.stop(); return; }
             this.raf=requestAnimationFrame(loop);
-            if (this.last && now-this.last<(this.noGL ? 30 : 14)) return;
+            if (this.due && now<this.due-.25) return;
+            const period=1000/(this.noGL || this.mobile ? 30 : 60);
+            this.due=Math.max(now,(this.due||now)+period);
             this.frame(p.bands,p.wave,now,p.tempo,p.position+age*.001);
         };
         this.raf=requestAnimationFrame(loop);
@@ -190,7 +201,7 @@ class NightwaveVisuals {
             return;
         }
         this.gpu?.hide();
-        const ratio=Math.min(devicePixelRatio || 1, 1600/Math.max(width,height), Math.sqrt(1200000/(width*height)));
+        const ratio=this.pixelScale(width,height);
         const W=Math.max(1,Math.round(width*ratio)), H=Math.max(1,Math.round(height*ratio));
         if (canvas.width!==W || canvas.height!==H) {
             canvas.width=W; canvas.height=H; this.fresh=true;
