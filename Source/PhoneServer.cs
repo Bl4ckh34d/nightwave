@@ -229,7 +229,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         app.MapPost(prefix + "/reaction", (HttpRequest req, ReactionTap tap) => React(tap, req, visitor));
         app.MapGet(prefix + "/download/{id:guid}", (HttpContext ctx,Guid id)=>Download(ctx,id,visitor));
         app.MapGet(prefix + "/live.mp3", (HttpContext ctx) => StreamAudio(ctx,visitor));
-        app.MapPost(prefix + "/name", (HttpRequest req, NameClaim claim) => Reserve(Session(req),claim,Identity(req,visitor)));
+        app.MapPost(prefix + "/name", (HttpRequest req, NameClaim claim) => Reserve(Session(req),claim,Identity(req,visitor),visitor));
         app.MapPost(prefix + "/studio", (HttpRequest req, StudioMessage note) => Submit(note,visitor,Session(req),Identity(req,visitor),req.HttpContext.RequestAborted));
         if (visitor)
         {
@@ -290,16 +290,17 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
     static string Session(HttpRequest req) =>
         Guid.TryParseExact(req.Headers["X-Nightwave-Session"].ToString(),"N",out var id) && id != Guid.Empty ? id.ToString("N") : "";
 
-    IResult Reserve(string session, NameClaim claim, Guid identity)
+    IResult Reserve(string session, NameClaim claim, Guid identity, bool visitor)
     {
         if (session == "" || !StudioMessage.ValidName(claim.Name)) return Results.BadRequest();
+        var lease=ListenerNames.WebSession(session,visitor);
         if (string.IsNullOrWhiteSpace(claim.Name))
         {
-            radio.Names.Release(session);
+            radio.Names.Release(lease);
             radio.Audience.Rename(identity,session,null);
             return Results.Json(new { name = "" });
         }
-        var name = radio.Names.Claim(session,claim.Name);
+        var name = radio.Names.Claim(lease,claim.Name);
         if (name!=null) radio.Audience.Rename(identity,session,name);
         return name == null ? Results.StatusCode(429) : Results.Json(new {name});
     }
@@ -331,7 +332,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
             if (visitor && playback.Notice(browser,session) is Guid kick)
                 return Results.Json(new { kick },statusCode:422);
             if (visitor && direct && !limits.Allow(browser,GuestLimits.Kind.Direct)) return Results.StatusCode(429);
-            string? name = radio.Names.Claim(session,message.Name);
+            string? name = radio.Names.Claim(ListenerNames.WebSession(session,visitor),message.Name);
             if (name == null) return Results.StatusCode(429);
             // With cookies disabled only the current tab can be recognised.
             var identity=browser==Guid.Empty ? Guid.ParseExact(session,"N") : browser;
@@ -375,6 +376,15 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
         finally { downloads.Release(); }
     }
 
+    // Settings replace the genre array on edits. Cache the sorted public
+    // view for that selection and send it only when an open list changes.
+    sealed class Rotation(string[] genres)
+    {
+        internal readonly string Version=Guid.NewGuid().ToString("N");
+        internal readonly string[] Names=genres.Order(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+    readonly System.Runtime.CompilerServices.ConditionalWeakTable<string[],Rotation> rotations=new();
+    static readonly JsonSerializerOptions WebJson=new(JsonSerializerDefaults.Web);
     IResult Snapshot(bool visitor, IQueryCollection query, string viewer, string session, Guid browser)
     {
         bool playlist = query["playlist"] == "1";
@@ -397,11 +407,11 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
             ? balance is { Active:true, Cooldown:0, Balance: >= GuestCredits.SkipPrice } && Playing &&
                 file != null && radio.Bus.CanGuestSkip(file.Id)
             : radio.Running && !radio.Stopping && bus.Now != null && !bus.Mixing && !bus.Skip;
-        return Results.Json(new
+        var state=new
         {
-            title = t?.Title, genre = t?.Genre, bpm = t?.Bpm,
+            title = t?.Title, genre = t?.Genre, bpm = t?.Bpm, genreCount = settings.Genres.Length,
             trackId = file?.Id, download = radio.DownloadStatus(file),
-            myName = session == "" ? null : radio.Names.Touch(session),
+            myName = session == "" ? null : radio.Names.Touch(ListenerNames.WebSession(session,visitor)),
             kick,
             instance, stopped = radio.StoppedByUser || radio.Stopping, listeners = radio.Listeners,
             listVersion = listing?.Version,
@@ -420,7 +430,24 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
             chat = readChat ? chat.Read(phone: true, viewer) : null,
             canSkip, credits = balance,
             live = radio.Bus.PhoneListening || (radio.Running && !bus.Paused && !radio.Bus.Muted)
-        });
+        };
+        bool audience=!visitor && query["audience"]=="1";
+        var rotation=query.ContainsKey("rotation") ? rotations.GetValue(settings.Genres,static g=>new Rotation(g)) : null;
+        if (rotation!=null && query["rotation"]==rotation.Version) rotation=null;
+        if (!audience && rotation==null) return Results.Json(state);
+        var expanded=JsonSerializer.SerializeToNode(state,WebJson)!.AsObject();
+        if (audience)
+        {
+            var names=radio.TunedIn();
+            expanded["tunedIn"]=JsonSerializer.SerializeToNode(names);
+            expanded["listeners"]=names.Length;
+        }
+        if (rotation!=null)
+        {
+            expanded["rotationVersion"]=rotation.Version;
+            expanded["rotation"]=JsonSerializer.SerializeToNode(rotation.Names);
+        }
+        return Results.Json(expanded);
     }
 
     internal static async Task SendBuffered(Stream output,
@@ -486,6 +513,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
                     await process.StandardInput.BaseStream.WriteAsync(data, token);
             }
             using var meter = visitor ? credits.Open(browser,session) : null;
+            var lease=ListenerNames.WebSession(session,visitor);
             bool joined=false;
             async ValueTask Send(ReadOnlyMemory<byte> bytes, CancellationToken ct)
             {
@@ -493,7 +521,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
                 await ctx.Response.Body.FlushAsync(ct);
                 if (!joined && Playing && session.Length!=0 && browser!=Guid.Empty)
                 {
-                    radio.Audience.Open(browser,session,radio.Names.Touch(session),owner:!visitor);
+                    radio.Audience.Open(browser,session,radio.Names.Touch(lease),owner:!visitor);
                     joined=true;
                 }
                 meter?.Sent(Playing);
@@ -501,7 +529,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
             ctx.Response.ContentType = "audio/mpeg";
             ctx.Response.Headers.AcceptRanges = "none";
             ctx.Response.Headers["X-Accel-Buffering"] = "no";
-            radio.Bus.PhoneMix += Offer;
+            radio.Bus.Connect(lease,Offer);
             var feed = Feed();
             var send = SendBuffered(process.StandardOutput.BaseStream, Send, token);
             try
@@ -510,7 +538,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
             }
             finally
             {
-                radio.Bus.PhoneMix -= Offer;
+                radio.Bus.Disconnect(Offer);
                 end.Cancel();
                 Local.End(process);
                 try { await Task.WhenAll(feed, send); }

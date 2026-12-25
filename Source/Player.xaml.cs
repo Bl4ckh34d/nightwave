@@ -46,7 +46,9 @@ public partial class Player : Window
             { Source = Note, Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
         FloatName.SetBinding(TextBox.TextProperty, new Binding(nameof(TextBox.Text))
             { Source = ListenerName, Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
-        LocationChanged += (_, _) => FollowPanels();
+        LocationChanged += (_, _) => { CloseRotation(); FollowPanels(); };
+        Deactivated += (_,_) => CloseRotation();
+        PreviewMouseDown += (_,_) => { if (!Pool.IsMouseOver && !RotationCard.IsMouseOver) CloseRotation(); };
         if (ChatWindow.Link?.Other == true && ListWindow.Link?.Other == true) ListWindow.Attach(ListWindow.Home);
         StateChanged += (_, _) => { if (WindowState == WindowState.Normal) ArrangePanels(); };
         ApplySize();
@@ -205,6 +207,63 @@ public partial class Player : Window
         if (!playing || ++lastUpdate % (detailed ? 8 : 4) == 0) RefreshUI();
     }
     static string Time(int n) => $"{n / 60:00}:{n % 60:00}";
+    bool rotationPinned;
+    string[]? rotationSource;
+    async void PoolEnter(object sender, MouseEventArgs e)
+    {
+        await Task.Delay(200);
+        if (!closing && Pool.IsMouseOver && IsVisible && !RotationPopup.IsOpen) ShowRotation(false);
+    }
+    async void PoolLeave(object sender, MouseEventArgs e)
+    {
+        await Task.Delay(260);
+        if (!rotationPinned && !Pool.IsMouseOver && !RotationCard.IsMouseOver) CloseRotation();
+    }
+    void PinRotation(object sender, MouseButtonEventArgs e)=>rotationPinned=true;
+    void PoolClick(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled=true;
+        if (rotationPinned) CloseRotation();
+        else ShowRotation(true);
+    }
+    void PoolKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key is Key.Enter or Key.Space) { e.Handled=true; ShowRotation(true); }
+    }
+    void RotationKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key==Key.Escape) { e.Handled=true; CloseRotation(); Pool.Focus(); }
+    }
+    void ShowRotation(bool pin)
+    {
+        rotationPinned=pin;
+        if (!RotationPopup.IsOpen)
+        {
+            RefreshRotation();
+            RotationPopup.IsOpen=true;
+        }
+        if (pin) RotationNames.Focus();
+    }
+    void CloseRotationClick(object sender, RoutedEventArgs e)=>CloseRotation();
+    void CloseRotation()
+    {
+        rotationPinned=false;
+        RotationPopup.IsOpen=false;
+    }
+    internal void RefreshRotation()
+    {
+        rotationSource=Station.Options.Genres;
+        RotationTitle.Text=Pool.Text;
+        var genres=rotationSource.Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        RotationNames.ItemsSource=genres;
+        if (genres.Length>0) RotationNames.ScrollIntoView(genres[0]);
+    }
+    void AudienceOpened(object sender, RoutedEventArgs e)=>ShowAudience();
+    void ShowAudience()
+    {
+        var names=Station.TunedIn();
+        AudienceNames.Text=names.Length==0 ? "No active listeners" : string.Join(Environment.NewLine,names);
+    }
     internal void RefreshUI()
     {
         var s = Station.Options;
@@ -234,6 +293,7 @@ public partial class Player : Window
         bool onAir = running && song != null;
         int audience = Station.Listeners;
         ListenerCount.Text = audience + (audience == 1 ? " listener" : " listeners");
+        if (AudienceTip?.IsOpen==true) ShowAudience();
         Clock.Show(bus.Frame / Song.Hz);
         TitleLine.Text = t?.Title ?? (running ? next?.Title ?? "Tuning in" : "Nightwave Radio");
         TitleLine.ToolTip = TitleLine.Text;
@@ -271,6 +331,7 @@ public partial class Player : Window
             s.Host + "   /   " + (!string.IsNullOrEmpty(Station.VoiceState) ? Station.VoiceState : s.Male ? "Male" : "Female");
         NarratorState.Foreground = (Brush)FindResource(bus.Speaking != null ? "Amber" : "Text");
         Pool.Text = $"{s.Genres.Length} {(s.Genres.Length == 1 ? "genre" : "genres")} in rotation";
+        if (RotationPopup.IsOpen && rotationSource!=s.Genres) RefreshRotation();
         adjusting = true;
         if (!Position.IsMouseCaptureWithin) Position.Value = song != null ? 1000d * bus.Frame / song.Frames : 0;
         adjusting = false;
@@ -438,6 +499,8 @@ public partial class Player : Window
     }
     internal void Shortcut(object sender, KeyEventArgs e)
     {
+        if (RotationPopup.IsOpen && e.Key==Key.Escape) { RotationKey(sender,e); return; }
+        if (RotationCard.IsKeyboardFocusWithin || Pool.IsKeyboardFocused && e.Key is Key.Enter or Key.Space) return;
         if (ListenerName.IsKeyboardFocusWithin || Note.IsKeyboardFocusWithin ||
             FloatName.IsKeyboardFocusWithin || FloatNote.IsKeyboardFocusWithin)
         {

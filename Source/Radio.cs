@@ -16,6 +16,9 @@ internal sealed partial class Radio
     public volatile bool StoppedByUser;
     public volatile bool Stopping;
     public int Listeners => Bus.Audience(Running && !Stopping);
+    // Resolve only current stream subscriptions. No lease, cookie, or chat history is exposed.
+    internal string[] TunedIn()=> Bus.AudienceSessions(Running && !Stopping)
+        .Select(session=>Names.ListeningName(session)).ToArray();
     readonly HashSet<string> used = [];
     readonly Queue<Tune> recent = [];
     long nextText, nextReaction;
@@ -180,7 +183,7 @@ internal sealed partial class Radio
                 if (line == null) missed.Add(key);
                 else if (Options.Narrator && Options.Host == line.Host && Options.ExplicitBanter == line.ExplicitBanter)
                 {
-                    if (Bus.Narrate(line)) Inbox.Chat.Covered(line.ChatThrough);
+                    if (Bus.Narrate(line)) RememberVoice(line,to);
                 }
                 return true;
             }
@@ -197,7 +200,7 @@ internal sealed partial class Radio
                 Status = "Reading request";
                 try
                 {
-                    idea = await Host.Interpret(note, selected.Host, selected.ExplicitBanter, ct, selected.Mixed, selected.Narrator ? Inbox.Mara : null);
+                    idea = await Host.Interpret(note, selected.Host, selected.ExplicitBanter, ct, selected.Mixed, selected.Narrator ? Inbox.Mara : null, Inbox.Chat.Find(note)?.TypedBy(selected.Host));
                     if (idea.Declined) { Inbox.Decline(note,idea.Reply); continue; }
                     if (!idea.Music && !canSpeak)
                     {
@@ -287,7 +290,7 @@ internal sealed partial class Radio
                         if (delivered) rendered.ChatPost = Inbox.Chat.Find(note!);
                         if (Bus.Enqueue(current, rendered, audio))
                         {
-                            if (audio != null) Inbox.Chat.Covered(audio.ChatThrough);
+                            if (audio != null) RememberVoice(audio,rendered);
                             Remember(rendered.Track);
                             used.Add(rendered.Track.Genre);
                             if (delivered) Inbox.Delivered(note!);
@@ -390,9 +393,9 @@ internal sealed partial class Radio
             HostLine? script = audience!=null
                 ? await Host.Greet(audience,host.Host,host.ExplicitBanter,job.Token,cpuOnly)
                 : room.Focus!.Direct
-                ? await Host.DirectComment(room.Focus.Note,host.Host,host.ExplicitBanter,job.Token,cpuOnly,Inbox.Mara)
+                ? await Host.DirectComment(room.Focus.Note,host.Host,host.ExplicitBanter,job.Token,cpuOnly,Inbox.Mara,room.Focus.TypedBy(host.Host))
                 : await Host.Comment(room.Json!,host.Host,host.ExplicitBanter,job.Token,cpuOnly,
-                    Inbox.Mara.Direction(room.Focus.Note,host.Host));
+                    Inbox.Mara.Direction(room.Focus.Note,host.Host),room.Focus.TypedBy(host.Host));
             if (script == null || !Current())
             {
                 if (script==null && audience!=null && Current()) Audience.Seen(audience);
@@ -559,6 +562,15 @@ internal sealed partial class Radio
         Paths.Log($"Complete including design {clock.Elapsed.TotalSeconds:F1}s");
         return song;
     }
+    // Save a committed answer before it airs. A typed follow-up can be
+    // written while this introduction is still one or two tracks away.
+    internal void RememberVoice(Announcement line,Song target)
+    {
+        Inbox.Chat.Covered(line.ChatThrough);
+        if (line.RoomAnswer is { } room) Inbox.Chat.FindPost(room.Id)?.PrepareVoice(line.Host,room.Text);
+        if (line.RequestReply is { } reply) target.ChatPost?.PrepareVoice(line.Host,reply);
+    }
+
     async Task<Announcement?> MakeVoice(Tune now, Tune then, string host, bool banter, CancellationToken ct,
         TaskCompletionSource? scriptReady = null)
     {
@@ -572,7 +584,7 @@ internal sealed partial class Radio
             // posts stay available for the next opportunity.
             var room = midSpeech.IsCompleted ? Inbox.Chat.Recent() : default;
             var audience = midSpeech.IsCompleted ? Audience.Peek() : null;
-            try { line = await Host.Write(now, then, host, banter, ct, room.Json, Inbox.Mara.Direction(room.Focus?.Note,host),audience); }
+            try { line = await Host.Write(now, then, host, banter, ct, room.Json, Inbox.Mara.Direction(room.Focus?.Note,host)+Host.AnswerContext(room.Focus?.TypedBy(host)),audience); }
             catch (Exception e) when (!ct.IsCancellationRequested && then.Listener == null)
             {
                 Paths.Log("Local script fallback " + e.Message);
@@ -595,7 +607,14 @@ internal sealed partial class Radio
             if (Options.KeepNarrator) _ = SaveVoice(then,data,host);
             VoiceState = fallback ? "Short intro" : "Ready";
             Paths.Log($"{host} {data.Length / 48000d:F1}s in {timer.Elapsed.TotalSeconds:F1}s");
-            return new(now.Seed, then.Seed, host, data, banter, line.Text, fallback ? 0 : room.Through);
+            // A studio answer and an unrelated chat aside can share a break.
+            // Never give the whole combined script to either listener's follow-up.
+            string? aside=then.Listener==null ? line.Text : line.RoomAside;
+            return new(now.Seed, then.Seed, host, data, banter, line.Text, fallback ? 0 : room.Through)
+            {
+                RoomAnswer=!fallback && aside!=null && room.Focus!=null ? (room.Focus.Id,aside) : null,
+                RequestReply=line.RequestReply ?? then.Listener?.Reply
+            };
         }
         catch (Exception) when (ct.IsCancellationRequested) { return null; }
         catch (Exception e)

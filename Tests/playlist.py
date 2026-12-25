@@ -85,6 +85,59 @@ def guest_kick(browser, url):
         peer.close()
 
 
+def active_roster(browser, urls):
+    owner = browser.new_page(viewport={"width":375, "height":812}, is_mobile=True, has_touch=True)
+    guest = browser.new_page()
+    try:
+        owner.goto(urls[0])
+        guest.goto(urls[1])
+        assert guest.locator("button#listeners, #tunedIn").count() == 0
+        for page in (guest, owner):
+            button = page.locator("#rotationButton")
+            button.wait_for(timeout=7000)
+            if page == guest:
+                button.hover()
+            else:
+                button.tap()
+            expected = page.evaluate("state.genreCount")
+            page.locator("#rotationNames li").filter(has_not_text="Loading…").nth(expected - 1).wait_for(state="attached",timeout=6000)
+            names = page.locator("#rotationNames li").all_text_contents()
+            assert len(names) == expected and expected > 0 and "Loading…" not in names
+            if os.environ.get("NIGHTWAVE_ROSTER_PREVIEW"):
+                imagepath = os.path.join(os.path.dirname(os.environ["NIGHTWAVE_ROSTER_PREVIEW"]), "genres-" + ("guest" if page == guest else "phone") + ".png")
+                page.screenshot(path=imagepath)
+            assert not page.locator("#rotationPanel input").count()
+            assert names == sorted(names, key=str.casefold)
+            page.keyboard.press("Escape")
+            assert not page.locator("#rotationPanel").is_visible()
+        owner.locator("#rotationButton").tap()
+        owner.locator("#closeRotation").tap()
+        assert not owner.locator("#rotationPanel").is_visible()
+        print("PASS guest hover and private phone tap show the active rotation without an extra input")
+        guest.locator("#listenerName").fill("Skyline")
+        guest.locator('#listenerName[data-claimed="Skyline"]').wait_for(timeout=5000)
+        guest.locator("#toggle").click()
+        owner.locator("button#listeners").tap()
+        names = owner.locator("#listenerNames")
+        names.get_by_text("Skyline", exact=True).wait_for(timeout=15000)
+        assert "tunedIn" not in guest.evaluate("fetch('state?audience=1').then(res=>res.json())")
+        if os.environ.get("NIGHTWAVE_ROSTER_PREVIEW"):
+            owner.locator("main").screenshot(path=os.environ["NIGHTWAVE_ROSTER_PREVIEW"])
+        guest.locator("#listenerName").fill("Skyline Two")
+        names.get_by_text("Skyline Two", exact=True).wait_for(timeout=6500)
+        guest.locator("#toggle").click()
+        names.get_by_text("Skyline Two", exact=True).wait_for(state="detached",timeout=9000)
+        owner.keyboard.press("Escape")
+        assert not owner.locator("#tunedIn").is_visible()
+        owner.locator("#listeners").tap()
+        owner.locator("#clock").tap()
+        assert not owner.locator("#tunedIn").is_visible()
+        print("PASS owner-only mobile listener list, real guest stream, rename, pause, dismissal and server isolation")
+    finally:
+        guest.close()
+        owner.close()
+
+
 def credit_stream(browser, url):
     # Real audio GET and cookie over loopback. Status polls alone never earn.
     page = browser.new_page(viewport={"width":375,"height":812},is_mobile=True,has_touch=True)
@@ -435,6 +488,7 @@ def check(browser, url, guest):
 
 
 def unique_names(browser, urls):
+    private_phone = browser.new_page(viewport={"width":375,"height":812}, is_mobile=True, has_touch=True)
     a = browser.new_page()
     b = browser.new_page(viewport={"width":375,"height":760}, is_mobile=True, has_touch=True)
     try:
@@ -442,6 +496,13 @@ def unique_names(browser, urls):
         b.goto(urls[1])
         a.locator("#listenerName").fill("River")
         a.locator('#listenerName[data-claimed="River"]').wait_for(timeout=4000)
+        private_phone.goto(urls[0])
+        private_phone.locator("#listenerName").fill("River")
+        private_phone.locator('#listenerName[data-claimed="River"]').wait_for(timeout=4000)
+        private_phone.locator("#note").fill("Two devices sharing a name")
+        private_phone.locator("#submitNote").tap()
+        private_phone.locator("#chatLog li").filter(has_text="Two devices sharing a name").last.wait_for(timeout=5000)
+        assert private_phone.locator("#listenerName").input_value() == "River"
         b.locator("#listenerName").fill("river")
         b.locator('#listenerName[data-claimed="river2"]').wait_for(timeout=4000)
         assert b.locator("#listenerName").input_value() == "river2"
@@ -461,8 +522,9 @@ def unique_names(browser, urls):
         assert b.locator("#chat[open]").is_visible()
         b.locator("#chatLog li").filter(has_text="Anonymous test").last.wait_for(timeout=4000)
         assert b.locator("#chatLog li").filter(has_text="Anonymous test").locator("strong").all_text_contents()==assigned
-        print("PASS instant name reservations on private and guest players and numbered anonymous names")
+        print("PASS shared private nickname on two devices, guest suffix and numbered anonymous names")
     finally:
+        private_phone.close()
         a.close()
         b.close()
 
@@ -632,6 +694,7 @@ if __name__ == "__main__":
                 unique_names(chrome, urls)
                 reconnect(chrome, urls[1])
                 credit_stream(chrome, urls[1])
+                active_roster(chrome,urls)
                 owner_shortlist(chrome, urls)
                 guest_kick(chrome, urls[1])
                 chrome.close()

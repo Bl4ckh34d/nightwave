@@ -15,6 +15,37 @@ internal static class CheckStation
             !caps.Allow(a,GuestLimits.Kind.Message) && caps.Allow(b,GuestLimits.Kind.Message),"guest bursts isolated by browser");
         clock+=5000;
         check(caps.Allow(a,GuestLimits.Kind.Message),"guest budget recovers");
+        var residents=new ListenerNames(()=>clock);
+        string laptopSession=ListenerNames.WebSession("tab",visitor:false);
+        string mobile=ListenerNames.WebSession("mobile",visitor:false);
+        string publicTab=ListenerNames.WebSession("tab",visitor:true);
+        check(residents.Claim(StudioChat.Desktop,"Nova")=="Nova" &&
+            residents.Claim(laptopSession,"Nova")=="Nova" && residents.Claim(mobile,"nova")=="nova" &&
+            residents.Claim(publicTab,"Nova")=="Nova2" && residents.Touch(laptopSession)=="Nova",
+            "PC and private devices can share a nickname even when a guest supplies the same tab ID");
+        residents.Release(laptopSession);
+        residents.Release(StudioChat.Desktop);
+        check(residents.Touch(mobile)=="nova" && residents.Claim(publicTab,"Nova")=="Nova2" &&
+            residents.Claim(laptopSession,null)!=residents.Claim(StudioChat.Desktop,null),
+            "releasing one device leaves the other owner reservation and anonymous numbers intact");
+        var roster=new Radio(new Settings {Volume=30}) {Running=true};
+        roster.Names.Claim(StudioChat.Desktop,"Desk");
+        roster.Names.Claim("quiet","Idle");
+        roster.Names.Claim("connected","Guest");
+        void Listen(byte[] bytes) { }
+        void Other(byte[] bytes) { }
+        roster.Bus.Connect("connected",Listen);
+        roster.Bus.Connect("unnamed",Other);
+        check(roster.TunedIn().SequenceEqual(["Desk","Guest","Listener1"]) && roster.Listeners==3,
+            "active names match the count including desktop and anonymous audio, omitting chat-only sessions");
+        roster.Names.Claim("connected","Renamed");
+        roster.Bus.Pause(true);
+        check(roster.TunedIn().SequenceEqual(["Renamed","Listener1"]),"roster follows a rename and PC pause");
+        roster.Bus.Disconnect(Listen);
+        check(roster.TunedIn().SequenceEqual(["Listener1"]),"a disconnected stream disappears immediately");
+        roster.Bus.HoldStation(true);
+        check(roster.TunedIn().Length==0 && roster.Listeners==0,"station pause empties audience");
+        roster.Bus.Disconnect(Other);
         var visits=new Presence(()=>clock);
         visits.Open(a,"one","Listener1");
         clock+=20000;

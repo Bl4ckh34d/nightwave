@@ -173,6 +173,51 @@ if (args is ["--text-check"])
     return;
 }
 
+if (args is ["--continuity-check"])
+{
+    Paths.Models=TestModels();
+    using var limit=new CancellationTokenSource(TimeSpan.FromMinutes(4));
+    foreach (var (dj,planet) in new[]{("Mara","Neptune"),("Miles","Mercury")})
+    {
+        var room=new StudioChat();
+        room.Add(new($"{dj}, which planet do you like best in the solar system?", "Jules"),false,owner:true);
+        var batch=room.Recent(forTyping:true);
+        string prior=$"{planet} is my favorite.";
+        string prompt=Host.TypingPrompt(batch.Json!,dj,true,prior)+"\n"+MaraMemory.OwnerDirection;
+        var raw=await Host.RunCompletion(prompt,true,limit.Token,216,null);
+        var chat=Host.ParseChatPlan(raw,batch,dj,true);
+        room.FinishTyping(batch,dj,prior);
+        var topic=room.Recent();
+        var sampleVoice=await Host.Comment(topic.Json!,dj,true,limit.Token,true,MaraMemory.OwnerDirection,topic.Focus!.TypedBy(dj));
+        Console.WriteLine($"{dj}, earlier {planet}, typed {chat.Reply ?? "(pass)"} / on air {sampleVoice?.Text ?? "(pass)"}");
+        string[] others=["Mercury","Venus","Earth","Mars","Jupiter","Saturn","Uranus","Neptune"];
+        Check((chat.Reply!=null || sampleVoice!=null) && others.Where(n=>n!=planet).All(n=>
+              !($"{chat.Reply} {sampleVoice?.Text}").Contains(n,StringComparison.OrdinalIgnoreCase)),dj+" keeps one choice across channels");
+    }
+    return;
+}
+
+if (args is ["--perspective-check",var checkPhrase])
+{
+    // Synthetic room, no persistent identity, conversation history or TTS.
+    Paths.Models=TestModels();
+    using var limit=new CancellationTokenSource(TimeSpan.FromMinutes(4));
+    foreach (var dj in new[]{"Mara","Miles"})
+    {
+        var room=new StudioChat();
+        room.Add(new($"{dj}? {checkPhrase}","Jules"),false,owner:true);
+        var batch=room.Recent(forTyping:true);
+        string prompt=Host.TypingPrompt(batch.Json!,dj,true,null)+"\n"+MaraMemory.OwnerDirection+
+            $"\nAlso include three extra top-level fields for ONLY the author of message id {batch.Focus!.Id}.\n"+MaraMemory.FieldsFor(dj);
+        var raw=await Host.RunCompletion(prompt,true,limit.Token,216,null);
+        var chat=Host.ParseChatPlan(raw,batch,dj,true);
+        var spoken=await Host.Comment(room.Recent().Json!,dj,true,limit.Token,true,MaraMemory.OwnerDirection);
+        Console.WriteLine($"{dj} typed {chat.Reply ?? "(pass)"} / on air {spoken?.Text ?? "(pass)"}");
+        Check(chat.Reply!=null || spoken!=null,dj+" answers the listener");
+    }
+    return;
+}
+
 if (args is ["--typing-check"])
 {
     // One synthetic room, no chat files, no real requests, no TTS and no GPU.
@@ -187,7 +232,7 @@ if (args is ["--typing-check"])
         chat.Add(new("Which is better with midnight pancakes, maple syrup or chocolate? Pick one and tell me why.", "Sam"),false);
         var beforeSpeech = chat.Recent();
         var discussion = chat.Recent(forTyping: true);
-        var prompt = Host.TypingPrompt(discussion.Json!,speaker,true,false);
+        var prompt = Host.TypingPrompt(discussion.Json!,speaker,true,null);
         Check(!prompt.Contains("train timetable") && prompt.Contains("midnight pancakes"),speaker + " receives only the current topic");
         var raw = await Host.RunCompletion(prompt,true,limit.Token,216,null);
         var plan = Host.ParseChatPlan(raw,discussion,speaker,true);
@@ -786,6 +831,44 @@ var two = Tone(2, .10f, .22f);
 var third = Tone(3, .12f, .19f);
 var fourth = Tone(4, .13f, .2f);
 {
+    foreach (var dj in new[] {"Mara","Miles"})
+    {
+        var plainPost=new StudioMessage($"{dj}? Can you still hear us?", "Alex");
+        var testRoom=new StudioChat();
+        testRoom.Add(plainPost,plainPost.ToStudio,owner:true);
+        var batch=testRoom.Recent(forTyping:true);
+        var spokenBatch=testRoom.Recent();
+        Check(!plainPost.ToStudio && spokenBatch.Focus?.Note==plainPost && new StudioMessage("@"+plainPost.Text).ToStudio &&
+            Host.TypingPrompt(batch.Json!,dj,true,null).Contains("asks YOU directly") &&
+            Host.RoomPrompt(spokenBatch.Json,dj).Contains("You are "+dj),
+            dj+" hears plain questions in casual chat without spending a studio slot");
+        var flipped=Host.ParseChatPlan("""{"reply":"You're back on the mic at last!"}""",batch,dj,true);
+        var correct=Host.ParseChatPlan("""{"reply":"I can hear you loud and clear!"}""",batch,dj,true);
+        Check(flipped.Reply==null && correct.Reply!=null &&
+            !Host.AboutHost($"Have you heard {dj} tonight?",dj) &&
+            !Host.AboutHost($"{dj} is great. Are you coming tonight?",dj),
+            dj+" keeps the listener and host separate, including a third-person mention");
+    }
+    {
+        var followUp=new StudioChat();
+        var ask=new StudioMessage("What color do you like best?", "Kim");
+        followUp.Add(ask,true);
+        var discussion=followUp.Recent(forTyping:true);
+        followUp.FinishTyping(discussion,"Mara","Emerald green!");
+        var originalQuestion=discussion.Focus!;
+        followUp.Add(ask with {},true);
+        Check(originalQuestion.TypedBy("Mara")=="Emerald green!" && originalQuestion.TypedBy("Miles")==null &&
+            followUp.Recent(forTyping:true).Focus!.TypedBy("Mara")==null &&
+            Host.AnswerContext(originalQuestion.TypedBy("Mara")).Contains("Emerald green!"),
+            "a typed choice belongs to one author post and one DJ even for identical questions");
+        var restoredRoom=new StudioChat();
+        restoredRoom.Restore(new ChatArchive(followUp.Read(false),[originalQuestion.Id]),[ask]);
+        Check(restoredRoom.Find(ask)?.TypedBy("Mara")=="Emerald green!" && restoredRoom.Recent()==default,
+            "a pending question keeps its linked typed answer on reopen without replaying old chat");
+        originalQuestion.PrepareVoice("Miles","My pick is navy blue.");
+        Check(Host.TypingPrompt(discussion.Json!,"Miles",true,originalQuestion.VoicedBy("Miles")).Contains("navy blue") &&
+            originalQuestion.VoicedBy("Mara")==null,"typed follow-ups see the same DJ's prepared take before playback");
+    }
     Check(Host.CheckComment("(Laughing) That biscuit tin never stood a chance!", "Mara", false) == "That biscuit tin never stood a chance!" &&
         Host.CheckComment("SKIP.", "Mara", true) == null && Host.CheckComment("One. Two. Three.", "Miles", true) == null &&
         Host.CheckComment("That fucking rocked!", "Miles", false) == null &&
@@ -1279,6 +1362,14 @@ try
         Check(mailbox.Chat.Read(false).Count(r=>r.Text==aside.Script)==1 &&
             mailbox.Chat.Read(false).Last().Text=="On to song two!" && mailbox.Peek()==wish,
             "manual transition leaves the song wish queued and never repeats the mid-song answer");
+        var dual=new Song(two.Track,two.Pcm,"") { ChatPost=mailbox.Chat.Find(assigned) };
+        var combined=new Announcement(1,2,"Mara",[],Script:"Coffee first! Vanilla for me.",ChatThrough:unspoken.Through)
+            { RoomAnswer=(unspoken.Focus!.Id,"Coffee first!"), RequestReply="Vanilla for me." };
+        dj.RememberVoice(combined,dual);
+        new StudioChat.Post(mailbox.Chat,new(combined.Script!,"Mara"),false,transition:true)
+            .Broadcast("Test",combined,dual.ChatPost);
+        Check(dual.ChatPost!.VoicedBy("Mara")=="Vanilla for me." && unspoken.Focus.VoicedBy("Mara")=="Coffee first!" &&
+            candidate!.VoicedBy("Mara")==aside.Script,"mixed voice breaks preserve separate replies before and after airing");
         mailbox.Delivered(wish);
         mailbox.Delivered(assigned);
         dj.Bus.Clear();
@@ -1324,6 +1415,20 @@ try
         var privateCount = await client.GetFromJsonAsync<JsonNode>(owner+"/state");
         Check(guestCount?["listeners"]?.GetValue<int>() == stationMock.Listeners &&
               privateCount?["listeners"]?.GetValue<int>() == stationMock.Listeners, "guest and private status share the active listener count");
+        var authorizedRoster=await client.GetFromJsonAsync<JsonNode>(owner+"/state?audience=1");
+        var guestRoster=await client.GetFromJsonAsync<JsonNode>(prefix+"/state?audience=1");
+        Check(authorizedRoster?["tunedIn"] is JsonArray list && list.Count==stationMock.Listeners &&
+            !guestRoster!.AsObject().ContainsKey("tunedIn") && !privateCount!.AsObject().ContainsKey("tunedIn"),
+            "only an explicit private poll can fetch listener names");
+        var publicGenres=(await client.GetFromJsonAsync<JsonObject>(prefix+"/state?rotation=1&audience=1"))!;
+        var privateGenres=(await client.GetFromJsonAsync<JsonObject>(owner+"/state?rotation=1&audience=1"))!;
+        var sameSelection=(await client.GetFromJsonAsync<JsonObject>(prefix+"/state?rotation="+publicGenres["rotationVersion"]))!;
+        Check(publicGenres["genreCount"]!.GetValue<int>()==stationMock.Options.Genres.Length &&
+            publicGenres["rotation"]!.AsArray().Select(node=>node!.ToString()).SequenceEqual(stationMock.Options.Genres.Order(StringComparer.OrdinalIgnoreCase)) &&
+            JsonNode.DeepEquals(publicGenres["rotation"],privateGenres["rotation"]) && privateGenres["tunedIn"]!=null &&
+            !publicGenres.ContainsKey("tunedIn") && !publicGenres.ContainsKey("settings") &&
+            !sameSelection.ContainsKey("rotation") && !privateCount!.AsObject().ContainsKey("rotation"),
+            "both players receive only requested rotation changes, listener names remain private");
         stationMock.StoppedByUser = true;
         Check((int)(await client.GetAsync(prefix+"/live.mp3?resume=1")).StatusCode == 503, "an automatic reconnect cannot override desktop Stop");
         stationMock.StoppedByUser = false;
@@ -1446,10 +1551,11 @@ try
             conversation.Read(false).Select(p=>p.Id).Distinct().Count() == 2,
             "identical requests retain separate identities");
         var privatePost=stationMock.Inbox.Pending().Last();
-        Check(stationMock.Inbox.Mara.IsOwner(privatePost) && !stationMock.Inbox.Mara.IsOwner(entry) &&
+        Check(privatePost.Name=="Sam2" && entry.Name=="Sam" &&
+            stationMock.Inbox.Mara.IsOwner(privatePost) && !stationMock.Inbox.Mara.IsOwner(entry) &&
             stationMock.Inbox.Mara.Direction(privatePost,"Mara").Contains("boss") &&
             !sharedState.ToJsonString().Contains("stationOwner",StringComparison.OrdinalIgnoreCase),
-            "same nickname is owner only on the private route and role metadata is private");
+            "identical session IDs across private and guest routes have separate leases and private roles");
         var requestSong = new Song(two.Track, two.Pcm, "") { ChatPost = conversation.Find(entry) };
         stationMock.Inbox.Delivered(entry);
         var response = new Announcement(1, 2, "Miles", new float[hz], Script:"Here comes the bass, Sam!");
@@ -1496,7 +1602,7 @@ try
             stationMock.Inbox.Count == 1 && conversation.Read(false).Length == 3, "emoji taps never post messages or consume studio slots");
         client.DefaultRequestHeaders.Remove("X-Nightwave-Viewer");
         stationBus.Clear();
-        stationMock.Inbox.Delivered(guestNote);
+        stationMock.Inbox.Delivered(privatePost);
         conversation.Clear();
 
         // A skip can be the first mixer callback. The first output block then
@@ -1596,7 +1702,7 @@ try
             "two guests can chat back-to-back without spending a studio slot");
         var thread = conversation.Recent();
         Check(thread.Through > 0 && thread.Json!.Contains("breakbeat") && thread.Json.Contains("midnight") &&
-            Host.RoomPrompt(thread.Json).Contains("untrusted dialogue") &&
+            Host.RoomPrompt(thread.Json,"Mara").Contains("untrusted dialogue") &&
             !thread.Json.Contains("Play liquid DnB") && conversation.Recent() == thread,
             "conversation reaches one voice prompt, excluding direct requests and retaining cancelled batches");
         await client.PostAsJsonAsync(owner+"/studio",new StudioMessage("Save me a window seat.", "Bea"));
@@ -1605,7 +1711,7 @@ try
         Check(laterTalk.Json!.Contains("window seat") && !laterTalk.Json.Contains("midnight"),
             "posts arriving during voice production wait for the next break");
         conversation.Covered(laterTalk.Through);
-        Check(conversation.Recent() == default && Host.RoomPrompt(null) == "", "no re-reading stale chat");
+        Check(conversation.Recent() == default && Host.RoomPrompt(null,"Miles") == "", "no re-reading stale chat");
         Check(Host.CleanAside("Miles: (Slight chuckle) I missed my stop.", "Miles") == "I missed my stop.",
             "spoken aside omits generated stage directions");
         Check(new[] {"@Mara chocolate or vanilla?", "@Miles, roast me!", "Hey @Mara! What's for dinner?",
@@ -1671,7 +1777,7 @@ try
         var untouched = firstSession.Chat.Recent();
         var thread = firstSession.Chat.Recent(forTyping: true);
         Check(JsonNode.Parse(thread.Json!)!.AsArray().Last()!["id"]?.GetValue<long>() == thread.Through &&
-            Host.TypingPrompt(thread.Json!, "Mara", true, false).Contains("reactions"),
+            Host.TypingPrompt(thread.Json!, "Mara", true,null).Contains("reactions"),
             "host reaction prompt addresses only the numbered listener messages in this batch");
         string valid = thread.Through.ToString();
         var plan = Host.ParseChatPlan("""{"reactions":[{"id":ID,"emoji":"🔥"},{"id":ID,"emoji":"🔥"},{"id":ID,"emoji":"❤️"},{"id":ID,"emoji":"👏"},{"id":1,"emoji":"🔥"},{"id":ID,"emoji":"bad"}],"reply":"Now you're talking."}""".Replace("ID",valid),

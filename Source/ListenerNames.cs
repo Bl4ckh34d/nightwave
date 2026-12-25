@@ -3,7 +3,8 @@ using System.Text.RegularExpressions;
 namespace Nightwave;
 
 // A reservation belongs to a live player session, not to chat history or an account.
-// Every post claims again under the same lock so simultaneous edits cannot collide.
+// Every post claims again under the same lock. Owner devices can share a
+// chosen nickname, but each device still renews and releases its own lease.
 internal sealed class ListenerNames(Func<long>? clock = null)
 {
     sealed record Lease(string Name, string Key, bool Automatic, long Seen);
@@ -18,6 +19,12 @@ internal sealed class ListenerNames(Func<long>? clock = null)
             now - pair.Value.Seen >= 120000).Select(pair => pair.Key).ToArray())
             leases.Remove(id);
     }
+
+    // The server supplies the access path. Client session IDs are parsed
+    // GUIDs, so a Funnel tab cannot use the desktop or private namespace.
+    internal static string WebSession(string session,bool visitor) =>
+        session.Length==0 ? "" : (visitor ? "guest:" : "private:")+session;
+    static bool OwnerSession(string id)=>id==StudioChat.Desktop || id.StartsWith("private:",StringComparison.Ordinal);
 
     // Identity and spelling are independent of Gemma's on-air pronunciation.
     internal static string Eligible(string? value)
@@ -62,6 +69,11 @@ internal sealed class ListenerNames(Func<long>? clock = null)
         }
     }
 
+    internal string ListeningName(string id)
+    {
+        lock (leases) return Touch(id) ?? Claim(id,null) ?? "Listener";
+    }
+
     internal void Release(string id)
     {
         lock (leases) leases.Remove(id);
@@ -79,7 +91,9 @@ internal sealed class ListenerNames(Func<long>? clock = null)
             bool automatic = preferred.Length == 0;
             string name = automatic && prior?.Automatic == true ? prior.Name : preferred;
             static string Key(string name) => name.Normalize(NormalizationForm.FormKC).ToUpperInvariant();
-            var busy = leases.Where(p=>p.Key!=id).Select(p=>p.Value.Key).ToHashSet(StringComparer.Ordinal);
+            bool shared=OwnerSession(id) && !automatic && !Regex.IsMatch(Key(preferred),@"^LISTENER\d+$");
+            var busy=leases.Where(p=>p.Key!=id && (!shared || !OwnerSession(p.Key) || p.Value.Automatic))
+                .Select(p=>p.Value.Key).ToHashSet(StringComparer.Ordinal);
             busy.UnionWith(["MARA","MILES","LISTENER"]);
             if (automatic)
             {

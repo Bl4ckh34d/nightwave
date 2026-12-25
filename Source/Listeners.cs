@@ -97,9 +97,18 @@ internal sealed partial class StudioChat(Func<long>? clock = null, Func<double>?
         ChatQuote? savedQuote;
         internal Post? Source { get; private set; }
         internal StudioMessage? Subject => midSong ? Source?.Note : null;
-        internal void WriteReply(string hostName, string answer) =>
-            new Post(chat, new(answer, hostName), direct: false, chatTo: note.Name) { Source = this }.Publish();
-        internal volatile string? SpokenReply;
+        // Bind the two channels to this exact post, never to a nickname or
+        // identical message text. A host change starts a separate viewpoint.
+        volatile StudioMessage? typedAnswer, voiceAnswer;
+        internal string? TypedBy(string dj)=>typedAnswer is { } answer && answer.Name==dj ? answer.Text : null;
+        internal string? VoicedBy(string dj)=>voiceAnswer is { } answer && answer.Name==dj ? answer.Text : null;
+        internal void PrepareVoice(string dj,string text)=>voiceAnswer=new(text,dj);
+        internal void WriteReply(string hostName, string answer)
+        {
+            var line=new StudioMessage(answer,hostName);
+            typedAnswer=line;
+            new Post(chat,line,direct:false,chatTo:note.Name) { Source=this }.Publish();
+        }
         volatile string? song;
         volatile bool heard;
 
@@ -110,6 +119,9 @@ internal sealed partial class StudioChat(Func<long>? clock = null, Func<double>?
             host = line.Host;
             script = line.Reply;
             savedQuote = line.Quote;
+            if (chatTo!=null && line.Quote is { } quote && chat.FindPost(quote.Id) is { Direct:true, FromHost:false } original &&
+                quote.Text==original.Note.Text && note.Name is "Mara" or "Miles")
+                original.typedAnswer=note;
             song = line.Song;
             heard = song != null;
             chat.posts[Id % Capacity] = this;
@@ -135,7 +147,9 @@ internal sealed partial class StudioChat(Func<long>? clock = null, Func<double>?
                 if (replyingTo is { InChat: true, FromHost: false })
                 {
                     Source = replyingTo;
-                    Source.SpokenReply = note.Text;
+                    // A transition may also include a different person's aside.
+                    // Keep the isolated answer captured when we queued it.
+                    if (midSong || Source.VoicedBy(note.Name)==null) Source.voiceAnswer=note;
                 }
                 song = title;
                 Publish();

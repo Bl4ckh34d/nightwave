@@ -98,6 +98,34 @@ static class Review
                 radio.Bus.Load(two);
                 radio.Bus.Seek(.44);
                 radio.Running = true;
+                radio.Names.Claim(StudioChat.Desktop,"DJ Booth");
+                radio.Names.Claim("fixture","Night Owl");
+                void Receiver(byte[] samples) { }
+                radio.Bus.Connect("fixture",Receiver);
+                player.AudienceTip.RaiseEvent(new RoutedEventArgs(ToolTip.OpenedEvent));
+                if (player.AudienceNames.Text!="DJ Booth"+Environment.NewLine+"Night Owl")
+                    throw new Exception("Listener tooltip missed an active stream");
+                player.RefreshUI();
+                player.RefreshRotation();
+                var genres=radio.Options.Genres.Order(StringComparer.OrdinalIgnoreCase).ToArray();
+                if (!player.RotationNames.Items.Cast<string>().SequenceEqual(genres))
+                    throw new Exception("Rotation must contain the active genres in order");
+                player.RotationCard.Measure(new Size(252,340));
+                player.RotationCard.Arrange(new Rect(player.RotationCard.DesiredSize));
+                Capture(player.RotationCard,Path.Combine(destination,"rotation.png"));
+                var beforeRotation=radio.Options;
+                radio.Options=beforeRotation with { Genres=Genre.All.Select(g=>g.Name).ToArray() };
+                player.RefreshUI();
+                player.RefreshRotation();
+                player.RotationCard.UpdateLayout();
+                if (player.RotationNames.Items.Count!=radio.Options.Genres.Length || player.RotationCard.ActualHeight>320)
+                    throw new Exception("Large rotation did not stay scrollable");
+                radio.Options=beforeRotation;
+                player.RefreshUI();
+                player.RefreshRotation();
+                radio.Bus.Disconnect(Receiver);
+                radio.Names.Release("fixture");
+                radio.Names.Release(StudioChat.Desktop);
                 var pcm = new float[4096];
                 for (int i = 0; i < 30; i++)
                 {

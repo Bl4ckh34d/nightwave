@@ -60,6 +60,20 @@ header::after {
 .row { justify-content: space-between; font-size: 14px; flex-wrap: wrap }
 #status { color: var(--mint); font-weight: 650 }
 #listeners { color: var(--phosphor); white-space: nowrap; font-variant-numeric: tabular-nums }
+#signal { position: relative }
+:is(button#listeners,#rotationButton) { position: relative; width: auto; min-height: 0; margin: 0; padding: 0; gap: 8px; background: transparent; border: 0; box-shadow: none; font: inherit; font-variant-numeric: tabular-nums }
+:is(button#listeners,#rotationButton)::before { content: ""; position: absolute; inset: -8px -4px }
+:is(button#listeners,#rotationButton)::after { content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg) }
+:is(button#listeners,#rotationButton)[aria-expanded=true] { color: var(--mint) }
+:is(button#listeners,#rotationButton)[aria-expanded=true]::after { transform: translateY(2px) rotate(225deg) }
+:is(button#listeners,#rotationButton):empty { display: none }
+#tunedIn { position: absolute; z-index: 4; top: calc(100% + 10px); right: 0; width: min(100%, 238px); padding: 12px 16px; background: var(--ink); border: 1px solid var(--ridge); box-shadow: 0 7px 18px var(--shade); color: var(--text) }
+#tunedIn h2 { margin: 0; font-size: 14px; color: var(--mint) }
+#listenerNames { list-style: none; padding: 0; margin: 4px 0 0; max-height: min(36dvh, 252px); overflow-y: auto; overscroll-behavior: contain; font: 15px/1.7 var(--body-face); overflow-wrap: anywhere }
+#listenerNames li { display: flex; gap: 8px; align-items: baseline }
+#listenerNames li::before { content: ""; background: var(--mint); flex: 0 0 5px; height: 5px; border-radius: 50%; align-self: flex-start; margin-top: 8px }
+#listenerNames li.empty { color: var(--soft) }
+#listenerNames li.empty::before { display: none }
 .display { container-type: inline-size }
 @container (max-width: 359px) { .rate { display: none } }
 h1 { font-size: clamp(22px, 6.2vw, 28px); line-height: 1.14; margin: 12px 0 4px; color: var(--mint); overflow-wrap: anywhere; text-wrap: balance }
@@ -89,11 +103,30 @@ button:hover { filter: brightness(1.07) }
 button:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px }
 button:active { filter: brightness(.88); transform: translateY(1px) }
 button svg { width: 21px; fill: currentColor }
-dl { margin: 0; padding: 0 4px }
+dl { margin: 0; padding: 0 4px; container-type: inline-size }
 dl div { display: grid; grid-template-columns: 5em minmax(0,1fr); gap: 8px; padding: 4px 0; font-size: 15px }
 dl div + div { margin-top: 4px }
 dt { color: var(--soft) }
 #hostLine { display: flex; justify-content: space-between; align-items: center; gap: 8px }
+#hostRow { grid-template-columns: auto minmax(0,1fr) }
+:is(button#listeners,#rotationButton) { -webkit-tap-highlight-color: transparent }
+button#rotationButton { color: var(--phosphor); white-space: nowrap; font-weight: 400 }
+#rotationButton:hover, button#listeners:hover { color: var(--mint) }
+#rotationButton[hidden], #rotationPanel[hidden] { display: none }
+#rotationPanel {
+    position: fixed; z-index: 90; width: min(264px, calc(100% - 24px)); max-height: min(320px, calc(100dvh - 24px));
+    display: flex; flex-direction: column; padding: 12px 16px; background: var(--ink); color: var(--text); border: 1px solid var(--ridge);
+    box-shadow: 0 8px 20px var(--shade)
+}
+#rotationPanel .row { flex-wrap: nowrap }
+#rotationTitle { font-size: 16px; color: var(--mint) }
+#closeRotation { width: 32px; min-height: 32px; padding: 0; margin: 0; background: transparent; border: 0; color: var(--soft); box-shadow: none; font: 24px/1 var(--body-face) }
+#rotationNames:focus-visible { outline: 1px solid var(--mint); outline-offset: 2px }
+#rotationNames { overflow-y: auto; overscroll-behavior: contain; list-style: none; margin: 4px 0 0; padding: 0; font: 15px/1.4 var(--body-face); scrollbar-color: var(--soft) var(--ink) }
+#rotationNames li { padding: 4px 0; overflow-wrap: anywhere }
+#rotationNames li + li { border-top: 1px solid var(--panel) }
+@container (max-width: 385px) { #rotationSuffix { display: none } }
+@container (max-width: 318px) { #hostRow dt { display: none } #hostRow { grid-template-columns: minmax(0,1fr) } }
 #aceCredit { color: var(--mint); white-space: nowrap; font-weight: 400; text-underline-offset: 3px }
 #aceCredit:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px }
 dd { margin: 0; overflow-wrap: anywhere; font-weight: 600 }
@@ -447,7 +480,15 @@ button[aria-busy="true"] { cursor: progress }
         <svg viewBox="0 0 20 20" aria-hidden="true"><path id="corners" d="M7 2H2V7 M13 2H18V7 M2 13V18H7 M18 13V18H13"/></svg>
       </button>
     </div>
-    <div class="row"><span id="status" role="status">Ready</span><span id="listeners" title="Active listeners on the PC and web players"></span><span class="rate">192 kbps stereo</span></div>
+    <div class="row" id="signal">
+      <span id="status" role="status">Ready</span>
+      <span id="listeners" title="Active listeners on the PC and web players"></span>
+      <span class="rate">192 kbps stereo</span>
+      <section id="tunedIn" hidden aria-labelledby="audienceTitle">
+        <h2 id="audienceTitle">Tuned in</h2>
+        <ul id="listenerNames" aria-live="polite"></ul>
+      </section>
+    </div>
     <h1 id="title">Nightwave Radio</h1>
     <div id="style">Private radio</div>
     <div class="row time">
@@ -488,11 +529,14 @@ button[aria-busy="true"] { cursor: progress }
   <p id="notice" role="alert"></p>
   <dl>
     <div><dt>Up next</dt><dd><span id="next">Waiting for playback</span><span id="detail"></span></dd></div>
-    <div><dt>Host</dt><dd id="hostLine"><span id="host">Loading…</span><a id="aceCredit" href="https://acemusic.ai" target="_blank" rel="noopener noreferrer">ACE Music</a></dd></div>
+    <div id="hostRow"><dt>Host</dt><dd id="hostLine">
+      <span id="host">Loading…</span>
+      <button id="rotationButton" type="button" aria-expanded="false" aria-controls="rotationPanel" hidden><span><span id="rotationCount"></span><span id="rotationSuffix"> in rotation</span></span></button>
+      <a id="aceCredit" href="https://acemusic.ai" target="_blank" rel="noopener noreferrer">ACE Music</a></dd></div>
   </dl>
   <div id="composerHome"><div id="composer">
   <form id="studio">
-    <input type="text" id="listenerName" aria-label="On-air name (optional)" placeholder="Name" title="Choose a unique name or leave blank for a numbered listener name"
+    <input type="text" id="listenerName" aria-label="On-air name (optional)" placeholder="Name" title="Choose a name or leave blank for a numbered listener name"
            enterkeyhint="next" autocomplete="off" spellcheck="false" maxlength="32" aria-describedby="inbox">
     <input type="text" id="note" aria-label="Song request or studio message" placeholder="Chat or request" title="Everyone in chat can read your message. It may be read on air."
            enterkeyhint="send" autocomplete="off" maxlength="240" required>
@@ -507,6 +551,13 @@ button[aria-busy="true"] { cursor: progress }
   </section>
   <audio id="radio" preload="none"></audio>
 </main>
+<section id="rotationPanel" hidden aria-labelledby="rotationTitle">
+  <div class="row">
+    <h2 id="rotationTitle">Genres in rotation</h2>
+    <button type="button" id="closeRotation" aria-label="Close genre list">×</button>
+  </div>
+  <ul id="rotationNames" tabindex="0" aria-label="Active genres"></ul>
+</section>
 <dialog open class="side" id="chat" aria-labelledby="chatTitle">
   <div class="bar">
     <h2 id="chatTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 3H22V17H10L5 21V17H2Z M6 8H18M6 12H15"/></svg>Studio chat</h2>
@@ -1813,7 +1864,7 @@ drawer.addEventListener('change', () => {
     }
 });
 document.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || drawer.matches || options.open || stage.classList.contains('expanded')) return;
+    if (event.key !== 'Escape' || !rotationPanel.hidden || !audiencePanel.hidden || drawer.matches || options.open || stage.classList.contains('expanded')) return;
     const focused = event.target.closest('.side');
     const panel = focused || (lastPanel && localPanel(lastPanel) ? lastPanel : localPanel(chat) ? chat : playlist);
     if (localPanel(panel)) { event.preventDefault(); panel.close(); panelButton(panel).focus(); }
@@ -2023,6 +2074,133 @@ if (session) {
     session.setActionHandler('stop', () => stop());
     if (!guest) session.setActionHandler('nexttrack', () => { if (state.canSkip) move(); });
 }
+const rotationButton=byId('rotationButton'), rotationPanel=byId('rotationPanel');
+const rotationNames=byId('rotationNames');
+let rotationKey='', rotationGenres=[], rotationPinned=false, rotationTimer;
+function renderRotation() {
+    const rows=document.createDocumentFragment();
+    for (const name of rotationGenres.length ? rotationGenres : [rotationKey ? 'No active genres' : 'Loading…']) {
+        const li=document.createElement('li');
+        li.textContent=name;
+        rows.append(li);
+    }
+    rotationNames.replaceChildren(rows);
+    rotationNames.scrollTop=0;
+}
+function placeRotation() {
+    if (rotationPanel.hidden) return;
+    const box=rotationButton.getBoundingClientRect();
+    const below=innerHeight-box.bottom, above=box.top;
+    const x=box.left+(box.width-rotationPanel.offsetWidth)/2;
+    rotationPanel.style.left=Math.max(12,Math.min(x,innerWidth-rotationPanel.offsetWidth-12))+'px';
+    rotationPanel.style.maxHeight=Math.min(320,Math.max(120,Math.max(above,below)-16))+'px';
+    const y=below>=above ? box.bottom+4 : above-rotationPanel.offsetHeight-4;
+    rotationPanel.style.top=Math.max(8,Math.min(y,innerHeight-rotationPanel.offsetHeight-8))+'px';
+}
+function closeRotation() {
+    clearTimeout(rotationTimer);
+    rotationPinned=false;
+    rotationPanel.hidden=true;
+    rotationButton.setAttribute('aria-expanded','false');
+}
+function openRotation(pin) {
+    clearTimeout(rotationTimer);
+    if (rotationButton.hidden) return;
+    if (pin) rotationPinned=true;
+    if (!rotationPanel.hidden) return;
+    closeAudience();
+    rotationPanel.hidden=false;
+    rotationButton.setAttribute('aria-expanded','true');
+    renderRotation();
+    placeRotation();
+    update();
+}
+function syncRotation(s) {
+    if (!Number.isInteger(s.genreCount)) return;
+    const label=s.genreCount+(s.genreCount===1 ? ' genre' : ' genres');
+    rotationButton.hidden=false;
+    byId('rotationCount').textContent=label;
+    rotationButton.setAttribute('aria-label',label+' in rotation');
+    byId('rotationTitle').textContent=label+' in rotation';
+    if (Array.isArray(s.rotation)) {
+        rotationGenres=s.rotation;
+        rotationKey=s.rotationVersion;
+        if (!rotationPanel.hidden) { renderRotation(); placeRotation(); }
+    }
+}
+rotationButton.onpointerenter=e=>{
+    clearTimeout(rotationTimer);
+    if (e.pointerType==='mouse' && rotationPanel.hidden) rotationTimer=setTimeout(()=>openRotation(false),200);
+};
+rotationPanel.onpointerenter=()=>clearTimeout(rotationTimer);
+rotationButton.onpointerleave=rotationPanel.onpointerleave=e=>{
+    clearTimeout(rotationTimer);
+    if (e.pointerType==='mouse' && !rotationPinned) rotationTimer=setTimeout(closeRotation,260);
+};
+rotationButton.onclick=e=>{
+    if (rotationPinned) { closeRotation(); return; }
+    openRotation(true);
+    if (e.detail===0) rotationNames.focus({preventScroll:true});
+};
+byId('closeRotation').onclick=()=>{ closeRotation(); rotationButton.focus({preventScroll:true}); };
+for (const event of ['pointerdown','focusin']) document.addEventListener(event,e=>{
+    if (rotationPanel.contains(e.target)) { rotationPinned=true; clearTimeout(rotationTimer); }
+    else if (!rotationButton.contains(e.target)) closeRotation();
+});
+document.addEventListener('keydown',e=>{
+    if (e.key==='Escape' && !rotationPanel.hidden) {
+        e.preventDefault();
+        closeRotation();
+        rotationButton.focus({preventScroll:true});
+    }
+});
+window.addEventListener('resize',placeRotation);
+window.addEventListener('scroll',placeRotation,{passive:true});
+
+const audiencePanel=byId('tunedIn'), audienceList=byId('listenerNames');
+function closeAudience() {
+    audiencePanel.hidden=true;
+    audienceList.replaceChildren();
+    if (!guest) byId('listeners').setAttribute('aria-expanded','false');
+}
+function showNames(names) {
+    if (guest || audiencePanel.hidden) return;
+    const items=Array.isArray(names) ? (names.length ? names : ['No active listeners']) : ['Checking…'];
+    if (items.length===audienceList.children.length &&
+        items.every((value,i)=>audienceList.children[i].textContent===value)) return;
+    audienceList.replaceChildren(...items.map(name=>{
+        const li=document.createElement('li');
+        if (!names?.length) li.className='empty';
+        li.textContent=name;
+        return li;
+    }));
+}
+if (guest) audiencePanel.remove();
+else {
+    const control=document.createElement('button');
+    control.id='listeners';
+    control.type='button';
+    control.title='Show active listeners';
+    control.setAttribute('aria-controls','tunedIn');
+    control.setAttribute('aria-expanded','false');
+    byId('listeners').replaceWith(control);
+    control.onclick=()=>{
+        if (!audiencePanel.hidden) { closeAudience(); return; }
+        audiencePanel.hidden=false;
+        control.setAttribute('aria-expanded','true');
+        showNames(null);
+        update();
+    };
+    document.addEventListener('pointerdown',event=>{
+        if (!control.contains(event.target) && !audiencePanel.contains(event.target)) closeAudience();
+    });
+    document.addEventListener('focusin',event=>{
+        if (!control.contains(event.target) && !audiencePanel.contains(event.target)) closeAudience();
+    });
+    document.addEventListener('keydown',event=>{
+        if (event.key==='Escape' && !audiencePanel.hidden) { closeAudience(); control.focus(); }
+    });
+}
 async function update() {
     if (pending) return;
     pending = true;
@@ -2034,6 +2212,8 @@ async function update() {
             if (listed) params.set('listed',listed);
         }
         if (chat.open) params.set('chat',String(chatVersion));
+        if (!guest && !audiencePanel.hidden) params.set('audience','1');
+        if (!rotationPanel.hidden) params.set('rotation',rotationKey||'1');
         const response = await fetch(params.toString() ? 'state?' + params : 'state', {cache: 'no-store', headers:chat.open ? {...sessionHeader,...voterHeader} : sessionHeader, signal: AbortSignal.timeout(6000)});
         if (!response.ok) throw new Error();
         const s = await response.json();
@@ -2054,6 +2234,8 @@ async function update() {
         if (active && (restarted || (stalledAt && Date.now() - stalledAt > 16000))) reconnect();
         if (active && retryAt && !s.stopped && !s.stationPaused && (restarted || Date.now() >= retryAt)) connect();
         if (Number.isInteger(s.listeners)) byId('listeners').textContent = s.listeners + (s.listeners === 1 ? ' listener' : ' listeners');
+        if (Array.isArray(s.tunedIn)) showNames(s.tunedIn);
+        syncRotation(s);
         if (s.playlist && playlist.open) {
             showRows(s.playlist);
             listed = s.listVersion || '';
@@ -2105,6 +2287,9 @@ async function update() {
         }
     } catch {
         byId('listeners').textContent = '';
+        closeAudience();
+        closeRotation();
+        rotationButton.hidden=true;
         if (guest) { state.canSkip = false; if (state.credits) state.credits.active = false; guestControls(); }
         if (!active) paint('Offline');
         else if (retryAt) paint('Reconnecting…');

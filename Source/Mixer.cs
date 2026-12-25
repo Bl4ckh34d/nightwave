@@ -6,6 +6,8 @@ internal record Announcement(int From, int To, string Host, float[] Data, bool E
 {
     public const int MaxSeconds = 60, MaxCommentSeconds = 12;
     internal StudioChat.Post? Transition { get; init; }
+    internal (long Id,string Text)? RoomAnswer { get; init; }
+    internal string? RequestReply { get; init; }
 }
 internal record View(Song? Now, Song? Next, int Frame, bool Paused, bool Mixing, bool Waiting, bool Skip, string? Speaking, bool HasBreak,
     StudioMessage? Comment = null);
@@ -42,6 +44,37 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
     int heldBytes;
     bool keepHistory;
     Action<byte[]>? listeners;
+    readonly Dictionary<Action<byte[]>,string> sessions=new();
+
+    internal void Connect(string tab,Action<byte[]> offer)
+    {
+        lock (gate)
+        {
+            PhoneMix+=offer;
+            sessions[offer]=tab.Length>0 ? tab : Guid.NewGuid().ToString("N");
+        }
+    }
+    internal void Disconnect(Action<byte[]> offer)
+    {
+        lock (gate)
+        {
+            PhoneMix-=offer;
+            sessions.Remove(offer);
+        }
+    }
+    internal string[] AudienceSessions(bool running)
+    {
+        lock (gate)
+        {
+            if (!running || held) return [];
+            List<string> live=[];
+            if (!paused && target>0) live.Add(StudioChat.Desktop);
+            if (listeners!=null)
+                foreach (Action<byte[]> sink in listeners.GetInvocationList())
+                    live.Add(sessions.GetValueOrDefault(sink,""));
+            return live.ToArray();
+        }
+    }
     public event Action<byte[]> PhoneMix
     {
         add
