@@ -15,29 +15,43 @@ namespace Nightwave;
 public partial class SideWindow : Window
 {
     readonly Player player;
-    readonly bool left;
+    readonly bool left, lyrics, visuals;
+    internal bool Fullscreen { get; set; }
     readonly Button toggle;
     bool resizing;
     double customWidth, customHeight;
     internal DockLink? Link { get; private set; }
-    internal DockLink Home => new(left ? DockEdge.Left : DockEdge.Right);
+    internal DockLink Home => new(visuals ? DockEdge.Top : lyrics ? DockEdge.Bottom : left ? DockEdge.Left : DockEdge.Right);
     internal bool Floating => Link == null;
     internal bool Docked => IsVisible && !Floating;
-    internal double PreferredWidth => customWidth > 0 ? customWidth : player.Station.Options.Compact ? 272 : 336;
-    internal double PreferredHeight => customHeight > 0 ? customHeight : player.Height;
+    internal double PreferredWidth => customWidth > 0 ? customWidth : visuals ? 800 : lyrics ? player.Width : player.Station.Options.Compact ? 272 : 336;
+    internal double PreferredHeight => customHeight > 0 ? customHeight : visuals ? 486 : lyrics ? 360 : player.Height;
     internal PanelPosition Placement => new(Floating, Floating ? Left : 0, Floating ? Top : 0, customWidth, customHeight, Link);
 
-    internal SideWindow(Player player, FrameworkElement view, Button toggle, bool left, PanelPosition? saved)
+    internal SideWindow(Player player, FrameworkElement? view, Button toggle, bool left, PanelPosition? saved)
     {
         this.player = player;
         this.left = left;
+        lyrics = view == player.LyricsPanel;
+        visuals = view==null;
         this.toggle = toggle;
         Link = Home;
         InitializeComponent();
-        player.Receiver.Children.Remove(view);
-        Body.Content = view;
-        Title = "Nightwave — " + (Heading.Text = left ? "Studio chat" : "Playlist");
-        IconPath.Data = (Geometry)FindResource(left ? "ChatGlyph" : "PlaylistGlyph");
+        if (visuals)
+        {
+            MinWidth=320;
+            MinHeight=200;
+            IconPath.Data=Geometry.Parse("M0 8H3V14H0Z M5 4H8V18H5Z M10 0H13V22H10Z M15 5H18V17H15Z M20 8H23V14H20Z");
+            Detail.Text="F11";
+            Detail.ToolTip="Double-click the visual or press F11 for fullscreen.";
+        }
+        else
+        {
+            player.Receiver.Children.Remove(view!);
+            Body.Content = view;
+            IconPath.Data = (Geometry)FindResource(lyrics ? "LyricsGlyph" : left ? "ChatGlyph" : "PlaylistGlyph");
+        }
+        Title = "Nightwave — " + (Heading.Text = visuals ? "Visuals" : lyrics ? "Lyrics" : left ? "Studio chat" : "Playlist");
         AutomationProperties.SetName(Dismiss, "Close " + Heading.Text.ToLowerInvariant());
         Dismiss.ToolTip = AutomationProperties.GetName(Dismiss) + "  (Esc)";
         PreviewKeyDown += player.Shortcut;
@@ -51,8 +65,8 @@ public partial class SideWindow : Window
         SourceInitialized += (_, _) => ((HwndSource)PresentationSource.FromVisual(this)).AddHook(Sizing);
         if (saved != null)
         {
-            if (saved.Width is >= 252 and <= 32768) customWidth = saved.Width;
-            if (saved.Height is >= 164 and <= 32768) customHeight = saved.Height;
+            if (saved.Width is >= 252 and <= 32768) customWidth = Math.Max(MinWidth,saved.Width);
+            if (saved.Height is >= 164 and <= 32768) customHeight = Math.Max(MinHeight,saved.Height);
             if (saved.Floating && Math.Abs(saved.Left) < 100000 && Math.Abs(saved.Top) < 100000)
             {
                 Left = saved.Left;
@@ -63,6 +77,23 @@ public partial class SideWindow : Window
                 Link = link;
         }
         UpdateHeader();
+    }
+
+    internal void MatchHeader()
+    {
+        bool compact=player.Station.Options.Compact;
+        if(!Fullscreen) HeaderRow.Height=new(compact?21:42);
+        Heading.FontSize=compact?12.5:16;
+        Detail.FontSize=compact?10.5:12;
+        IconPath.Height=IconPath.Width=compact?14:20;
+        IconPath.Margin=compact ? new(6,0,5,0) : new(10,0,7,0);
+        Dismiss.MinWidth=DockButton.MinWidth=0;
+        Dismiss.Height=DockButton.Height=HeaderRow.Height.Value;
+        Dismiss.Width=DockButton.Width=compact?24:34;
+        Dismiss.Padding=DockButton.Padding=new(0);
+        double scale=compact?.74:1;
+        DockIcon.LayoutTransform=new ScaleTransform(scale,scale);
+        if(Dismiss.Content is FrameworkElement glyph) glyph.LayoutTransform=new ScaleTransform(scale,scale);
     }
 
     internal void Attach(DockLink? link)
@@ -90,6 +121,9 @@ public partial class SideWindow : Window
             DockEdge.Top => new Thickness(0,5,6,0), DockEdge.Bottom => new Thickness(0,0,5,6),
             _ => new Thickness(5)
         };
+        // WebView2 is a native child. Keep the active resize edges
+        // outside its HWND so mouse hits reach the WPF chrome.
+        if(visuals) Body.Margin=chrome.ResizeBorderThickness;
         Grip.HorizontalAlignment = growLeft ? HorizontalAlignment.Left : HorizontalAlignment.Right;
         Grip.VerticalAlignment = growUp ? VerticalAlignment.Top : VerticalAlignment.Bottom;
         GripLines.LayoutTransform = new ScaleTransform(growLeft ? -1 : 1, growUp ? -1 : 1);
@@ -97,7 +131,7 @@ public partial class SideWindow : Window
             growUp ? ResizeGripDirection.TopRight : ResizeGripDirection.BottomRight);
         Grid.SetRow(Grip, growUp ? 0 : 1);
         if (left) MinHeight = Floating ? 208 : 164;
-        else Detail.Text = Width < 304 ? "320 kbps" : "MP3 / 320 kbps";
+        else if (!lyrics && !visuals) Detail.Text = Width < 304 ? "320 kbps" : "MP3 / 320 kbps";
     }
 
     internal void Toggle()
@@ -113,6 +147,7 @@ public partial class SideWindow : Window
 
     void DismissPanel()
     {
+        if (Fullscreen) player.Visuals?.ToggleFull();
         Hide();
         toggle.Background = (Brush)FindResource("Key");
         player.ArrangePanels();
@@ -158,7 +193,7 @@ public partial class SideWindow : Window
         {
             if (customWidth == 0) customWidth = Math.Max(Width, 340);
             if (customHeight == 0) customHeight = Math.Max(Height, left ? 360 : 300);
-            Left = left ? player.Left - customWidth - 24 : player.Left + player.Width + 24;
+            Left = lyrics || visuals ? player.Left + 24 : left ? player.Left - customWidth - 24 : player.Left + player.Width + 24;
             Top += 22;
             FitFloating();
         }
@@ -177,7 +212,7 @@ public partial class SideWindow : Window
     IntPtr Sizing(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         const int WM_SIZING = 0x214, WM_EXITSIZEMOVE = 0x232;
-        if (msg == WM_SIZING) resizing = true;
+        if (msg == WM_SIZING && !Fullscreen) resizing = true;
         if (msg == WM_EXITSIZEMOVE && resizing)
         {
             resizing = false;
@@ -195,7 +230,7 @@ public partial class SideWindow : Window
     protected override void OnRenderSizeChanged(SizeChangedInfo info)
     {
         base.OnRenderSizeChanged(info);
-        if (!left && Detail != null) Detail.Text = ActualWidth < 304 ? "320 kbps" : "MP3 / 320 kbps";
+        if (!left && !lyrics && !visuals && Detail != null) Detail.Text = ActualWidth < 304 ? "320 kbps" : "MP3 / 320 kbps";
     }
 
     // WPF coordinates are device independent. Query the monitor containing the

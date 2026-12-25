@@ -16,6 +16,7 @@
     --text: #f1f5f8; --soft: #bdcada; --mint: #83ffc2; --phosphor: #abdbc6;
     --glass: #091715; --off: #17372d; --sweep: #3ba37f; --amber: #ffcb6c; --focus: #ffe4a2;
     --screen: #03080f; --shade: #03080fc9;
+    --set-off: #a1afbd; --set-glow: #83ffc266;
     --key-hi: #fff0b0; --key-mid: #ffb746; --key-edge: #da862f;
     --gap: clamp(12px, 3vw, 16px); --face: "Bahnschrift", "Segoe UI", system-ui, sans-serif;
     --digits: "Consolas", monospace;
@@ -70,7 +71,12 @@ header::after {
 #tunedIn { position: absolute; z-index: 4; top: calc(100% + 10px); right: 0; width: min(100%, 238px); padding: 12px 16px; background: var(--ink); border: 1px solid var(--ridge); box-shadow: 0 7px 18px var(--shade); color: var(--text) }
 #tunedIn h2 { margin: 0; font-size: 14px; color: var(--mint) }
 #listenerNames { list-style: none; padding: 0; margin: 4px 0 0; max-height: min(36dvh, 252px); overflow-y: auto; overscroll-behavior: contain; font: 15px/1.7 var(--body-face); overflow-wrap: anywhere }
-#listenerNames li { display: flex; gap: 8px; align-items: baseline }
+#listenerNames li { display: flex; gap: 8px; align-items: center }
+#listenerNames li span { flex: 1; min-width: 0 }
+#listenerNames small { color: var(--soft); font-variant-numeric: tabular-nums }
+#listenerNames .grant { width: 46px; min-height: 40px; color: var(--mint); margin: 2px 0 }
+#listenerNames .grant:disabled { color: var(--soft); cursor: default }
+#rewardError { color: var(--amber); font-size: 14px }
 #listenerNames li::before { content: ""; background: var(--mint); flex: 0 0 5px; height: 5px; border-radius: 50%; align-self: flex-start; margin-top: 8px }
 #listenerNames li.empty { color: var(--soft) }
 #listenerNames li.empty::before { display: none }
@@ -130,11 +136,48 @@ button#rotationButton { color: var(--phosphor); white-space: nowrap; font-weight
 #aceCredit { color: var(--mint); white-space: nowrap; font-weight: 400; text-underline-offset: 3px }
 #aceCredit:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px }
 dd { margin: 0; overflow-wrap: anywhere; font-weight: 600 }
+#nextLine { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px }
+#nextLine > span { min-width: 0 }
+#setMode {
+    flex: none; min-height: 44px; min-width: 96px; margin-top: -4px; padding: 4px 8px; gap: 4px;
+    flex-direction: column; font: 600 14px/1.1 var(--face); color: var(--text); border: 1px solid var(--ridge);
+    background: var(--ink); box-shadow: none;
+}
+#setMode > span { display: flex; align-items: center; gap: 8px }
+.setDot { width: 9px; height: 9px; border-radius: 50%; background: var(--set-off) }
+#setMode[aria-pressed=true] .setDot { background: var(--mint); box-shadow: 0 0 6px var(--set-glow) }
+#setMode[aria-pressed=true]:enabled, #setMode:hover:enabled { border-color: var(--mint) }
+#setMode:disabled { cursor: default; background: var(--panel); color: var(--soft); filter: none; transform: none }
+#setCost { color: var(--amber); font: 500 13px/1 var(--face); font-variant-numeric: tabular-nums }
+#setCost:empty { display: none }
+#setMode:disabled #setCost { color: inherit }
+@container (max-width: 350px) { #nextRow { grid-template-columns: auto minmax(0,1fr) } }
 #detail { display: block; color: var(--phosphor); font-size: 14px; font-weight: 400; margin-top: 4px }
 #detail:empty { margin: 0 }
+#tempoReading { color: var(--phosphor); margin-right: 8px; font: 600 14px var(--face); font-variant-numeric: tabular-nums; white-space: nowrap }
+#tempoDialog { height: fit-content; width: min(calc(100% - 24px), 348px); padding: 16px; overflow-y: auto; overscroll-behavior: contain }
+#guestSetFields:not([hidden]) { display: grid; gap: 8px; margin-bottom: 12px }
+#guestSetFields label { min-height: 0; cursor: text }
+#guestSetFields input, #guestSetFields textarea {
+    width: 100%; min-width: 0; min-height: 44px; padding: 8px; font: 16px/1.35 var(--face);
+    color: var(--text); background: var(--ink); border: 1px solid var(--ridge);
+}
+#guestSetFields textarea { resize: vertical }
+#guestSetFields textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
+#setGenre { margin-bottom: 4px }
+#endCurrentSet { width: 100%; margin-top: 12px; background: transparent; color: var(--soft) }
+#endCurrentSet:hover { background: var(--steel); color: var(--text) }
+#tempoDialog h2 { margin: 0; font-size: 19px; color: var(--mint) }
+#tempoHint { font-size: 15px; color: var(--soft); line-height: 1.4; margin: 8px 0 16px }
+#tempoDialog .actions { display: flex; align-items: center; justify-content: flex-start; padding: 0; background: transparent; gap: 8px }
+#tempoDialog .actions + .actions { margin-top: 16px; justify-content: flex-end }
+#tempoInput { width: 94px; height: 44px; color: var(--text); background: var(--ink); font-size: 17px; border: 1px solid var(--ridge); padding: 8px }
+#tempoAuto { margin-left: auto }
+#tempoDialog #tempoApply { background: var(--amber); color: var(--ink); padding: 0 12px }
+#tempoError { color: var(--amber); font-size: 14px }
 #notice { color: var(--focus); line-height: 1.4; margin: 0 0 var(--gap) }
 #notice:empty { display: none }
-.transport { display: grid; grid-template-columns: minmax(0,1fr) repeat(3,52px); gap: 8px; align-items: center }
+.transport { display: grid; grid-template-columns: minmax(0,1fr) repeat(4,52px); gap: 8px; align-items: center }
 .transport .key { min-height: 52px; color: var(--text); background: var(--steel) }
 .transport .key:disabled { background: var(--panel); color: var(--soft); box-shadow: none; cursor: default }
 body[data-guest] #settings, body[data-guest] #nextSong:disabled, body[data-guest] #openChat:disabled {
@@ -226,6 +269,7 @@ input[type=checkbox],input[type=radio] { width: 18px; height: 18px; margin: 0; f
 .length { margin: 4px 0; justify-content: space-between }
 #lengthRange[hidden] { display: none }
 #lengthRange { margin-bottom: 4px }
+#setPreset { color: var(--mint); min-width: 0; max-width: 65% }
 #lengthRange select { color: var(--mint); font-variant-numeric: tabular-nums }
 .twins:has(select) label { gap: 4px; justify-content: space-between }
 .twins:has(select) select { min-width: 0; flex: 1 }
@@ -305,7 +349,7 @@ input[type=search]::placeholder { color: var(--soft) }
 #composerHome:empty { display: none }
 #openChat { order: 1; padding: 0 12px; min-width: 44px; gap: 8px }
 #openChat svg { fill: none; stroke: currentColor; stroke-width: 2 }
-#openChat[aria-expanded=true], #openPlaylist[aria-expanded=true] {
+#openChat[aria-expanded=true], #openPlaylist[aria-expanded=true], #openLyrics[aria-expanded=true] {
     background: var(--off); border-color: var(--sweep); color: var(--mint);
 }
 .side[open] {
@@ -320,8 +364,19 @@ input[type=search]::placeholder { color: var(--soft) }
 #chatTitle svg { fill: none; stroke: var(--mint); stroke-width: 2 }
 #playlistStatus, #chatCount { color: var(--soft); font-size: 13px; text-align: right; margin: 0 }
 .side .bar .key { width: 44px; flex: none; background: transparent; box-shadow: none; border-color: transparent }
-#chatScroll, #songs { overflow-y: auto; overscroll-behavior: contain; scrollbar-color: var(--ridge) var(--ink); flex: 1 }
-#chatScroll:focus-visible, #songs:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px }
+#lyrics { order: 2 }
+.lyricsSpace { flex: 1 }
+#lyricsTrack { margin: 0; padding: 12px 16px; font: 600 18px/1.25 var(--face); color: var(--mint); overflow-wrap: anywhere; border-bottom: 1px solid var(--ridge) }
+#lyricLines { padding: 0 16px 24px; font: 16px/1.55 var(--body-face); overflow-wrap: anywhere; color: var(--text); -webkit-user-select: text; user-select: text }
+#lyricLines h4 { font: 600 14px/1.4 var(--face); color: var(--amber); margin: 16px 0 4px }
+#lyricLines p { margin: 0; white-space: pre-line }
+#lyricLines .bold { font-weight: 700 }
+#lyricLines .italic { font-style: italic }
+#lyricLines .mark { color: var(--amber) }
+#lyricLines .small { font-size: 13px }
+#lyricLines p:only-child { margin-top: 16px; color: var(--soft) }
+#chatScroll, #songs, #lyricLines { overflow-y: auto; overscroll-behavior: contain; scrollbar-color: var(--ridge) var(--ink); flex: 1 }
+#chatScroll:focus-visible, #songs:focus-visible, #lyricLines:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px }
 #chatLog { margin: 0; padding: 0; list-style: none; font: 15px var(--body-face) }
 #chatEmpty { color: var(--soft); margin: 20px 16px; font-size: 15px; line-height: 1.5 }
 #chatLog li { padding: 12px 16px; border-bottom: 1px solid var(--panel); overflow-wrap: anywhere; line-height: 1.4 }
@@ -390,18 +445,28 @@ body.popout { display: block; padding: 0; min-height: 0 }
 .popout .side .bar .detach { display: flex }
 .popout .grip, .popout .outIcon { display: none }
 .popout .inIcon { display: block }
-.popout #playlist .inIcon { transform: scaleX(-1); transform-origin: center }
-/* Fit both panels beside a tablet player without shrinking the controls. */
+.popout :is(#lyrics,#playlist) .inIcon { transform: scaleX(-1); transform-origin: center }
+/* Fit the full player beside the open panels, including on a tablet. */
 @media (min-width: 768px) and (max-width: 1091px) and (min-height: 541px) {
-    #receiver:has(> #chat[open]):has(> #playlist[open]):not(:has(.placed)) {
+    #receiver > #lyrics { order: -2 }
+    #receiver:has(> .side[open] ~ .side[open]):not(:has(.placed)) {
         display: grid; grid-template-columns: minmax(360px,480px) minmax(290px,348px);
     }
-    #receiver:has(> #chat[open]):has(> #playlist[open]) > main { grid-column: 1; grid-row: 1/3 }
-    #receiver:has(> #chat[open]):has(> #playlist[open]) > .side:not(.placed) {
+    #receiver:has(> .side[open] ~ .side[open]) > main { grid-column: 1; grid-row: 1/4 }
+    #receiver:has(> .side[open] ~ .side[open]) > .side:not(.placed) {
         grid-column: 2; width: 100%; height: var(--tall, calc((var(--deck-height) - 8px) / 2));
     }
-    #chat { grid-row: 1 }
-    #playlist { grid-row: 2 }
+}
+@media (min-width: 1092px) and (max-width: 1400px) and (min-height: 541px) {
+    #receiver:has(> .side[open] ~ .side[open] ~ .side[open]):not(:has(.placed)) {
+        display: grid; grid-template-columns: minmax(290px,348px) 480px minmax(290px,348px);
+    }
+    #receiver:has(> #lyrics[open]):has(> #chat[open]):has(> #playlist[open]) > #chat { grid-column: 1; grid-row: 1/3 }
+    #receiver:has(> #lyrics[open]):has(> #chat[open]):has(> #playlist[open]) > main { grid-column: 2; grid-row: 1/3 }
+    #receiver:has(> .side[open] ~ .side[open] ~ .side[open]) > :is(#playlist,#lyrics):not(.placed) {
+        grid-column: 3; height: var(--tall, calc((var(--deck-height) - 8px) / 2));
+    }
+    #receiver:has(> #lyrics[open]) > #lyrics { grid-row: 1 }
 }
 @media (max-width: 767px), (max-height: 540px) {
     #receiver { flex-direction: column; align-items: center }
@@ -411,7 +476,8 @@ body.popout { display: block; padding: 0; min-height: 0 }
     }
     #receiver > #chat { order: 1 }
     #receiver > #playlist { order: 2 }
-    #receiver > .side:not(:modal) :is(#chatScroll,#songs) { overscroll-behavior: auto }
+    #receiver > #lyrics { order: 3 }
+    #receiver > .side:not(:modal) :is(#chatScroll,#songs,#lyricLines) { overscroll-behavior: auto }
     .side:modal {
         position: fixed; inset: 0; width: min(calc(100% - 24px), 392px); max-width: 100%;
         height: 100dvh; margin: 0 0 0 auto; padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
@@ -452,10 +518,13 @@ body.popout { display: block; padding: 0; min-height: 0 }
 #songs .key:enabled:hover, .side .bar .key:hover { background: var(--panel); border-color: var(--ridge) }
 #songs .key:focus-visible { outline-offset: -3px }
 button[aria-busy="true"] { cursor: progress }
-@media (max-width: 360px) {
-    .transport { grid-template-columns: minmax(0,1fr) repeat(3,44px); gap: 8px }
+@media (max-width: 400px) {
+    .transport { grid-template-columns: minmax(0,1fr) repeat(4,44px); gap: 4px }
     #toggle { font-size: 17px; gap: 8px }
     #playlistTitle svg { display: none }
+}
+@media (max-width: 350px) {
+    #toggle svg { display: none }
 }
 @media (prefers-reduced-motion: reduce) { button:active { transform: none } }
 </style>
@@ -487,6 +556,7 @@ button[aria-busy="true"] { cursor: progress }
       <section id="tunedIn" hidden aria-labelledby="audienceTitle">
         <h2 id="audienceTitle">Tuned in</h2>
         <ul id="listenerNames" aria-live="polite"></ul>
+        <span id="rewardError" role="status"></span>
       </section>
     </div>
     <h1 id="title">Nightwave Radio</h1>
@@ -509,6 +579,9 @@ button[aria-busy="true"] { cursor: progress }
   <button class="key" type="button" id="openPlaylist" aria-label="Playlist" aria-controls="playlist" aria-expanded="false" title="Playlist">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 3H5V6H2Z M8 3H22V6H8Z M2 10H5V13H2Z M8 10H22V13H8Z M2 17H5V20H2Z M8 17H22V20H8Z"/></svg>
   </button>
+  <button class="key" type="button" id="openLyrics" aria-label="Lyrics" aria-controls="lyrics" aria-expanded="false" title="Lyrics">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 3H13V6H1Z M1 10H10V13H1Z M1 17H7V20H1Z M15 4L23 2V7L18 8V17A4 4 0 1 1 15 13Z"/></svg>
+  </button>
   <button class="key" type="button" id="download" aria-label="Download current song" title="Download current song" disabled>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2H14V12H19L12 19 5 12H10Z M2 16H5V20H19V16H22V23H2Z"/></svg>
   </button>
@@ -521,14 +594,21 @@ button[aria-busy="true"] { cursor: progress }
       </span>
       <span id="creditTrack" role="progressbar" aria-label="Listening time toward next credit" aria-valuemin="0" aria-valuemax="60"><span id="creditFill"></span></span>
     </summary>
-    <p>Earn 1 credit per minute of listening. Chat and a new emoji reaction each earn 1 extra credit every 3 listening minutes. Your balance stays in this browser, up to 90 credits.</p>
-    <p>Skip changes the song for everyone and costs 30 credits. Guests share a 60-second cooldown.</p>
+    <p>Earn 1 credit per minute of listening. Chat and a new emoji reaction each earn 1 extra credit every 3 listening minutes. Your balance stays in this browser, up to 200 credits.</p>
+    <p>In radio mode, Skip changes the song for everyone and costs 30 credits. Guests share a 60-second cooldown. Live sets advance automatically.</p>
+    <p>Tap Set mode to start or end a set, or queue one after someone else’s set. Each change costs 100 credits. Guests share a 15-minute cooldown. If someone ends a set, another guest can book the next one during the final track. Chat never spends credits.</p>
     <p>Send a music request like “Play Goa”. If it can move ahead, tap Shortlist beside it for 10 credits. Ready songs keep their order.</p>
   </details>
   <button type="button" id="stationHold" hidden>Pause station</button>
   <p id="notice" role="alert"></p>
   <dl>
-    <div><dt>Up next</dt><dd><span id="next">Waiting for playback</span><span id="detail"></span></dd></div>
+    <div id="nextRow"><dt>Up next</dt><dd id="nextLine">
+      <span><span id="next">Waiting for playback</span><span id="detail"><span id="tempoReading">BPM</span><span id="queueState"></span></span></span>
+      <button class="key" id="setMode" type="button" aria-label="Set mode" aria-pressed="false" disabled>
+        <span><span class="setDot" aria-hidden="true"></span>Set mode</span>
+        <small id="setCost"></small>
+      </button>
+    </dd></div>
     <div id="hostRow"><dt>Host</dt><dd id="hostLine">
       <span id="host">Loading…</span>
       <button id="rotationButton" type="button" aria-expanded="false" aria-controls="rotationPanel" hidden><span><span id="rotationCount"></span><span id="rotationSuffix"> in rotation</span></span></button>
@@ -588,7 +668,45 @@ button[aria-busy="true"] { cursor: progress }
   </div>
   <div id="songs" tabindex="0" aria-label="Playlist songs"><p>Loading playlist…</p></div>
 </dialog>
+<dialog class="side" id="lyrics" aria-labelledby="lyricsTitle">
+  <div class="bar">
+    <h2 id="lyricsTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 3H13V6H1Z M1 10H10V13H1Z M1 17H7V20H1Z M15 4L23 2V7L18 8V17A4 4 0 1 1 15 13Z"/></svg>Lyrics</h2>
+    <span class="lyricsSpace"></span>
+    <button class="key detach" type="button" title="Detach lyrics" aria-label="Detach lyrics">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path class="outIcon" d="M10 5H4V20H19V14M12 12L21 3M13 3H21V11"/><path class="inIcon" d="M2 4H22V20H2Z M9 4V20 M19 12H12 M15 9L12 12L15 15"/></svg>
+    </button>
+    <button class="key" type="button" id="closeLyrics" aria-label="Close lyrics">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5L19 19M19 5L5 19" stroke="currentColor" stroke-width="2"/></svg>
+    </button>
+  </div>
+  <h3 id="lyricsTrack" aria-live="polite"></h3>
+  <div id="lyricLines" tabindex="0" aria-label="Song lyrics"></div>
+</dialog>
 </div>
+<dialog id="tempoDialog" aria-labelledby="tempoHeading" aria-describedby="tempoHint">
+  <form id="tempoForm">
+    <h2 id="tempoHeading">Start a live set</h2>
+    <p id="tempoHint"></p>
+    <div id="guestSetFields">
+      <label for="setGenre">Set genre</label>
+      <input id="setGenre" list="setGenreList" autocomplete="off" maxlength="100" placeholder="Auto">
+      <datalist id="setGenreList"></datalist>
+      <label for="setWish">Opening track request</label>
+      <textarea id="setWish" rows="2" maxlength="240" placeholder="Optional theme, sounds or vocals"></textarea>
+    </div>
+    <div class="actions">
+      <input id="tempoInput" type="number" inputmode="numeric" min="45" max="240" step="1" placeholder="Auto" aria-label="Target BPM">
+      <label for="tempoInput">BPM</label>
+      <button type="button" id="tempoAuto">Auto</button>
+    </div>
+    <div class="actions">
+      <button type="button" id="tempoCancel">Cancel</button>
+      <button type="submit" id="tempoApply">Apply</button>
+    </div>
+    <span id="tempoError" role="status"></span>
+    <button id="endCurrentSet" type="button" hidden>End current set</button>
+  </form>
+</dialog>
 <dialog id="options" aria-labelledby="dialogTitle">
   <form id="program">
     <div class="bar">
@@ -610,7 +728,11 @@ button[aria-busy="true"] { cursor: progress }
         <label class="length">Song vocals
           <select id="mixed"><option value="yes">Mixed</option><option value="no">Instrumental only</option></select>
         </label>
-        <label class="length">Track length
+        <label><input type="checkbox" id="liveSet">Live set mode</label>
+        <label class="length">Set preset<select id="setPreset" aria-describedby="setPresetHint"></select></label>
+        <p class="limits" id="setPresetHint"></p>
+        <p id="setHint" class="limits" hidden>Each section plays for at least 90 seconds. Keep music to save one MP3 per set.</p>
+        <label class="length" id="durationRow">Track length
           <select id="seconds">
             <option value="120">2:00</option><option value="165">2:45</option>
             <option value="210">3:30</option><option value="270">4:30</option>
@@ -711,7 +833,7 @@ const playerSession = (() => {
 const sessionHeader = {'X-Nightwave-Session':playerSession};
 const send = (path, body, headers = {}) => fetch(path.slice(1), {
     method:'POST', headers:{'Content-Type':'application/json','X-Nightwave':'settings',...headers},
-    body:JSON.stringify(body), signal:AbortSignal.timeout(guest && path === '/studio' ? 42000 : 12000)
+    body:JSON.stringify(body), signal:AbortSignal.timeout(guest && (path === '/studio' || path === '/set') ? 42000 : 12000)
 });
 function selected() { return all.filter(item => checked.has(item.name)).map(item => item.name); }
 function count() {
@@ -801,9 +923,13 @@ for (let seconds = 60; seconds <= 600; seconds += rangeStep) {
     if (seconds > 60) maxTrack.add(new Option(stamp,seconds));
 }
 function showLengthRange() {
-    byId('lengthRange').hidden = byId('seconds').value !== '0';
+    const live = byId('liveSet').checked;
+    byId('durationRow').hidden = live;
+    byId('seconds').disabled = live;
+    byId('setHint').hidden = !live;
+    byId('lengthRange').hidden = live || byId('seconds').value !== '0';
 }
-byId('seconds').onchange = showLengthRange;
+byId('liveSet').onchange = byId('seconds').onchange = showLengthRange;
 minTrack.onchange = maxTrack.onchange = event => {
     if (+minTrack.value >= +maxTrack.value) {
         if (event.target === minTrack) maxTrack.value = +minTrack.value + rangeStep;
@@ -817,6 +943,14 @@ function fill(data) {
     byId('narrator').checked = original.narrator;
     byId('banter').checked = original.explicitBanter;
     byId(original.male ? 'miles' : 'mara').checked = true;
+    byId('liveSet').checked = !!original.liveSet;
+    const setPreset = byId('setPreset');
+    setPreset.replaceChildren(...data.setPresets.map(item => new Option(item.name, item.name)));
+    setPreset.value = original.setPreset;
+    setPreset.onchange = () => {
+        byId('setPresetHint').textContent = data.setPresets[setPreset.selectedIndex]?.hint || '';
+    };
+    setPreset.onchange();
     byId('seconds').value = original.seconds;
     minTrack.value = original.randomRange.min;
     maxTrack.value = original.randomRange.max;
@@ -865,7 +999,7 @@ byId('program').onsubmit = async event => {
     if (byId('save').disabled || saving) return;
     const after = {genres:selected(),narrator:byId('narrator').checked,male:byId('miles').checked,
         narratorFiles:Number(byId('keepNarrator').value),musicFiles:Number(byId('keepMusic').value),
-        mixed:byId('mixed').value === 'yes',visual:Number(byId('preset').value),visualSeconds:byId('shuffle').checked ? (byId('bySong').checked ? -1 : rates[rate]) : 0,
+        liveSet:byId('liveSet').checked, setPreset:byId('setPreset').value, mixed:byId('mixed').value === 'yes',visual:Number(byId('preset').value),visualSeconds:byId('shuffle').checked ? (byId('bySong').checked ? -1 : rates[rate]) : 0,
         randomRange:{min:Number(minTrack.value),max:Number(maxTrack.value)},
         explicitBanter:byId('banter').checked,seconds:Number(byId('seconds').value)};
     saving = editor.disabled = byId('save').disabled = true;
@@ -1003,6 +1137,14 @@ byId('studio').onsubmit = async event => {
         if (result.status === 429) { noteError = 'Please wait a few seconds and try again.'; return; }
         if (result.status === 409) {
             const reason = await result.json().catch(()=>({full:true}));
+            if (reason.buttonOnly) {
+                noteError = 'Use the Set mode button. It costs 100 credits. No credits spent.';
+                return;
+            }
+            if (reason.setDenied) {
+                noteError = reason.already ? 'That mode is already selected.' : 'Could not change live set mode.';
+                return;
+            }
             noteError = reason.full ?
                 'Requests full. Chat is still open.' : 'Two studio requests pending. Chat is still open.';
             return;
@@ -1014,7 +1156,7 @@ byId('studio').onsubmit = async event => {
         const accepted = result.headers.get('Content-Type')?.includes('application/json') ? await result.json() : {};
         displayName(name,accepted.name);
         if (accepted.direct) queued++;
-        noteError = '';
+        noteError = typeof accepted.liveSet === 'boolean' ? (accepted.liveSet ? 'Set mode on.' : 'Set mode off.') : '';
         await update();
     } catch { noteError = 'Could not send. Check the station and try again.'; }
     finally { sending = listenerName.readOnly = note.readOnly = false; inboxStatus(); }
@@ -1060,7 +1202,7 @@ function syncTime(s) {
     // subsecond network jitter out of the display between those events.
     if (!active || s.stationPaused || clockTitle !== s.title || trackLength !== s.length || Math.abs(offset-anchor) > 1.5)
         anchor = offset;
-    tempo = s.bpm || 120;
+    tempo = s.measuredBpm || s.bpm || 120;
     clockTitle = s.title;
     trackLength = s.length || 0;
     drawTime(active ? player.currentTime + anchor : seconds);
@@ -1210,7 +1352,7 @@ function enableMeter() {
 document.addEventListener('visibilitychange', () => active && !document.hidden ? enableMeter() : haltMeter());
 options.addEventListener('close', startMeter);
 function paint(status) {
-    byId('status').textContent = status;
+    byId('status').textContent = status === 'On air' && state.inSet ? 'Live set' : status;
     byId('label').textContent = active ? 'Pause' : 'Play';
     byId('symbol').setAttribute('d',active ? 'M4 2H10V22H4Z M14 2H20V22H14Z' : 'M4 2L22 12L4 22Z');
     if (guest) controls();
@@ -1302,6 +1444,7 @@ function downloadButtons() {
     const ready = state.trackId && state.download === 'Ready';
     download.disabled = !ready || downloading;
     download.title = ready ? 'Download ' + state.title + ' as MP3' :
+        state.download === 'Live mix' ? 'Find the full MP3 in the playlist when the set ends' :
         state.download === 'Encoding' ? 'Preparing MP3…' : state.download === 'Unavailable' ?
         'MP3 unavailable' : state.download === 'Off' ? 'Song downloads are off' : 'Play a song to download it';
     for (const button of songs.querySelectorAll('button.key')) button.disabled = downloading || !button.dataset.id;
@@ -1381,7 +1524,7 @@ function showRows(rows) {
         btn.setAttribute('aria-label',btn.title);
         btn.append(download.firstElementChild.cloneNode(true));
         if (ready) btn.dataset.id = row.id;
-        btn.onclick = () => saveSong(row.id,btn);
+        btn.onclick = () => saveSong(row.id,btn,row.genre === 'Live Set');
     }
     songs.replaceChildren(body);
     downloadButtons();
@@ -1391,10 +1534,47 @@ function showRows(rows) {
 const chat = byId('chat'), chatLog = byId('chatLog'), chatScroll = byId('chatScroll');
 const drawer = matchMedia('(max-width: 767px), (max-height: 540px)');
 let chatVersion = 0, chatInstance, lastPanel, followChat = false;
-const panelButton = panel => byId(panel === chat ? 'openChat' : 'openPlaylist');
+const lyrics = byId('lyrics'), lyricLines = byId('lyricLines');
+const panels = [chat,playlist,lyrics];
+const panelButton = panel => byId('open' + panel.id[0].toUpperCase() + panel.id.slice(1));
+const scrollArea = panel => panel === chat ? chatScroll : panel === lyrics ? lyricLines : songs;
+let lyricId = '';
+function showLyrics(s) {
+    function add(parent, tag, text) {
+        const element = parent.ownerDocument.createElement(tag);
+        element.textContent = text;
+        parent.append(element);
+        return element;
+    }
+    if (!lyrics.open || lyricId === s.trackId) return;
+    lyricId = s.trackId || '';
+    byId('lyricsTrack').textContent = s.title || 'No song playing';
+    lyricLines.replaceChildren();
+    if (!s.trackId) add(lyricLines,'p','Lyrics will appear when a vocal track starts.');
+    else if (!Array.isArray(s.lyrics)) {
+        // A state poll was already in flight when the panel opened.
+        lyricId = '';
+        add(lyricLines,'p','Loading lyrics…');
+    } else if (!s.lyrics.length) add(lyricLines,'p',s.vocals ? 'No lyrics saved for this recording.' : 'Instrumental');
+    else {
+        for (const line of s.lyrics) {
+            const row = add(lyricLines,line.section ? 'h4' : 'p','');
+            for (const {text,style} of line.runs) {
+                const span = add(row,'span',text);
+                if (style & 1) span.classList.add('bold');
+                if (style & 2) span.classList.add('italic');
+                if (style & 16) span.classList.add('mark');
+                if (style & 32) span.classList.add('small');
+                if (style & 12) span.style.textDecoration =
+                    [style & 4 ? 'underline' : '', style & 8 ? 'line-through' : ''].join(' ').trim();
+            }
+        }
+    }
+    lyricLines.scrollTop = 0;
+}
 const receiver = byId('receiver'), deck = receiver.querySelector('main'), popped = new Map();
 const localPanel = panel => panel.open && !popped.has(panel);
-const modalPanel = () => chat.matches(':modal') || playlist.matches(':modal');
+const modalPanel = () => panels.some(panel=>panel.matches(':modal'));
 function sizePanels() {
     receiver.style.setProperty('--deck-height', deck.getBoundingClientRect().height + 'px');
 }
@@ -1412,7 +1592,7 @@ new ResizeObserver(() => {
 // The browser moves the existing player and dialogs inside the page. Native
 // pop-outs still use the browser's window controls and share the same audio.
 const magnets = (() => {
-    const parts = [deck,chat,playlist], links = new Map();
+    const parts = [deck,...panels], links = new Map();
     const gap = 8, reach = 18;
     let moving = false;
     const shown = () => parts.filter(p => p === deck || localPanel(p));
@@ -1586,10 +1766,11 @@ function addGrips(panel) {
             event.preventDefault();
             grip.setPointerCapture(event.pointerId);
             const start = panel.getBoundingClientRect();
-            const other = panel === chat ? playlist : chat;
+            const others = panels.filter(item => item !== panel && localPanel(item))
+                .reduce((sum,item)=>sum+item.offsetWidth+8,0);
             const placed = panel.classList.contains('placed');
             const space = placed ? document.documentElement.clientWidth - start.x :
-                receiver.clientWidth - deck.offsetWidth - 8 - (localPanel(other) ? other.offsetWidth + 8 : 0);
+                receiver.clientWidth - deck.offsetWidth - 8 - others;
             const maxHeight = Math.max(300,innerHeight - 16);
             grip.onpointermove = move => {
                 if (move.pointerId !== event.pointerId) return;
@@ -1626,7 +1807,7 @@ function dock(panel, keepOpen = true, closing = false) {
     const popup = popped.get(panel);
     if (!popup) return;
     popped.delete(panel);
-    const log = panel === chat ? chatScroll : songs;
+    const log = scrollArea(panel);
     const offset = log.scrollTop;
     receiver.append(panel);
     dockLabel(panel,false);
@@ -1651,7 +1832,7 @@ function popOut(panel) {
         return;
     }
     magnets.reset();
-    const log = panel === chat ? chatScroll : songs;
+    const log = scrollArea(panel);
     const offset = log.scrollTop;
     popped.set(panel, popup);
     const doc = popup.document;
@@ -1816,6 +1997,12 @@ function panelLayout(panel) {
             byId('chatEmpty').hidden = false;
             byId('chatEmpty').textContent = 'Loading chat…';
         }
+    } else if (panel === lyrics) {
+        if (!open) {
+            lyricId = '';
+            lyricLines.replaceChildren();
+            byId('lyricsTrack').textContent = '';
+        } else showLyrics(state);
     } else if (!open) {
         lastRows = listed = '';
         const loading = document.createElement('p');
@@ -1837,7 +2024,7 @@ function togglePanel(panel) {
     panelLayout(panel);
     update();
 }
-for (const panel of [chat,playlist]) {
+for (const panel of panels) {
     panelButton(panel).onclick = () => togglePanel(panel);
     addGrips(panel);
     panel.querySelector('.detach').onclick = () => popOut(panel);
@@ -1854,9 +2041,10 @@ for (const panel of [chat,playlist]) {
 }
 byId('closeChat').onclick = () => chat.close();
 byId('closePlaylist').onclick = () => playlist.close();
+byId('closeLyrics').onclick = () => lyrics.close();
 drawer.addEventListener('change', () => {
     if (drawer.matches) return;
-    for (const panel of [chat,playlist]) {
+    for (const panel of panels) {
         if (!localPanel(panel) || !panel.matches(':modal')) continue;
         panel.close();
         panel.show();
@@ -1864,13 +2052,13 @@ drawer.addEventListener('change', () => {
     }
 });
 document.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || !rotationPanel.hidden || !audiencePanel.hidden || drawer.matches || options.open || stage.classList.contains('expanded')) return;
+    if (event.key !== 'Escape' || !rotationPanel.hidden || !audiencePanel.hidden || drawer.matches || options.open || tempoDialog.open || stage.classList.contains('expanded')) return;
     const focused = event.target.closest('.side');
-    const panel = focused || (lastPanel && localPanel(lastPanel) ? lastPanel : localPanel(chat) ? chat : playlist);
-    if (localPanel(panel)) { event.preventDefault(); panel.close(); panelButton(panel).focus(); }
+    const panel = focused || (lastPanel && localPanel(lastPanel) ? lastPanel : panels.find(localPanel));
+    if (panel && localPanel(panel)) { event.preventDefault(); panel.close(); panelButton(panel).focus(); }
 });
 download.onclick = () => saveSong(state.trackId,download);
-async function saveSong(id,button) {
+async function saveSong(id,button,liveMix = false) {
     if (downloading || !id || button.disabled) return;
     downloading = true;
     button.setAttribute('aria-busy','true');
@@ -1883,6 +2071,17 @@ async function saveSong(id,button) {
     }
     report('Downloading…');
     try {
+        // Let the browser stream long sets to disk, including resuming byte ranges.
+        if (liveMix) {
+            const link = button.ownerDocument.createElement('a');
+            link.href = new URL('download/' + encodeURIComponent(id),document.baseURI).href;
+            link.download = '';
+            button.ownerDocument.body.append(link);
+            link.click();
+            link.remove();
+            report('Download started.');
+            return;
+        }
         // A retired track or a revoked invite must not navigate away from live audio.
         const response = await fetch('download/' + encodeURIComponent(id), {cache:'no-store',signal:AbortSignal.timeout(180000)});
         if (!response.ok) {
@@ -1918,9 +2117,93 @@ const creditPanel = byId('creditPanel');
 function earning() {
     return active && audible && !player.paused && state.credits?.active && !state.stationPaused && !retryAt;
 }
+const setButton = byId('setMode'), setCost = byId('setCost');
+function showSetCost(c) {
+    let label = '';
+    if (guest && c) {
+        const remaining = Math.max(0,(c.setCooldown || 0)-Math.floor((performance.now()-lastCreditSync)/1000));
+        label = state.setQueued ? 'Queued' : remaining ? time(remaining) : (c.setCost || 100) + ' credits';
+    }
+    if (setCost.textContent !== label) setCost.textContent = label;
+}
+function setControl() {
+    const c = state.credits, on = !!state.liveSet, price = c?.setCost || 100;
+    setButton.setAttribute('aria-pressed',String(on));
+    const unavailable = state.setQueued ? 'A new set is already queued' :
+        !c || !earning() ? 'Listen to unlock Set mode' :
+        c.setCooldown > 0 ? 'Guests share a 15-minute cooldown' :
+        c.balance < price ? 'Earn ' + (price-c.balance) + ' more credits' : '';
+    setButton.disabled = moving || typeof state.liveSet !== 'boolean' || (guest && !!unavailable);
+    const action = on ? guest && state.canBookSet ? 'Queue the next set or end this one' : 'End live set' : state.canContinueSet ? 'Continue this set' : 'Start live set';
+    setButton.title = action + ' for everyone' + (guest ? ' · ' + price + ' credits' + (unavailable ? '. ' + unavailable : '') : '');
+    setButton.setAttribute('aria-label','Set mode. ' + setButton.title);
+    showSetCost(c);
+}
+const tempoDialog=byId('tempoDialog'), tempoReading=byId('tempoReading'), tempoInput=byId('tempoInput');
+const setGenre=byId('setGenre'), setWish=byId('setWish'), endCurrent=byId('endCurrentSet');
+let nextSet=false, setStyles, loadingStyles=false;
+async function loadSetGenres() {
+    if (setStyles || loadingStyles) return;
+    loadingStyles=true;
+    try {
+        const response=await fetch('set-genres',{signal:AbortSignal.timeout(12000)});
+        if (!response.ok) return;
+        const names=await response.json();
+        setStyles=new Map(names.map(name=>[name.toLowerCase(),name]));
+        byId('setGenreList').replaceChildren(...names.map(name=>new Option(name,name)));
+    } catch { /* Typed genres can still be checked by the station. */ }
+    finally { loadingStyles=false; }
+}
+function openTempo() {
+    nextSet=guest && !!state.liveSet;
+    const price=state.credits?.setCost || 100;
+    byId('tempoError').textContent='';
+    endCurrent.hidden=!nextSet;
+    endCurrent.textContent='End current set for ' + price + ' credits';
+    loadSetGenres();
+    byId('tempoHeading').textContent=nextSet ? 'Queue the next set' : 'Start a live set';
+    byId('tempoHint').textContent=(nextSet ? 'Mara mixes into your set after the prepared tracks.' : 'Ready tracks play first.')+
+        ' Genre and BPM stay for the whole set. Your request shapes the first track.'+
+        (guest ? '' : ' Your genre is saved in Settings.');
+    byId('tempoApply').textContent=guest ? (nextSet ? 'Queue' : 'Start') + ' for ' + price + ' credits' : 'Start set';
+    if (!guest) setGenre.value=state.setGenre || '';
+    tempoInput.value='';
+    tempoDialog.showModal();
+}
+byId('tempoAuto').onclick=()=>{ tempoInput.value=''; };
+byId('tempoCancel').onclick=()=>tempoDialog.close();
+byId('tempoForm').onsubmit=async event=>{
+    event.preventDefault();
+    const bpm=Number(tempoInput.value);
+    const genre=setGenre.value.trim(), text=setWish.value.trim();
+    if (nextSet!==!!state.liveSet || nextSet && !state.canBookSet || setButton.disabled) {
+        byId('tempoError').textContent='Set unavailable.'+(guest?' No credits spent.':'');
+        return;
+    }
+    if (genre && setStyles && !setStyles.has(genre.toLowerCase())) {
+        byId('tempoError').textContent='Choose a listed genre or leave it blank for Auto.';
+        setGenre.focus();
+        return;
+    }
+    if (await spend('/set',{enabled:true,bpm,genre,text,follow:nextSet})) {
+        setGenre.value=setWish.value='';
+        tempoDialog.close();
+    }
+};
+endCurrent.onclick=async()=>{
+    if (nextSet && state.liveSet && !setButton.disabled && await spend('/set',{enabled:false})) tempoDialog.close();
+};
+setButton.onclick = () => {
+    if (setButton.disabled) return;
+    if (state.liveSet ? guest && state.canBookSet : guest || !state.canContinueSet) openTempo();
+    else spend('/set',{enabled:!state.liveSet});
+};
+function setLocksSkip() { return !!(state.liveSet || state.inSet); }
+const skipLockedTitle = 'Next is disabled during live sets';
 function drawCredit() {
     const c = state.credits;
     if (!c) return;
+    showSetCost(c);
     const capped = c.balance >= c.max;
     const progress = capped ? 60 : Math.max(0,Math.min(60,earning() ?
         creditAnchor + player.currentTime : c.progressMs/1000));
@@ -1929,7 +2212,7 @@ function drawCredit() {
     if (byId('creditTrack').getAttribute('aria-valuenow') !== String(seconds))
         byId('creditTrack').setAttribute('aria-valuenow',String(seconds));
     const remaining = Math.max(0, c.cooldown - Math.floor((performance.now()-lastCreditSync)/1000));
-    const hint = c.cooldown ? 'Skip in ' + remaining + 's' : state.canSkip && earning() ? 'Skip for all · ' + c.skipCost :
+    const hint = setLocksSkip() ? 'No skips in sets' : c.cooldown ? 'Skip in ' + remaining + 's' : state.canSkip && earning() ? 'Skip for all · ' + c.skipCost :
         c.balance >= c.skipCost && earning() ? 'Next not ready' : 'Skip · ' + c.skipCost;
     if (byId('skipHint').textContent !== hint) byId('skipHint').textContent = hint;
     const clock = capped ? 'MAX' : !active ? 'Paused' : '+1 in ' + (60-seconds) + 's';
@@ -1956,10 +2239,10 @@ function guestControls() {
     const c = state.credits;
     const ready = c && earning() && !moving;
     const skip = byId('nextSong');
-    skip.disabled = !ready || !state.canSkip || !state.trackId || c.cooldown > 0 || c.balance < c.skipCost;
+    skip.disabled = setLocksSkip() || !ready || !state.canSkip || !state.trackId || c.cooldown > 0 || c.balance < c.skipCost;
     creditPanel.classList.toggle('ready',!skip.disabled);
     if (c) {
-        skip.title = !earning() ? 'Listen to earn credits' : c.cooldown ? 'Guest skip is cooling down' :
+        skip.title = setLocksSkip() ? skipLockedTitle : !earning() ? 'Listen to earn credits' : c.cooldown ? 'Guest skip is cooling down' :
             c.balance < c.skipCost ? 'Earn ' + (c.skipCost-c.balance) + ' more credits to skip' :
             !state.canSkip ? 'Waiting for the next song to be ready' : 'Skip for everyone · ' + c.skipCost + ' credits';
         skip.setAttribute('aria-label',skip.disabled ? 'Skip. ' + skip.title : skip.title);
@@ -1967,11 +2250,20 @@ function guestControls() {
     for (const button of byId('studioQueue').querySelectorAll('.boost'))
         button.disabled = !ready || c.balance < c.shortlistCost;
 }
+let mediaNextEnabled = false;
 function controls() {
+    setControl();
     downloadButtons();
     if (guest) guestControls();
     else {
-        byId('nextSong').disabled = moving || !state.canSkip;
+        const skip = byId('nextSong');
+        skip.disabled = moving || setLocksSkip() || !state.canSkip;
+        skip.title = setLocksSkip() ? skipLockedTitle : 'Next song';
+        skip.setAttribute('aria-label',skip.title);
+        if (session && mediaNextEnabled !== !skip.disabled) {
+            mediaNextEnabled = !skip.disabled;
+            session.setActionHandler('nexttrack',mediaNextEnabled ? move : null);
+        }
         for (const button of byId('studioQueue').querySelectorAll('.boost')) button.disabled = moving;
     }
     byId('stationHold').hidden = guest || !(state.shared || state.stationPaused);
@@ -2000,15 +2292,35 @@ async function spend(path,body) {
     moving = true;
     controls();
     const notice = byId('notice');
+    const dialog=path==='/set' && tempoDialog.open;
+    if (dialog) {
+        byId('tempoError').textContent='';
+        byId('tempoApply').disabled=endCurrent.disabled=true;
+    }
+    let accepted=false;
     try {
         const result = await send(path,body,sessionHeader);
+        accepted=result.ok;
         if (result.ok) {
-            if (path === '/skip') state.canSkip = false;
-            notice.textContent = path === '/skip' ? 'Skipping for everyone. Your stream will catch up shortly.' :
-                'Shortlisted for the next available song.';
+            if (path === '/set') {
+                state.liveSet = body.enabled;
+                notice.textContent = (body.enabled ? guest ? 'Your set is queued.' : 'Set mode on.' : 'Returning to regular radio.') +
+                    (guest ? ' ' + (state.credits?.setCost || 100) + ' credits spent.' : '');
+            } else {
+                if (path === '/skip') state.canSkip = false;
+                notice.textContent = path === '/skip' ? 'Skipping for everyone. Your stream will catch up shortly.' :
+                    'Shortlisted for the next available song.';
+            }
+        } else if (path === '/set') {
+            notice.textContent = result.status===400 && dialog ? 'Check the genre and request.' + (guest ? ' No credits spent.' : '') :
+                'Set mode unchanged.' + (guest ? ' No credits spent.' : '');
         } else notice.textContent = guest ? 'The queue or balance changed. No credits spent.' : 'That request is no longer waiting.';
-    } catch { notice.textContent = 'Connection lost. Check the queue after reconnecting.'; }
+    } catch { notice.textContent = 'Connection lost. Check the station after reconnecting.'; }
     finally {
+        if (dialog) {
+            byId('tempoApply').disabled=endCurrent.disabled=false;
+            if (!accepted) byId('tempoError').textContent=notice.textContent;
+        }
         clearTimeout(creditNotice);
         const text = notice.textContent;
         creditNotice = setTimeout(() => { if (notice.textContent === text) notice.textContent = ''; },6000);
@@ -2016,9 +2328,10 @@ async function spend(path,body) {
         moving = false;
         controls();
     }
+    return accepted;
 }
 async function move() {
-    if (moving || byId('nextSong').disabled) return;
+    if (moving || setLocksSkip() || byId('nextSong').disabled) return;
     if (guest) return spend('/skip',{trackId:state.trackId});
     moving = true;
     controls();
@@ -2072,7 +2385,6 @@ if (session) {
     session.setActionHandler('play', play);
     session.setActionHandler('pause', () => stop());
     session.setActionHandler('stop', () => stop());
-    if (!guest) session.setActionHandler('nexttrack', () => { if (state.canSkip) move(); });
 }
 const rotationButton=byId('rotationButton'), rotationPanel=byId('rotationPanel');
 const rotationNames=byId('rotationNames');
@@ -2161,17 +2473,46 @@ const audiencePanel=byId('tunedIn'), audienceList=byId('listenerNames');
 function closeAudience() {
     audiencePanel.hidden=true;
     audienceList.replaceChildren();
+    if(!guest) byId('rewardError').textContent='';
     if (!guest) byId('listeners').setAttribute('aria-expanded','false');
 }
-function showNames(names) {
+function showNames(names,rewards) {
     if (guest || audiencePanel.hidden) return;
     const items=Array.isArray(names) ? (names.length ? names : ['No active listeners']) : ['Checking…'];
-    if (items.length===audienceList.children.length &&
-        items.every((value,i)=>audienceList.children[i].textContent===value)) return;
-    audienceList.replaceChildren(...items.map(name=>{
+    const signature=JSON.stringify([items,rewards]);
+    if (audienceList.childElementCount && audienceList.dataset.entries===signature) return;
+    audienceList.dataset.entries=signature;
+    audienceList.replaceChildren(...items.map((name,i)=>{
         const li=document.createElement('li');
         if (!names?.length) li.className='empty';
-        li.textContent=name;
+        const label=document.createElement('span');
+        label.textContent=name;
+        li.append(label);
+        const reward=rewards?.[i];
+        if (reward?.ticket) {
+            const balance=document.createElement('small'), grant=document.createElement('button');
+            balance.textContent=reward.balance;
+            grant.type='button';
+            grant.className='key grant';
+            grant.textContent='+10';
+            grant.disabled=reward.balance>=200;
+            grant.setAttribute('aria-label','Give '+name+' 10 credits');
+            grant.title='Give 10 credits (max 200)';
+            grant.onclick=async ()=>{
+                grant.disabled=true;
+                byId('rewardError').textContent='';
+                try {
+                    const result=await send('/reward',{ticket:reward.ticket},sessionHeader);
+                    if (!result.ok) throw new Error();
+                    balance.textContent=(await result.json()).balance;
+                } catch { byId('rewardError').textContent='Could not confirm reward. Check the balance.'; }
+                finally {
+                    grant.disabled=Number(balance.textContent)>=200;
+                    update();
+                }
+            };
+            li.append(balance,grant);
+        }
         return li;
     }));
 }
@@ -2211,6 +2552,7 @@ async function update() {
             params.set('playlist','1');
             if (listed) params.set('listed',listed);
         }
+        if (lyrics.open) params.set('lyrics',lyricId || '1');
         if (chat.open) params.set('chat',String(chatVersion));
         if (!guest && !audiencePanel.hidden) params.set('audience','1');
         if (!rotationPanel.hidden) params.set('rotation',rotationKey||'1');
@@ -2234,8 +2576,9 @@ async function update() {
         if (active && (restarted || (stalledAt && Date.now() - stalledAt > 16000))) reconnect();
         if (active && retryAt && !s.stopped && !s.stationPaused && (restarted || Date.now() >= retryAt)) connect();
         if (Number.isInteger(s.listeners)) byId('listeners').textContent = s.listeners + (s.listeners === 1 ? ' listener' : ' listeners');
-        if (Array.isArray(s.tunedIn)) showNames(s.tunedIn);
+        if (Array.isArray(s.tunedIn)) showNames(s.tunedIn,s.rewards);
         syncRotation(s);
+        showLyrics(s);
         if (s.playlist && playlist.open) {
             showRows(s.playlist);
             listed = s.listVersion || '';
@@ -2270,11 +2613,14 @@ async function update() {
         controls();
         const title = s.title || (active ? 'Writing the first track' : 'Nightwave Radio');
         byId('title').textContent = title;
-        byId('style').textContent = s.genre ? s.genre + '   /   ' + s.bpm + ' BPM' + (s.vocals ? '   /   Vocals' : '') : s.status;
+        byId('style').textContent = s.genre ? s.genre + (s.vocals ? '   /   Vocals' : '') : s.status;
         byId('duration').textContent = s.length ? '/ ' + time(s.length) : '';
         syncTime(s);
         byId('next').textContent = s.next || (s.live ? 'Choosing a track' : 'Waiting for playback');
-        byId('detail').textContent = s.next ? [s.nextGenre,s.status].filter(Boolean).join(' / ') : '';
+        tempoReading.textContent=s.measuredBpm ? s.measuredBpm+' BPM' : s.title ? '? BPM' : 'BPM';
+        tempoReading.title=(s.measuredBpm ? 'Measured tempo.' : 'No stable beat detected.')+
+            (s.liveSet && s.targetBpm ? ' Set target '+s.targetBpm+' BPM.' : '');
+        byId('queueState').textContent = s.next ? [s.nextGenre,s.status].filter(Boolean).join(' / ') : s.liveSet ? 'Live set' : '';
         byId('host').textContent = s.host ? s.host + (s.speaking ? ' on air' : '') : 'Off';
         if (s.stationPaused) paint('Station paused');
         else if (active && retryAt) paint(s.stopped ? 'Waiting for station' : 'Reconnecting…');
@@ -2295,6 +2641,7 @@ async function update() {
         else if (retryAt) paint('Reconnecting…');
         else if (stalledAt && Date.now() - stalledAt > 16000) reconnect();
         if (chat.open && !chatVersion) byId('chatEmpty').textContent = 'Chat unavailable. Reconnecting…';
+        if (lyrics.open && !lyricId) byId('lyricsTrack').textContent = 'Reconnecting…';
         if (playlist.open && !lastRows) songs.querySelector('p').textContent = 'Playlist unavailable. Reconnecting…';
     } finally { pending = false; }
 }

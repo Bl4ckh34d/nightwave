@@ -17,7 +17,7 @@ internal sealed partial class Radio
     public volatile bool Stopping;
     public int Listeners => Bus.Audience(Running && !Stopping);
     // Resolve only current stream subscriptions. No lease, cookie, or chat history is exposed.
-    internal string[] TunedIn()=> Bus.AudienceSessions(Running && !Stopping)
+    internal string[] TunedIn()=> Bus.AudienceSessions(Running && !Stopping,Names)
         .Select(session=>Names.ListeningName(session)).ToArray();
     readonly HashSet<string> used = [];
     readonly Queue<Tune> recent = [];
@@ -32,6 +32,7 @@ internal sealed partial class Radio
         Options=settings;
         Inbox.MaraOnDuty=()=>Options is { Narrator:true, Host:"Mara" };
         Bus=new(Inbox.Chat);
+        Inbox.RequestQueued=Bus.DropStandby;
         Bus.Apply(settings);
     }
 
@@ -40,6 +41,7 @@ internal sealed partial class Radio
         if (Stopping) return;
         StoppedByUser = false;
         if (Running) { if (!phoneOnly) Bus.Pause(false); return; }
+        Bus.Apply(Options);
         Bus.Pause(phoneOnly);
         life = new();
         Running = true;
@@ -52,7 +54,7 @@ internal sealed partial class Radio
         if (Stopping) return;
         if (!Running)
         {
-            if (resumeOnOpen && Bus.Production.Now!=null) await Task.Run(Bus.SaveResume);
+            if (resumeOnOpen) await Task.Run(Bus.SaveResume);
             Bus.Clear();
             return;
         }
@@ -63,7 +65,7 @@ internal sealed partial class Radio
         try { await broadcast!; }
         catch (OperationCanceledException) { }
         catch (Exception e) { Paths.Log(e.ToString()); }
-        await midSpeech;
+        await Task.WhenAll(midSpeech,crowdVoice,setVoice,mixJob,standbyJob);
         life.Dispose();
         life = null;
         if (archive!=null) replay.Record(Bus,closing:true);
@@ -83,6 +85,22 @@ internal sealed partial class Radio
         recent.Enqueue(t with { Listener = null });
         while (recent.Count > 5) recent.Dequeue();
     }
+    internal static bool RadioIntro(bool set,Song? from,Song? to) =>
+        !set && from is {Deck:null} && to is {Deck:null};
+
+    // One backup by default. A listener can claim the slot *after* that
+    // backup without displacing a ready section, even during a long build.
+    internal static bool OpenSetSlot(ProgramQueue queue,int lead,bool wish) =>
+        queue.Second==null && (wish || queue.Next==null && (queue.Now?.Deck==null || lead<=100));
+
+    internal bool QueueProduction(Song? after,Song rendered,Announcement? voice,StudioMessage? delivered)
+    {
+        if(delivered!=null) rendered.ChatPost=Inbox.Chat.Find(delivered);
+        if(!Bus.Enqueue(after,rendered,voice)) return false;
+        if(delivered!=null) Inbox.Delivered(delivered);
+        return true;
+    }
+
     async Task Produce(CancellationToken ct)
     {
         used.Clear();
@@ -96,9 +114,14 @@ internal sealed partial class Radio
         var attemptedComments = new HashSet<StudioMessage>(ReferenceEqualityComparer.Instance);
         async Task<bool> TryComment(ProgramQueue decks, Settings host, StudioMessage? assigned = null, bool rendering = false)
         {
+            if(host.LiveSet || decks.Now?.Deck!=null)
+            {
+                if(decks.Now!=null && midSpeech.IsCompleted) ConsiderCrowdCall(decks.Now,host,ct);
+                return false;
+            }
             long now = Environment.TickCount64;
-            if (!midSpeech.IsCompleted || !host.Narrator || decks.Next == null || decks.Now is not { } playing || now < nextCheck ||
-                now < nextPoll || Bus.CommentWindow(playing, 40) is not long window) return false;
+            if (!midSpeech.IsCompleted || !host.Narrator || decks.Now is not { } playing || decks.Next==null || now < nextCheck ||
+                now < nextPoll || Bus.CommentWindow(playing,40) is not long window) return false;
             nextPoll = now + 2000;
             StudioChat.Discussion room;
             if (Inbox.MidSongQuestion(assigned,attemptedComments) is { } question)
@@ -147,36 +170,51 @@ internal sealed partial class Radio
             if (archive!=null) replay.Record(Bus);
             var queue = Bus.Production;
             var selected = Options;
+            var booking=queue.Guest;
+            bool opening=booking?.Opening!=null;
+            if(selected.LiveSet) PlanTransition(ct);
             missed.RemoveWhere(x => x.To != queue.Next?.Track.Seed && x.To != queue.Second?.Track.Seed ||
                 !selected.Narrator || x.Speaker != selected.Host || x.Explicit != selected.ExplicitBanter);
             // Rebuild only the missing transitions after a host or pool change.
             if (selected.Narrator && (await Repair(queue.Now, queue.Next, queue.HasBreak) ||
                                       await Repair(queue.Next, queue.Second, queue.HasSecondBreak))) continue;
-            if (await TryComment(queue, selected)) continue;
-            if (queue.Second != null)
+            bool SetJob() => selected.LiveSet && (opening
+                ? queue.Second==null && (booking!.Direct || !Bus.RestoringRadio)
+                : OpenSetSlot(queue,Bus.ProgramLead,Inbox.Peek(false)!=null));
+            bool urgent=SetJob();
+            if (!urgent && await TryComment(queue, selected)) continue;
+            bool returning=!selected.LiveSet && queue.Next!=null &&
+                (queue.Now?.Deck!=null || queue.Next.Deck!=null || Bus.RestoringRadio);
+            if (queue.Second != null || selected.LiveSet && !urgent || returning)
             {
                 Bus.Refilled();
                 Status = "Ready";
-                bool allowText = Environment.TickCount64 >= nextText;
-                if (selected.Narrator && (allowText || Environment.TickCount64 >= nextReaction) && queue.Now is { } song &&
-                    Bus.CanType(song) && Inbox.Chat.Recent(forTyping: allowText, forReactions: !allowText)
-                        is { Ready: true, Json: not null, Last: not null } text)
+                if (selected.Narrator && queue.Now is { } song)
                 {
-                    bool TimeToSpeak() => Environment.TickCount64 >= nextCheck &&
+                    var text=Environment.TickCount64>=nextText && Bus.CanType(song)
+                        ? Inbox.Chat.Recent(forTyping:true) : default;
+                    bool emojiOnly=text is not {Ready:true,Json:not null,Last:not null};
+                    if(emojiOnly && Environment.TickCount64>=nextReaction && Bus.CanReact(song))
+                        text=Inbox.Chat.Recent(forReactions:true);
+                    bool TimeToSpeak() => SetJob() ||
+                        !selected.LiveSet && song.Deck==null && Environment.TickCount64 >= nextCheck &&
                         Bus.CommentWindow(song, 40) != null && (Inbox.MidSongQuestion(null,attemptedComments) != null ||
                             Inbox.Chat.Recent() is { Ready: true } fresh && fresh.Through > lastTopic || Audience.Peek()!=null);
-                    await TypeInChat(song, selected, text, TimeToSpeak, ct, onlyEmoji: !allowText);
-                    continue;
+                    if(text is {Ready:true,Json:not null,Last:not null} && !TimeToSpeak())
+                    {
+                        await TypeInChat(song,selected,text,TimeToSpeak,ct,onlyEmoji:emojiOnly);
+                        continue;
+                    }
                 }
                 // With the queue full the normal producer sleeps until a handoff.
                 // Recheck chat only while a host and a listener are present.
-                await Bus.WaitForChange(ct, selected.Narrator ? 3000 : Timeout.Infinite);
+                await Bus.WaitForChange(ct, selected.LiveSet ? 1000 : selected.Narrator ? 3000 : Timeout.Infinite);
                 continue;
             }
             var current = queue.Tail;
             async Task<bool> Repair(Song? from, Song? to, bool ready)
             {
-                if (ready || from == null || to == null) return false;
+                if (ready || from == null || to == null || !RadioIntro(selected.LiveSet,from,to)) return false;
                 var key = (from.Track.Seed, to.Track.Seed, selected.Host, selected.ExplicitBanter);
                 if (missed.Contains(key)) return false;
                 var line = await MakeVoice(from.Track, to.Track, selected.Host, selected.ExplicitBanter, ct);
@@ -187,21 +225,29 @@ internal sealed partial class Radio
                 }
                 return true;
             }
-            bool canSpeak = current != null && selected.Narrator;
-            var note = Inbox.BeginProduction(canSpeak,reserved);
-            if (note==null && current!=null && Bus.NeedsRefill && Inbox.Count==0 && archive!=null && selected.KeepMusic)
+            bool ordinaryBreak = !selected.LiveSet && current is {Deck:null};
+            bool canSpeak = ordinaryBreak && selected.Narrator;
+            var note = opening ? null : Inbox.BeginProduction(canSpeak,reserved);
+            if (!selected.LiveSet && note==null && current?.Deck!=null && queue.Next==null && standbyJob.IsCompleted)
+                standbyJob=PrepareStandby(queue,selected,ct);
+            if (!selected.LiveSet && note==null && current?.Deck==null && current!=null && Bus.NeedsRefill && Inbox.Count==0 && archive!=null && selected.KeepMusic)
             {
                 Bus.Refilled();
                 if (await TryRefill(queue,selected,ct)) continue;
             }
-            ListenerIdea? idea = null;
+            ListenerIdea? idea = opening ? await booking!.ReadOpening(selected,ct) : null;
             if (note != null)
             {
                 Status = "Reading request";
                 try
                 {
-                    idea = await Host.Interpret(note, selected.Host, selected.ExplicitBanter, ct, selected.Mixed, selected.Narrator ? Inbox.Mara : null, Inbox.Chat.Find(note)?.TypedBy(selected.Host));
+                    idea = await Host.Interpret(note, selected.Host, selected.ExplicitBanter, ct, selected.Mixed, selected.Narrator ? Inbox.Mara : null, Inbox.Chat.Find(note)?.TypedBy(selected.Host),Inbox.Chat.BackgroundFor(note),selected.LiveSet);
                     if (idea.Declined) { Inbox.Decline(note,idea.Reply); continue; }
+                    if(!idea.Music && selected.Narrator && (selected.LiveSet || current?.Deck!=null))
+                    {
+                        Inbox.AnswerInChat(note,selected.Host,idea.Reply);
+                        continue;
+                    }
                     if (!idea.Music && !canSpeak)
                     {
                         Inbox.HoldForHost(note);
@@ -212,43 +258,82 @@ internal sealed partial class Radio
                 {
                     // Preserve a direct genre request even if the host model is down.
                     // Never send the raw message to ACE.
-                    if (selected.Narrator && note.MusicCommand && Inbox.Mara.Decline(note,selected.Host) is { } declined)
+                    if (LyricRequest.Read(note.Text) is { } requestedWords)
+                        idea=requestedWords.Fallback(note,selected.Host,selected.ExplicitBanter,selected.Mixed);
+                    else if (selected.Narrator && note.MusicCommand && Inbox.Mara.Decline(note,selected.Host) is { } declined)
                     { Inbox.Decline(note,declined.Reply); continue; }
-                    if (Genre.DirectRequest(note.Text) is { } requested)
+                    else if (Genre.DirectRequest(note.Text) is { } requested)
                     {
                         string spoken=ListenerNames.Reading(note.Name)??"";
                         string address = spoken == "" ? "You got it" : $"You got it, {spoken}";
                         idea = new(requested.Name, "", $"{address}! Let's hear some {requested.Name}.", note.Name)
                         { Context = new(note.Text, selected.Host, selected.ExplicitBanter, "request", "", "",Inbox.Mara.IsOwner(note)) };
                     }
+                    else if(note.MusicCommand && Tempo.Requested(note.Text) is >0 and var requestedTempo)
+                        idea=new("",$"{requestedTempo} BPM","On it.",note.Name)
+                        { Context=new(note.Text,selected.Host,selected.ExplicitBanter,"request","","",Inbox.Mara.IsOwner(note)) };
                     Paths.Log("Studio interpretation " + e.GetType().Name);
                 }
             }
-            var draft = ListenerIdea.Prepare(idea, selected, current?.Track.Genre, used);
+            // A spare slot is exclusively for a real music wish. In particular
+            // a held question or an interpretation retry cannot fill it.
+            if(selected.LiveSet && queue.Next!=null && idea?.Music!=true)
+            {
+                await Bus.WaitForChange(ct,1500);
+                continue;
+            }
+            var activeOptions=Options;
+            if(activeOptions.LiveSet!=selected.LiveSet || activeOptions.SetPreset!=selected.SetPreset ||
+                !ReferenceEquals(booking,Bus.Production.Guest)) continue;
+            selected=activeOptions;
+            var style=booking!=null ? booking.Style(selected) :
+                selected.LiveSet ? SetStyles.For(selected,current?.Deck?.Song.Track) : null;
+            if(style!=null && !opening) idea=style.ArrangeRequest(idea,booking!=null);
+            var rotation=style==null?selected:selected with {Genres=style.Genres};
+            var draft = booking?.Prepare(idea,selected,current?.Track,used) ??
+                ListenerIdea.Prepare(idea, rotation, current?.Track.Genre, used);
+            if(booking==null && style!=null)
+                draft=LiveDeck.Arrange(draft,selected.EffectiveBpm>0 ? selected.EffectiveBpm : style.Tempo,
+                    current?.Deck!=null,current?.Track.SetKey) with {SetAnchor=style.Anchor.Length>0?style.Anchor:draft.Genre};
+            else if(style==null) draft=Tempo.Radio(draft);
+            var preview=selected.LiveSet ? new TaskCompletionSource<Song>(TaskCreationOptions.RunContinuationsAsynchronously) : null;
             using var job = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var models = Paths.Models;
             Upcoming = draft;
             Fault = null;
             DesignFallback = false;
-            Task<Announcement?>? speech = null;
+            Task<Announcement?>? speech = null, dedication = null;
             CancellationTokenSource? voice = null;
             (string Host, bool Explicit)? attempted = null;
             Tune? plan = null;
             // The text worker and ACE take turns on a CUDA card. Once the intro
             // is written, CPU speech synthesis can overlap music generation.
             bool sharesGpu = Host.CudaInstalled;
-            var scriptReady = current != null && selected.Narrator && sharesGpu
+            var scriptReady = canSpeak && sharesGpu
                 ? new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) : null;
-            var rendering = Render(draft, p => Volatile.Write(ref plan, p), scriptReady?.Task, job.Token);
+            var rendering = Render(draft, p => Volatile.Write(ref plan, p), scriptReady?.Task, job.Token, preview);
             Song? rendered = null;
+            Task reactions=Task.CompletedTask;
+            void ReactDuringRender()
+            {
+                if(rendering.IsCompleted || !reactions.IsCompleted || !midSpeech.IsCompleted ||
+                    speech is {IsCompleted:false} || Environment.TickCount64<nextReaction ||
+                    !Options.Narrator || Bus.Production is not {Now:{ } song,Next:not null} ||
+                    !Bus.CanReact(song)) return;
+                if(Inbox.Chat.Recent(forReactions:true) is {Ready:true,Json:not null,Last:not null} batch)
+                    reactions=TypeInChat(song,Options,batch,()=>!midSpeech.IsCompleted,job.Token,onlyEmoji:true,cpuOnly:true);
+            }
             try
             {
                 for (; ; )
                 {
                     ct.ThrowIfCancellationRequested();
                     var s = Options;
-                    if ((idea?.Music != true && !s.Genres.Contains(draft.Genre)) || (models != Paths.Models && rendered == null)) break;
-                    if (Bus.Production.Tail != current) break;
+                    if (s.LiveSet!=selected.LiveSet || !ReferenceEquals(booking,Bus.Production.Guest)) break;
+                    if(s.LiveSet) PlanTransition(ct);
+                    if ((!s.LiveSet && idea?.Music != true && !s.Genres.Contains(draft.Genre)) || (models != Paths.Models && rendered == null)) break;
+                    if (!Bus.AcceptsAfter(current)) break;
+                    if (rendered==null && preview?.Task.IsCompletedSuccessfully==true) rendered=await preview.Task;
                     if (rendered == null && rendering.IsCompleted)
                     {
                         rendered = await rendering;
@@ -266,10 +351,16 @@ internal sealed partial class Radio
                         VoiceState = "";
                     }
                     if (!s.Narrator) scriptReady?.TrySetResult();
+                    if (s.LiveSet && s.Narrator && dedication==null && Volatile.Read(ref plan) is { } piece &&
+                        Host.RequestedSetPiece(piece))
+                    {
+                        dedication=PrepareDedication(setVoice,piece,s,ct);
+                        setVoice=dedication;
+                    }
                     // A narrator switched on or changed mid-render needs a new script.
                     // On CUDA, wait until ACE has finished before loading Gemma again.
-                    bool canWrite = !sharesGpu || rendered != null || scriptReady?.Task.IsCompleted == false;
-                    if (canWrite && s.Narrator && current != null && Volatile.Read(ref plan) is { } ready && attempted == null)
+                    bool canWrite = !sharesGpu || rendering.IsCompleted || scriptReady?.Task.IsCompleted == false;
+                    if (ordinaryBreak && canWrite && s.Narrator && current != null && Volatile.Read(ref plan) is { } ready && attempted == null)
                     {
                         attempted = (s.Host, s.ExplicitBanter);
                         voice = CancellationTokenSource.CreateLinkedTokenSource(job.Token);
@@ -278,22 +369,35 @@ internal sealed partial class Radio
                     // A message may arrive while ACE is rendering the second track.
                     // Leave CUDA to ACE, wait for the intro's CPU voice worker and
                     // never claim the message already assigned to this generation.
-                    if (!rendering.IsCompleted && speech?.IsCompleted == true && midSpeech.IsCompleted && Bus.Production is { Count: 1 } decks &&
+                    if (!rendering.IsCompleted && (speech==null || speech.IsCompleted) && midSpeech.IsCompleted && Bus.Production is { } decks &&
+                        (decks.Count==1 || decks.Now?.Deck!=null) &&
                         await TryComment(decks,s,note,rendering:true)) continue;
-                    if (rendered != null && (speech == null || speech.IsCompleted))
+                    ReactDuringRender();
+                    if (rendered != null && (speech==null || speech.IsCompleted))
                     {
-                        var audio = speech == null ? null : await speech;
-                        speech = null;
-                        if (audio == null && attempted != null && current != null)
+                        Announcement? audio=null;
+                        if(speech?.IsCompleted==true) { audio=await speech; speech=null; }
+                        if (audio == null && speech==null && attempted != null && current != null)
                             missed.Add((current.Track.Seed, rendered.Track.Seed, s.Host, s.ExplicitBanter));
                         bool delivered = note != null && idea != null && (idea.Music || audio != null);
-                        if (delivered) rendered.ChatPost = Inbox.Chat.Find(note!);
-                        if (Bus.Enqueue(current, rendered, audio))
+                        if(rendered.Deck is { } deck) deck.Dedication=dedication;
+                        if (QueueProduction(current, rendered, audio,delivered ? note : null))
                         {
                             if (audio != null) RememberVoice(audio,rendered);
                             Remember(rendered.Track);
                             used.Add(rendered.Track.Genre);
-                            if (delivered) Inbox.Delivered(note!);
+                            if(preview!=null)
+                            {
+                                // Published PCM is immutable. Keep writing only the tail.
+                                while(!ct.IsCancellationRequested && !rendering.IsCompleted)
+                                {
+                                    PlanTransition(ct);
+                                    if(midSpeech.IsCompleted) await TryComment(Bus.Production,Options,note,rendering:true);
+                                    ReactDuringRender();
+                                    await Task.WhenAny(rendering,Task.Delay(300,ct));
+                                }
+                                await rendering;
+                            }
                             Status = "Ready";
                         }
                         break;
@@ -305,7 +409,7 @@ internal sealed partial class Radio
             catch (Exception e)
             {
                 Fault = e is InvalidDataException && e.Message.StartsWith("ACE ended too early", StringComparison.Ordinal)
-                    ? "Short take, retrying" : e.Message.Contains("1 GB") ? "Low disk space" : "ACE unavailable";
+                    ? "Short take, retrying" : e.Message.Contains("Hissyfilter") ? "Hissyfilter unavailable" : e.Message.Contains("1 GB") ? "Low disk space" : "ACE unavailable";
                 Status = "Retry in 20s";
                 Paths.Log("Radio " + e);
                 job.Cancel();
@@ -314,7 +418,8 @@ internal sealed partial class Radio
             finally
             {
                 job.Cancel();
-                if (rendered == null)
+                await reactions;
+                if (!rendering.IsCompletedSuccessfully)
                 {
                     try { await rendering; } catch { }
                 }
@@ -325,19 +430,19 @@ internal sealed partial class Radio
             }
         }
     }
-    internal async Task TypeInChat(Song song, Settings host, StudioChat.Discussion room, Func<bool> timeToSpeak, CancellationToken stop, bool onlyEmoji = false)
+    internal async Task TypeInChat(Song song, Settings host, StudioChat.Discussion room, Func<bool> timeToSpeak, CancellationToken stop, bool onlyEmoji = false,bool cpuOnly=false)
     {
         // Reuse the production worker. Never run a second GPU model alongside it.
         using var job = CancellationTokenSource.CreateLinkedTokenSource(stop);
-        job.CancelAfter(TimeSpan.FromSeconds(22));
+        job.CancelAfter(TimeSpan.FromSeconds(cpuOnly?42:30));
         bool Current() => !job.IsCancellationRequested && Options.Host == host.Host && Options.Narrator &&
-            Options.ExplicitBanter == host.ExplicitBanter && Bus.CanType(song) && !timeToSpeak() && Inbox.Chat.InWindow(room.Through);
+            Options.ExplicitBanter == host.ExplicitBanter && (onlyEmoji?Bus.CanReact(song):Bus.CanType(song)) && !timeToSpeak() && Inbox.Chat.InWindow(room.Through);
         if (!Current()) return;
         nextReaction = Environment.TickCount64 + 15000;
         if (!onlyEmoji) nextText = nextReaction;
         try
         {
-            var reply = Host.TypeReply(room, host.Host, host.ExplicitBanter, job.Token, onlyEmoji, Inbox.Mara);
+            var reply = Host.TypeReply(room, host.Host, host.ExplicitBanter, job.Token, onlyEmoji, Inbox.Mara,cpuOnly);
             while (!reply.IsCompleted && Current()) await Task.WhenAny(reply, Task.Delay(250, job.Token));
             if (!reply.IsCompleted) job.Cancel();
             var plan = await reply;
@@ -361,9 +466,9 @@ internal sealed partial class Radio
                 if (!await Pause(Random.Shared.Next(450,1901))) return;
                 if (Inbox.Chat.InWindow(reaction.Id)) Inbox.Chat.React(reaction, host.Host);
             }
-            Inbox.Chat.FinishReactions(room);
+            if(onlyEmoji) Inbox.Chat.FinishReactions(room);
             nextReaction = Environment.TickCount64 + ReactionDelay();
-            if (onlyEmoji) return;
+            if (onlyEmoji || plan.RetryText) return;
             if (plan.Reply != null && !await Pause(Random.Shared.Next(1500,5501) + 12 * plan.Reply.Length)) return;
             Inbox.Chat.FinishTyping(room, host.Host, plan.Reply);
             nextText = Environment.TickCount64 + TextDelay();
@@ -393,9 +498,9 @@ internal sealed partial class Radio
             HostLine? script = audience!=null
                 ? await Host.Greet(audience,host.Host,host.ExplicitBanter,job.Token,cpuOnly)
                 : room.Focus!.Direct
-                ? await Host.DirectComment(room.Focus.Note,host.Host,host.ExplicitBanter,job.Token,cpuOnly,Inbox.Mara,room.Focus.TypedBy(host.Host))
+                ? await Host.DirectComment(room.Focus.Note,host.Host,host.ExplicitBanter,job.Token,cpuOnly,Inbox.Mara,room.Focus.TypedBy(host.Host),room.Focus.Background)
                 : await Host.Comment(room.Json!,host.Host,host.ExplicitBanter,job.Token,cpuOnly,
-                    Inbox.Mara.Direction(room.Focus.Note,host.Host),room.Focus.TypedBy(host.Host));
+                    Inbox.Mara.Direction(room.Focus.Note,host.Host)+Host.ThreadPrompt(room.Focus.Background,host.Host),room.Focus.TypedBy(host.Host));
             if (script == null || !Current())
             {
                 if (script==null && audience!=null && Current()) Audience.Seen(audience);
@@ -521,6 +626,9 @@ internal sealed partial class Radio
         get
         {
             var queue = Bus.Production;
+            if(queue.Guest is { } order && queue.Now?.Track.GuestSetId!=order.Id) return "Set queued";
+            if(queue.Now?.Deck!=null) return Options.LiveSet ? "Live set" : "Leaving set";
+            if(Options.LiveSet && queue.Now!=null) return "Starting set";
             if (queue.Second != null) return "2 ready";
             if (queue.Now == null && Running && !Bus.PhoneListening && Bus.Muted && !Bus.State.Paused && !Bus.StationPaused)
                 return "Play to unmute";
@@ -536,15 +644,15 @@ internal sealed partial class Radio
         catch (OperationCanceledException) { }
     }
 
-    async Task<Song> Render(Tune draft, Action<Tune> planned, Task? scriptReady, CancellationToken token)
+    async Task<Song> Render(Tune draft, Action<Tune> planned, Task? scriptReady, CancellationToken token, TaskCompletionSource<Song>? preview)
     {
         var clock = Stopwatch.StartNew();
         Status = "Writing a track";
-        try { draft = await Host.Design(draft, recent.ToArray(), token); }
+        try { draft = await Host.Design(draft, recent.ToArray(), token,preview!=null); }
         catch (Exception e) when (!token.IsCancellationRequested)
         {
             DesignFallback = true;
-            draft = draft with { Vocals = false, VocalLanguage = null, VocalStyle = null, Lyrics = null };
+            draft = await Host.RecoverVocals(draft,token);
             Paths.Log("Local prompt fallback " + e.Message);
         }
         token.ThrowIfCancellationRequested();
@@ -554,6 +662,16 @@ internal sealed partial class Radio
             Status = "Writing intro";
             planned(draft with { Lyrics = null });
             await scriptReady.WaitAsync(token);
+        }
+        if (preview!=null)
+        {
+            var liveDraft=draft with { Prompt=draft.Prompt.Replace("smooth outro","steady drums for mixing")
+                .Replace("resolve with a clean outro","leave the groove open") };
+            planned(liveDraft with { Lyrics=null });
+            var job=Bus.Production;
+            int budget=job.Next!=null || job.Now?.Deck==null ? 95 : Math.Clamp(Bus.ProgramLead-18,12,85);
+            return await Ace.Create(liveDraft,s=>Status=s,planned,token,preview:song=>preview.TrySetResult(song),
+                scoreSeconds:budget);
         }
         byte[]? master = null;
         var song = await Ace.Create(draft, s => Status = s, planned, token, (_, bytes) => master = bytes);
@@ -584,7 +702,7 @@ internal sealed partial class Radio
             // posts stay available for the next opportunity.
             var room = midSpeech.IsCompleted ? Inbox.Chat.Recent() : default;
             var audience = midSpeech.IsCompleted ? Audience.Peek() : null;
-            try { line = await Host.Write(now, then, host, banter, ct, room.Json, Inbox.Mara.Direction(room.Focus?.Note,host)+Host.AnswerContext(room.Focus?.TypedBy(host)),audience); }
+            try { line = await Host.Write(now, then, host, banter, ct, room.Json, Inbox.Mara.Direction(room.Focus?.Note,host)+Host.ThreadPrompt(room.Focus?.Background,host)+Host.AnswerContext(room.Focus?.TypedBy(host)),audience); }
             catch (Exception e) when (!ct.IsCancellationRequested && then.Listener == null)
             {
                 Paths.Log("Local script fallback " + e.Message);

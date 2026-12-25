@@ -24,7 +24,7 @@ internal sealed class ListenerNames(Func<long>? clock = null)
     // GUIDs, so a Funnel tab cannot use the desktop or private namespace.
     internal static string WebSession(string session,bool visitor) =>
         session.Length==0 ? "" : (visitor ? "guest:" : "private:")+session;
-    static bool OwnerSession(string id)=>id==StudioChat.Desktop || id.StartsWith("private:",StringComparison.Ordinal);
+    internal static bool OwnerSession(string id)=>id==StudioChat.Desktop || id.StartsWith("private:",StringComparison.Ordinal);
 
     // Identity and spelling are independent of Gemma's on-air pronunciation.
     internal static string Eligible(string? value)
@@ -66,6 +66,17 @@ internal sealed class ListenerNames(Func<long>? clock = null)
             if (!leases.TryGetValue(id,out var lease)) return null;
             leases[id] = lease with { Seen = now };
             return lease.Name;
+        }
+    }
+
+    // Preserve desktop-first order, but prefer a chosen nickname over an
+    // automatic number. Merely viewing the roster must not claim every tab.
+    internal string? NamedSession(List<string> active)
+    {
+        lock (leases)
+        {
+            Expire(Now);
+            return active.FirstOrDefault(id=>leases.TryGetValue(id,out var lease) && !lease.Automatic);
         }
     }
 

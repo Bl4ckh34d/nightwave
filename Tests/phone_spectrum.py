@@ -94,7 +94,11 @@ def check(browser, mode):
             gpu.parallel = null;
             for (let j=0;j<48;j++) {
                 rows.add(v.scene);
-                v.frame(Array(31).fill(4),Array(96).fill(.02),20+j);
+                const stamp=20+j*15000;
+                v.frame(Array(31).fill(4),Array(96).fill(.02),stamp);
+                // A new morph starts on the preceding frame. Sample the settled
+                // preset after the four-beat transformation.
+                v.frame(Array(31).fill(4),Array(96).fill(.02),stamp+3500);
                 if (v.surface!==gpu.surface) throw Error("Shader " + v.scene);
                 frames.add(v.surface.toDataURL());
                 v.advance(15);
@@ -167,7 +171,8 @@ def check_credits(browser):
     prefix = URL+"listen/demo/"
     errors, posts = [], []
     page.on("pageerror",lambda e: errors.append(str(e)))
-    wallet = dict(active=True,balance=29,progressMs=36500,cooldown=0,skipCost=30,shortlistCost=10,max=90)
+    wallet = dict(active=True,balance=29,progressMs=36500,cooldown=0,skipCost=30,shortlistCost=10,max=200,setCost=100,setCooldown=0)
+    live_set = [False]
     queue = [dict(name="Piper",text="Play house"),dict(name="Zoe",text="Play Goa",shortlistId="mine")]
     track = "081b8284-aeb5-4376-a728-9218c0eb9eff"
     def serve(route):
@@ -178,12 +183,21 @@ def check_credits(browser):
         elif path == "Visuals.js":
             route.fulfill(body=HTML.with_name("Shaders.js").read_bytes()+b"\n"+HTML.with_name("Visuals.js").read_bytes(),content_type="text/javascript")
         elif path == "state":
-            route.fulfill(json=dict(credits=wallet,trackId=track,title="Signal",genre="Electro",bpm=145,seconds=48,
+            route.fulfill(json=dict(credits=wallet,liveSet=live_set[0],trackId=track,title="Signal",genre="Electro",bpm=145,seconds=48,
                                 length=186,host="Mara",visual=47,visualSeconds=0,next="Cold Wave",canSkip=wallet["balance"]>=30,
                                 studioQueue=queue,messages=2))
         elif path == "live.mp3":
             assert "session=" in req.url
             route.fulfill(body=MP3,content_type="audio/mpeg",headers={"Accept-Ranges":"none"})
+        elif path=="set-genres":
+            route.fulfill(json=["House","Techno","Neurofunk"])
+        elif path=="set":
+            assert req.post_data_json==({"enabled":False} if live_set[0] else
+                {"enabled":True,"bpm":172,"genre":"","text":"","follow":False})
+            posts.append((path,req.post_data_json))
+            live_set[0]=req.post_data_json["enabled"]
+            wallet.update(balance=wallet["balance"]-100,setCooldown=900)
+            route.fulfill(json=dict(liveSet=live_set[0]))
         elif path in ("skip","shortlist"):
             posts.append((path,req.post_data_json))
             wallet["balance"] -= 30 if path=="skip" else 10
@@ -218,6 +232,48 @@ def check_credits(browser):
     page.locator("#nextSong").tap()
     page.wait_for_function("document.querySelector('#nextSong').disabled && document.querySelector('#creditBalance').textContent.includes('0')")
     assert posts==[("shortlist",dict(requestId="mine")),("skip",dict(trackId=track))],posts
+    button = page.locator("#setMode")
+    assert button.is_disabled() and button.get_attribute("aria-pressed")=="false"
+    wallet.update(balance=99)
+    page.evaluate("update()")
+    assert button.is_disabled()
+    wallet.update(balance=100)
+    page.evaluate("update()")
+    page.locator("#setMode:enabled").wait_for(timeout=3300)
+    assert "100" in button.inner_text()
+    active_button = page.locator("#setMode[aria-pressed=true]:disabled")
+    off_color = button.locator(".setDot").evaluate("el=>getComputedStyle(el).backgroundColor")
+    button.tap()
+    page.locator("#tempoDialog").wait_for()
+    assert wallet["balance"]==100
+    page.locator("#tempoInput").fill("172")
+    if os.environ.get("NIGHTWAVE_REVIEW"):
+        page.screenshot(path=os.path.join(os.environ["NIGHTWAVE_REVIEW"],"tempo-guest.png"))
+    page.locator("#tempoApply").tap()
+    active_button.wait_for(timeout=3300)
+    assert posts[-1]==("set",dict(enabled=True,bpm=172,genre="",text="",follow=False)) and wallet["balance"]==0
+    assert button.locator(".setDot").evaluate("el=>getComputedStyle(el).backgroundColor")!=off_color
+    assert ":" in button.inner_text()
+    if os.environ.get("NIGHTWAVE_REVIEW"):
+        page.screenshot(path=os.path.join(os.environ["NIGHTWAVE_REVIEW"],"set-paid.png"))
+    wallet.update(balance=100,setCooldown=0,cooldown=0)
+    page.evaluate("update()")
+    page.locator("#setMode:enabled").wait_for(timeout=3300)
+    assert page.locator("#nextSong").is_disabled()
+    assert page.locator("#skipHint").inner_text()=="No skips in sets"
+    assert page.evaluate("""() => {
+        const saved=state;
+        state={...saved, liveSet:false, inSet:true, canSkip:true};
+        controls();
+        const blocked=byId('nextSong').disabled;
+        state=saved;
+        controls();
+        return blocked;
+    }""")
+    print("PASS guest Skip locked at full balance through the buffered last set piece")
+    button.tap()
+    page.locator("#setMode[aria-pressed=false]:disabled").wait_for(timeout=3300)
+    assert posts[-1]==("set",dict(enabled=False)) and wallet["balance"]==0
     page.locator("#toggle").tap()
     page.locator("#creditPanel summary").tap()
     for w in (320,375,768,1440):
@@ -225,7 +281,7 @@ def check_credits(browser):
         assert page.evaluate("document.querySelector('#creditPanel').scrollWidth <= document.querySelector('#creditPanel').clientWidth+1")
     assert not errors,errors
     page.close()
-    print("PASS guest credit progress, shortlist, paid shared skip, cooldown and settings isolation")
+    print("PASS guest credit progress, shortlist, paid shared skip, Set button, cooldown and settings isolation")
 
 
 def check_guest(browser):

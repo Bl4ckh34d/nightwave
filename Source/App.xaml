@@ -78,6 +78,7 @@
     </Style>
     <Geometry x:Key="DownloadGlyph">M10,2 H14 V12 H19 L12,19 5,12 H10 Z M2,16 H5 V20 H19 V16 H22 V23 H2 Z</Geometry>
     <Geometry x:Key="ChatGlyph">F0 M1,2 H23 V17 H10 L4,22 V17 H1 Z M3,4 V15 H6 V18 L9,15 H21 V4 Z M6,7 H18 V9 H6 Z M6,11 H15 V13 H6 Z</Geometry>
+    <Geometry x:Key="LyricsGlyph">M1,3 H13 V6 H1 Z M1,10 H10 V13 H1 Z M1,17 H7 V20 H1 Z M15,4 L23,2 V7 L18,8 V17 A4,4 0 1 1 15,13 Z</Geometry>
     <Geometry x:Key="PlaylistGlyph">M2,3 H5 V6 H2 Z M8,3 H22 V6 H8 Z M2,10 H5 V13 H2 Z M8,10 H22 V13 H8 Z M2,17 H5 V20 H2 Z M8,17 H22 V20 H8 Z</Geometry>
     <Style TargetType="Window" x:Key="Surface">
       <Setter Property="Background" Value="{StaticResource Shell}"/><Setter Property="Foreground" Value="{StaticResource Text}"/>
@@ -114,7 +115,7 @@
       <Setter Property="Background" Value="{StaticResource Key}"/>
       <Setter Property="BorderBrush" Value="{StaticResource Ink}"/>
       <Setter Property="Foreground" Value="{StaticResource Ink}"/>
-      <Setter Property="Height" Value="44"/><Setter Property="Padding" Value="7,0"/>
+      <Setter Property="Height" Value="40"/><Setter Property="Padding" Value="7,0"/>
       <Setter Property="Width" Value="48"/><Setter Property="Margin" Value="-1,0"/>
     </Style>
     <Style TargetType="Button" x:Key="Gold" BasedOn="{StaticResource {x:Type Button}}">

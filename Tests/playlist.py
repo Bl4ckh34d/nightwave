@@ -5,6 +5,14 @@ import subprocess
 from playwright.sync_api import sync_playwright
 
 
+def until(page,expression,timeout=8000):
+    for _ in range(timeout//200):
+        if page.evaluate(expression):
+            return
+        page.wait_for_timeout(200)
+    raise AssertionError((expression,page.locator("#status").inner_text(),page.locator("#inbox").inner_text()))
+
+
 def guest_kick(browser, url):
     # Two isolated browser profiles, real Kestrel and MP3 audio. The test
     # station supplies a deterministic local model verdict for the sales pitch.
@@ -15,12 +23,6 @@ def guest_kick(browser, url):
     sibling.set_viewport_size({"width":1440,"height":900})
     urls, errors = [], []
     source.on("request",lambda req:urls.append(req.url) if "/live.mp3?" in req.url else None)
-    def until(page,expression,timeout=8000):
-        for _ in range(timeout//200):
-            if page.evaluate(expression):
-                return
-            page.wait_for_timeout(200)
-        raise AssertionError((expression,page.locator("#status").inner_text(),page.locator("#inbox").inner_text()))
     try:
         for page in (source,peer):
             page.on("pageerror",lambda e:errors.append(str(e)))
@@ -114,13 +116,74 @@ def active_roster(browser, urls):
         owner.locator("#closeRotation").tap()
         assert not owner.locator("#rotationPanel").is_visible()
         print("PASS guest hover and private phone tap show the active rotation without an extra input")
+        assert owner.locator("span#tempoReading").count()==1
+        owner.locator("#tempoReading").tap()
+        assert not owner.locator("#tempoDialog").is_visible()
+        owner.locator("#setMode").tap()
+        owner.locator("#setGenre").fill("Neurofunk")
+        owner.locator("#setWish").fill("Opening with a rolling bassline")
+        owner.locator("#tempoInput").fill("154")
+        assert not owner.evaluate("state.liveSet")
+        if os.environ.get("NIGHTWAVE_REVIEW"):
+            owner.screenshot(path=os.path.join(os.environ["NIGHTWAVE_REVIEW"],"owner-set.png"))
+        with owner.expect_request("**/set") as submit:
+            owner.locator("#tempoApply").tap()
+        assert submit.value.post_data_json==dict(enabled=True,bpm=154,genre="Neurofunk",
+            text="Opening with a rolling bassline",follow=False)
+        until(owner,"state.setQueued && state.targetBpm===154 && !tempoDialog.open && !setButton.disabled")
+        prefs=owner.evaluate("fetch('settings').then(r=>r.json())")
+        assert prefs["current"]["setPreset"]=="Only Neurofunk"
+        assert "Only Neurofunk" in [opt["name"] for opt in prefs["setPresets"]]
+        owner.locator("#setMode").tap()
+        until(owner,"!state.liveSet && state.targetBpm===0 && !setButton.disabled")
+        owner.locator("#setMode").tap()
+        assert owner.locator("#setGenre").input_value()=="Neurofunk"
+        owner.locator("#tempoCancel").tap()
+        print("PASS display-only BPM, private set booking, stored genre and automatic radio tempo")
+        owner.locator("#listenerName").fill("StudioMobile")
+        owner.locator('#listenerName[data-claimed="StudioMobile"]').wait_for(timeout=5000)
+        owner.locator("#toggle").tap()
+        until(owner, "player.currentTime > 0.5", 15000)
+        # A private MP3 client without a session must also share the PC's
+        # audience slot. Keep both connections open while a guest tunes in.
+        owner.evaluate("""async () => {
+            window.extraStream = new AbortController()
+            const r = await fetch('live.mp3', {signal: extraStream.signal})
+            if(!r.ok || (await r.body.getReader().read()).done) throw Error('no MP3')
+        }""")
+        private = owner.evaluate("fetch('state?audience=1').then(r=>r.json())")
+        assert private["listeners"] == 1 and private["tunedIn"] == ["StudioMobile"]
         guest.locator("#listenerName").fill("Skyline")
         guest.locator('#listenerName[data-claimed="Skyline"]').wait_for(timeout=5000)
         guest.locator("#toggle").click()
         owner.locator("button#listeners").tap()
         names = owner.locator("#listenerNames")
         names.get_by_text("Skyline", exact=True).wait_for(timeout=15000)
-        assert "tunedIn" not in guest.evaluate("fetch('state?audience=1').then(res=>res.json())")
+        public = guest.evaluate("fetch('state?audience=1').then(res=>res.json())")
+        private = owner.evaluate("fetch('state?audience=1').then(res=>res.json())")
+        assert public["listeners"] == private["listeners"] == 2
+        assert private["tunedIn"] == ["StudioMobile", "Skyline"]
+        assert not {"tunedIn","rewards"}.intersection(public)
+        owner.evaluate("extraStream.abort()")
+        print("PASS PC plus private phone and direct MP3 count once, Funnel guest adds one")
+        assert guest.locator("span#tempoReading").count()==1
+        grant=names.get_by_role("button",name="Give Skyline 10 credits")
+        grant.wait_for(timeout=7000)
+        guest.evaluate("""async () => {
+            window.overlap=new AbortController()
+            const url=new URL(player.currentSrc)
+            url.searchParams.set('reconnect','1')
+            const r=await fetch(url,{signal:overlap.signal})
+            window.extraReader=r.body.getReader()
+            if(!r.ok || (await extraReader.read()).done) throw Error('no second stream')
+        }""")
+        during = owner.evaluate("fetch('state?audience=1').then(r=>r.json())")
+        assert during["listeners"] == 2 and during["tunedIn"] == ["StudioMobile", "Skyline"]
+        assert len([r for r in during["rewards"] if r["ticket"]]) == 1
+        grant.tap()
+        until(guest,"state.credits.balance >= 10")
+        guest.evaluate("overlap.abort()")
+        print("PASS overlapping guest MP3 requests leave one listener and one usable reward")
         if os.environ.get("NIGHTWAVE_ROSTER_PREVIEW"):
             owner.locator("main").screenshot(path=os.environ["NIGHTWAVE_ROSTER_PREVIEW"])
         guest.locator("#listenerName").fill("Skyline Two")
@@ -248,6 +311,17 @@ def check(browser, url, guest):
         }"""), (w,h,page.evaluate("""[...document.querySelectorAll('main,.side')].map(p=>p.getBoundingClientRect().toJSON())"""))
         if w in (375,900,1440) and os.environ.get("NIGHTWAVE_REVIEW") and not guest:
             page.screenshot(path=os.path.join(os.environ["NIGHTWAVE_REVIEW"],f"startup-{w}.png"),full_page=True)
+    assert not any('lyrics=' in q for q in queries)
+    page.locator("#openLyrics").tap()
+    page.locator("#lyrics:modal #lyricLines", has_text="Neon on the water").wait_for(timeout=4500)
+    assert page.locator("#lyricsTrack").inner_text()=="Phosphor / Échos"
+    assert "<b>" not in page.locator("#lyricLines").inner_text()
+    assert page.locator("#lyricLines .bold").inner_text()=="at night"
+    assert int(page.locator("#lyricLines .bold").evaluate("el=>getComputedStyle(el).fontWeight"))>=600
+    assert page.locator("#lyricLines").evaluate("e=>e.scrollHeight>e.clientHeight")
+    if os.environ.get("NIGHTWAVE_REVIEW") and not guest:
+        page.screenshot(path=os.path.join(os.environ["NIGHTWAVE_REVIEW"],"phone-lyrics.png"))
+    page.locator("#closeLyrics").tap()
     page.locator("#closeChat").tap()
     page.locator("#closePlaylist").tap()
     page.locator("#composerHome #note").wait_for()
@@ -276,6 +350,19 @@ def check(browser, url, guest):
             page.locator("#keepMusic:enabled").wait_for(timeout=3500)
             duration, low, high = (page.locator("#"+key) for key in ("seconds","minTrack","maxTrack"))
             if music == "0":
+                live=page.locator("#liveSet")
+                assert live.is_visible() and not live.is_checked()
+                preset=page.locator("#setPreset")
+                assert preset.input_value()=="Auto" and preset.is_visible()
+                preset.select_option("Drum & Bass")
+                live.check()
+                assert preset.input_value()=="Drum & Bass"
+                assert duration.is_disabled() and not low.is_visible()
+                if os.environ.get("NIGHTWAVE_REVIEW"):
+                    page.screenshot(path=os.path.join(os.environ["NIGHTWAVE_REVIEW"],"live-set.png"))
+                live.uncheck()
+                assert preset.input_value()=="Drum & Bass"
+                assert duration.is_enabled()
                 assert not low.is_visible() and not high.is_visible()
                 duration.select_option("0")
                 assert low.is_visible() and high.is_visible()
@@ -300,6 +387,8 @@ def check(browser, url, guest):
                 assert (low.input_value(),high.input_value()) == ("180","300")
                 low.select_option("60")
                 high.select_option("600")
+            if music!="0":
+                assert page.locator("#setPreset").input_value()=="Drum & Bass"
             assert page.locator("#keepMusic option").all_text_contents() == ["None","Last 100","All"]
             assert page.locator("#keepNarrator option").all_text_contents() == ["None","Last 10","All"]
             page.locator("#keepMusic").select_option(music)
@@ -436,6 +525,20 @@ def check(browser, url, guest):
         assert abs(bounds["height"] - 560) < 1, (bounds, popup.evaluate("[innerHeight, innerWidth]"))
         return popup
 
+    page.locator("#openLyrics").tap()
+    page.locator("#lyricLines",has_text="夜の街").wait_for(timeout=4500)
+    for width in [768, 1024, 1092, 1350, 1440]:
+        page.set_viewport_size({"width": width, "height": 900})
+        assert page.evaluate("""() => {
+            const boxes = [...document.querySelectorAll('main,.side[open]')].map(s=>s.getBoundingClientRect());
+            return boxes.length===4 && boxes.every((a,i)=>a.width>250 && a.height>160 && a.left>=-1 && a.right<=innerWidth+1 &&
+                boxes.every((b,j)=>i===j || a.right<=b.left || b.right<=a.left || a.bottom<=b.top || b.bottom<=a.top));
+        }"""),width
+    if evidence and not guest: page.screenshot(path=os.path.join(evidence,"web-lyrics.png"))
+    words = detach("lyrics")
+    assert "Neon on the water" in words.locator("#lyricLines").inner_text()
+    words.locator("#lyrics .detach").click()
+    page.locator("#closeLyrics").tap()
     floating = detach("chat")
     tracks = detach("playlist")
     assert floating.locator("#note").input_value() == "Keep my draft"
@@ -485,6 +588,87 @@ def check(browser, url, guest):
     page.locator("#toggle").tap()
     page.close()
     print("PASS responsive panels, drag, pop-outs, drafts and MP3 downloads during playback,", "guest" if guest else "owner")
+
+
+def set_mode(browser, urls):
+    owner,guest = [browser.new_page(viewport={"width":375,"height":800},is_mobile=True,has_touch=True) for _ in urls]
+    owner.add_init_script("""{
+        const media=navigator.mediaSession;
+        const register=media.setActionHandler.bind(media);
+        media.setActionHandler=(kind,callback)=>{
+            if (kind==='nexttrack') window.hasNext=!!callback;
+            register(kind,callback);
+        };
+    }""")
+    try:
+        for view,url in zip((owner,guest),urls):
+            view.goto(url)
+            view.locator("#download:enabled").wait_for(timeout=6000)
+        assert guest.locator("#setMode").is_disabled()
+        guest.locator("#note").fill("Mara, start the set!")
+        guest.locator("#submitNote").tap()
+        guest.locator("#inbox",has_text="No credits spent").wait_for(timeout=4500)
+        assert guest.locator("#setMode").get_attribute("aria-pressed")=="false"
+        owner.locator("#toggle").tap()
+        until(owner,"window.hasNext && !byId('nextSong').disabled",12000)
+        owner.locator("#note").fill("Mara, can you start the set?")
+        owner.locator("#submitNote").tap()
+        owner.locator("#setMode[aria-pressed=true]:enabled").wait_for(timeout=5000)
+        guest.locator("#setMode[aria-pressed=true]:disabled").wait_for(timeout=5000)
+        assert owner.locator("#nextSong").is_disabled()
+        assert not owner.evaluate("window.hasNext")
+        assert "live set" in owner.locator("#nextSong").get_attribute("title").lower()
+        owner.locator("#setMode").tap()
+        guest.locator("#setMode[aria-pressed=false]:disabled").wait_for(timeout=5000)
+        assert owner.locator("#setMode").get_attribute("aria-pressed")=="false"
+        until(owner,"window.hasNext && !byId('nextSong').disabled")
+        print("PASS private Next button and Media Session action disabled for a set and restored for radio")
+        print("PASS owner can direct the host or tap the button, guest chat never spends, mode is shared")
+        guest.locator("#listenerName").fill("Sunset")
+        guest.locator('#listenerName[data-claimed="Sunset"]').wait_for(timeout=7000)
+        guest.locator("#toggle").tap()
+        until(guest, "earning()",16000)
+        owner.locator("button#listeners").tap()
+        grant=owner.get_by_role("button",name="Give Sunset 10 credits")
+        for _ in range(10):
+            grant.tap(timeout=4500)
+            until(owner,"!document.querySelector('#listenerNames button:disabled')")
+        until(guest,"state.credits.balance>=100 && !setButton.disabled")
+        before=guest.evaluate("state.credits.balance")
+        # Open against a simulated in-progress set. The real server is on
+        # radio and must reject this stale successor without spending money.
+        guest.evaluate("Object.assign(state,{liveSet:true,canBookSet:true}); setControl(); setButton.click();")
+        guest.locator("#endCurrentSet").wait_for(timeout=3000)
+        until(guest,"document.querySelectorAll('#setGenreList option').length>2000")
+        guest.locator("#setGenre").fill("Neurofunk")
+        guest.locator("#setWish").fill("A storm over the ocean with rolling bass")
+        guest.locator("#tempoInput").fill("172")
+        assert guest.locator("#tempoDialog").evaluate("e=>e.scrollWidth<=e.clientWidth+1 && e.getBoundingClientRect().bottom<=innerHeight")
+        if os.environ.get("NIGHTWAVE_SET_PREVIEW"):
+            guest.screenshot(path=os.environ["NIGHTWAVE_SET_PREVIEW"])
+        guest.locator("#tempoApply").tap()
+        guest.locator("#tempoError",has_text="No credits spent").wait_for(timeout=6000)
+        assert guest.locator("#setWish").input_value().startswith("A storm")
+        guest.locator("#tempoCancel").tap()
+        until(guest,"!state.liveSet && !setButton.disabled")
+        guest.locator("#setMode").tap()
+        assert not guest.locator("#endCurrentSet").is_visible()
+        guest.locator("#setGenre").fill("MadeupGenre")
+        guest.locator("#tempoApply").tap()
+        guest.locator("#tempoError",has_text="listed genre").wait_for(timeout=4000)
+        guest.locator("#setGenre").fill("Neurofunk")
+        guest.locator("#tempoInput").fill("172")
+        with guest.expect_request("**/set") as submit:
+            guest.locator("#tempoApply").tap()
+        assert submit.value.post_data_json==dict(enabled=True,bpm=172,genre="Neurofunk",
+            text="A storm over the ocean with rolling bass",follow=False)
+        until(guest,"state.setQueued && state.targetBpm===172 && setButton.disabled && !tempoDialog.open")
+        assert guest.evaluate("state.credits.balance")==before-100
+        guest.locator("#toggle").tap()
+        print("PASS funded guest booking, mobile form, stale order, catalogue, opener text and one payment")
+    finally:
+        owner.close()
+        guest.close()
 
 
 def unique_names(browser, urls):
@@ -697,6 +881,7 @@ if __name__ == "__main__":
                 active_roster(chrome,urls)
                 owner_shortlist(chrome, urls)
                 guest_kick(chrome, urls[1])
+                set_mode(chrome,urls)
                 chrome.close()
         finally:
             if server.poll() is None:

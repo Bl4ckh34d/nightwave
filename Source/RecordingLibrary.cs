@@ -10,7 +10,7 @@ internal sealed class RecordingLibrary
     static readonly Regex Filename = new(
         @"^(?<time>[0-9]{8}-[0-9]{6}-[0-9]{3}) - (?<title>.{1,72}) - (?<seed>-?[0-9]{1,10})\.(?:mp3|wav)$",
         RegexOptions.CultureInvariant);
-    internal sealed record Entry(string Path, long Size, long Stamp, PlaylistRow? Row,bool? Vocals=null)
+    internal sealed record Entry(string Path, long Size, long Stamp, PlaylistRow? Row,bool? Vocals=null,string? Lyrics=null)
     {
         internal bool Legacy => Path.EndsWith(".wav",StringComparison.OrdinalIgnoreCase);
         internal bool Voice => Row == null;
@@ -48,14 +48,15 @@ internal sealed class RecordingLibrary
             return null;
         var file = new FileInfo(path);
         if (!file.Exists || (file.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0 ||
-            file.Length < 46 || file.Length > 180_000_000) return null;
+            file.Length < 46 || file.Length > 180_000_000 && !path.EndsWith(".mp3",StringComparison.OrdinalIgnoreCase)) return null;
         using var input = file.OpenRead();
         if (path.EndsWith(".mp3",StringComparison.OrdinalIgnoreCase))
         {
-            if (file.Length > 26_000_000 || Mp3Recording.Inspect(input,voice) is not { } info) return null;
+            if (Mp3Recording.Inspect(input,voice) is not { } info ||
+                info.Genre!="Live Set" && file.Length > 26_000_000) return null;
             PlaylistRow? saved = voice ? null : new("Saved songs",info.Title,info.Genre,info.Bpm,
-                info.Samples / Song.Hz,id ?? Guid.NewGuid(),"Ready",info.Prompt);
-            return new(path,file.Length,file.LastWriteTimeUtc.Ticks,saved,info.Vocals);
+                checked((int)(info.Samples / Song.Hz)),id ?? Guid.NewGuid(),"Ready",info.Prompt);
+            return new(path,file.Length,file.LastWriteTimeUtc.Ticks,saved,info.Vocals,info.Lyrics);
         }
         // Original PCM recordings, with or without the 1.11 nwpl metadata chunk.
         using var reader = new BinaryReader(input);

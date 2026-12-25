@@ -169,8 +169,7 @@ class NightwaveVisuals {
         this.time+=dt;
         this.draw();
     }
-    // Freeze just one outgoing frame. A CSS fade avoids drawing two
-    // expensive scenes simultaneously during a change.
+    // Canvas fallback only. WebGL transforms two live scenes in its compositor.
     dissolve() {
         if (!this.playing || this.visible===undefined) return;
         const old=this.surface;
@@ -182,24 +181,27 @@ class NightwaveVisuals {
         (this.gpu?.surface || this.canvas).after(mix);
         this.fade?.remove();
         this.fade=mix;
-        const anim=mix.animate([{opacity:1},{opacity:0}],{duration:520,easing:'ease-out',fill:'forwards'});
+        const anim=mix.animate([{opacity:1,transform:'scale(1) rotate(0deg)'},
+            {opacity:.78,transform:'scale(1.24) rotate(4deg)',offset:.42},
+            {opacity:0,transform:'scale(1.8) rotate(9deg)'}],
+            {duration:120000/Math.min(180,Math.max(75,this.tempo||120)),easing:'ease-in-out',fill:'forwards'});
         anim.onfinish=()=>{mix.remove();if(this.fade===mix)this.fade=null;};
     }
     draw() {
         const c=this.ctx, canvas=this.canvas, width=canvas.clientWidth, height=canvas.clientHeight;
         if (!width || !height) return;
         const gpu=this.getGPU(), now=this.last||0;
-        if (this.visible!==this.scene) {
-            // A composited WebGL drawing buffer may already be discarded.
-            // Reuse the last presented texture for the outgoing still.
-            if (this.surface!==canvas) gpu.showLast();
-            this.dissolve();
-            this.visible=this.scene;
-        }
-        if (gpu?.render(this.scene,this,width,height,now,!this.playing)) {
+        const change=this.visible!==undefined && this.visible!==this.scene;
+        if (gpu?.render(this.scene,this,width,height,now,!this.playing,change)) {
+            this.visible=gpu.lastId;
             this.fresh=false;
             return;
         }
+        if(change) {
+            if(this.surface!==canvas) gpu.showLast();
+            this.dissolve();
+        }
+        this.visible=this.scene;
         this.gpu?.hide();
         const ratio=this.pixelScale(width,height);
         const W=Math.max(1,Math.round(width*ratio)), H=Math.max(1,Math.round(height*ratio));

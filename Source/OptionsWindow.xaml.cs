@@ -35,6 +35,10 @@ public partial class OptionsWindow : Window
         BuildLengthRange(current.RandomRange);
         (current.Seconds switch { 0 => RandomLength, 120 => Short, 210 => Long, 270 => Extended, _ => Normal }).IsChecked = true;
         (current.Mixed ? Mixed : Instrumental).IsChecked = true;
+        SetPreset.ItemsSource=SetStyles.Choices(current.SetPreset);
+        SetPreset.SelectedItem=current.SetPreset;
+        LiveSet.IsChecked=current.LiveSet;
+        ShowProgram();
         BuildPresets(current.Visual);
         Shuffle.IsChecked = current.VisualSeconds != 0;
         BySong.IsChecked = current.VisualSeconds == VisualOptions.PerSong;
@@ -69,6 +73,20 @@ public partial class OptionsWindow : Window
             Presets.Children.Add(option);
         }
     }
+    void LiveSetChanged(object sender,RoutedEventArgs e) => ShowProgram();
+    void SetPresetChanged(object sender,SelectionChangedEventArgs e)
+    {
+        if(SetHint!=null && SetPreset.SelectedItem is string name) SetHint.Text=SetStyles.Hint(name);
+    }
+    void ShowProgram()
+    {
+        bool set=LiveSet.IsChecked==true;
+        TrackLength.Visibility=set?Visibility.Collapsed:Visibility.Visible;
+        if(set) LengthRange.Visibility=Visibility.Collapsed;
+        else LengthRange.SetBinding(VisibilityProperty,new System.Windows.Data.Binding("IsChecked")
+            { Source=RandomLength, Converter=new BooleanToVisibilityConverter() });
+    }
+
     void BuildLengthRange(SongRange range)
     {
         foreach (var slider in new[] { MinTrack, MaxTrack })
@@ -297,6 +315,9 @@ public partial class OptionsWindow : Window
         var result = Result with
         {
             Genres = Pool,
+            LiveSet = LiveSet.IsChecked == true,
+            SessionBpm = Result.LiveSet && LiveSet.IsChecked == true ? Result.SessionBpm : 0,
+            SetPreset = SetPreset.SelectedItem as string ?? SetStyles.Auto,
             Mixed = Mixed.IsChecked == true,
             Visual = Presets.Children.OfType<RadioButton>().TakeWhile(r => r.IsChecked != true).Count(),
             VisualSeconds = Shuffle.IsChecked != true ? 0 : BySong.IsChecked == true ? VisualOptions.PerSong : VisualOptions.Intervals[rate],

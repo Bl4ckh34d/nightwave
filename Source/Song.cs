@@ -6,8 +6,11 @@ namespace Nightwave;
 internal sealed class Song
 {
     public const int Hz = 48000;
+    internal LiveDeck? Deck { get; init; }
     public readonly Tune Track;
     public readonly TrackFile Download;
+    internal volatile SetBlend? Repeat;
+    internal readonly PhraseMap Phrases;
     internal StudioChat.Post? ChatPost { get; set; }
     internal int Scene { get; set; }
     public readonly float[] Pcm;
@@ -15,10 +18,30 @@ internal sealed class Song
     public int Frames => Pcm.Length / 2;
     public double Length => Frames / (double)Hz;
 
-    internal Song(Tune tune, float[] pcm, string file, Guid? restoreId = null)
+    internal Song(Tune tune, float[] pcm, string file, Guid? restoreId = null, bool live = false)
     {
-        Track = tune; Pcm = pcm; FileName = file;
-        Download = new(tune, (int)Length, restoreId);
+        Track = tune.Lyrics == null ? tune : tune with { Lyrics=null }; Pcm = pcm; FileName = file;
+        Download = new(tune, (int)Length, restoreId) { Live = live };
+        Phrases=new PhraseMap(Frames,live);
+        if(!live && Frames>=20*Hz)
+        {
+            Phrases.Scan(pcm,Frames);
+            Download.MeasuredBpm=Tempo.Measure(pcm,Frames,tune.Bpm);
+            Repeat=PhraseLoop.Find(this,Frames);
+        }
+    }
+
+    // A finished set section can air between two separate sets. It uses
+    // the same immutable samples and analysis, with ordinary radio flags.
+    internal Song(Song section,int frames)
+    {
+        Track=section.Track;
+        FileName=section.FileName;
+        Pcm=frames==section.Frames ? section.Pcm : section.Pcm[..(2*frames)];
+        Download=new(Track with {Lyrics=section.Download.Lyrics},(int)Length,section.Download.Id)
+            {MeasuredBpm=section.Download.MeasuredBpm};
+        Phrases=section.Phrases;
+        Repeat=section.Repeat;
     }
 
     static int Sample24(byte[] bytes, int p) =>

@@ -5,6 +5,7 @@ namespace Nightwave;
 internal record Announcement(int From, int To, string Host, float[] Data, bool ExplicitBanter = true, string? Script = null, long ChatThrough = 0)
 {
     public const int MaxSeconds = 60, MaxCommentSeconds = 12;
+    internal bool Hype { get; init; }
     internal StudioChat.Post? Transition { get; init; }
     internal (long Id,string Text)? RoomAnswer { get; init; }
     internal string? RequestReply { get; init; }
@@ -12,7 +13,7 @@ internal record Announcement(int From, int To, string Host, float[] Data, bool E
 internal record View(Song? Now, Song? Next, int Frame, bool Paused, bool Mixing, bool Waiting, bool Skip, string? Speaking, bool HasBreak,
     StudioMessage? Comment = null);
 internal record PhoneBlock(byte[] Audio, Tune Track, int Frame, int Duration, string? Speaker, int Scene, TrackFile Download, StudioChat.Post? ChatPost);
-internal readonly record struct ProgramQueue(Song? Now, Song? Next, Song? Second, bool HasBreak, bool HasSecondBreak)
+internal readonly record struct ProgramQueue(Song? Now, Song? Next, Song? Second, bool HasBreak, bool HasSecondBreak, GuestSet? Guest=null)
 {
     public int Count => Second != null ? 2 : Next != null ? 1 : 0;
     public Song? Tail => Second ?? Next ?? Now;
@@ -44,14 +45,14 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
     int heldBytes;
     bool keepHistory;
     Action<byte[]>? listeners;
-    readonly Dictionary<Action<byte[]>,string> sessions=new();
+    readonly Dictionary<Action<byte[]>,(string Lease,Guid Guest)> sessions=new();
 
-    internal void Connect(string tab,Action<byte[]> offer)
+    internal void Connect(string tab,Action<byte[]> offer,Guid guest=default)
     {
         lock (gate)
         {
             PhoneMix+=offer;
-            sessions[offer]=tab.Length>0 ? tab : Guid.NewGuid().ToString("N");
+            sessions[offer]=(tab.Length>0 ? tab : Guid.NewGuid().ToString("N"),guest);
         }
     }
     internal void Disconnect(Action<byte[]> offer)
@@ -62,18 +63,41 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
             sessions.Remove(offer);
         }
     }
-    internal string[] AudienceSessions(bool running)
+    // Count the station owner once across the desktop and the private
+    // endpoint. Concurrent audio requests still receive separate audio,
+    // but a guest browser gets a single row through reconnects and tabs.
+    internal string[] AudienceSessions(bool running,ListenerNames? names=null)
     {
+        List<string> owner=[];
+        List<(string Lease,Guid Guest)> guests=[];
         lock (gate)
         {
             if (!running || held) return [];
-            List<string> live=[];
-            if (!paused && target>0) live.Add(StudioChat.Desktop);
+            if (!paused && target>0) owner.Add(StudioChat.Desktop);
             if (listeners!=null)
                 foreach (Action<byte[]> sink in listeners.GetInvocationList())
-                    live.Add(sessions.GetValueOrDefault(sink,""));
-            return live.ToArray();
+                {
+                    if(!sessions.TryGetValue(sink,out var item)) item=("",Guid.Empty);
+                    if(ListenerNames.OwnerSession(item.Lease)) owner.Add(item.Lease);
+                    else guests.Add(item);
+                }
         }
+        // Resolve display preferences outside the audio lock.
+        List<string> result=[];
+        if(owner.Count>0) result.Add(names?.NamedSession(owner)??owner[0]);
+        // Guest identity never leaves the process. A cookie-less client
+        // can only be grouped by an actual session, never by name or IP.
+        foreach(var group in guests.GroupBy(s=>(s.Guest,Tab:s.Guest==Guid.Empty?s.Lease:"")))
+        {
+            if(group.Key.Guest==Guid.Empty && group.Key.Tab=="")
+            {
+                foreach(var item in group) result.Add(item.Lease);
+                continue;
+            }
+            var tabs=group.Select(s=>s.Lease).Distinct().ToList();
+            result.Add(tabs.Count>1 ? names?.NamedSession(tabs)??tabs[0] : tabs[0]);
+        }
+        return result.ToArray();
     }
     public event Action<byte[]> PhoneMix
     {
@@ -90,12 +114,7 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
     }
     public bool PhoneListening { get { lock (gate) return listeners != null; } }
     public bool StreamingMusic { get { lock (gate) return listeners != null && !held && now != null; } }
-    // Count actual MP3 subscriptions rather than HTTP polls, chat or pop-out windows.
-    public int Audience(bool running)
-    {
-        lock (gate)
-            return !running || held ? 0 : (listeners?.GetInvocationList().Length ?? 0) + (!paused && target > 0 ? 1 : 0);
-    }
+    public int Audience(bool running) => AudienceSessions(running).Length;
     TaskCompletionSource? audience;
     bool held;
     public bool StationPaused { get { lock (gate) return held; } }
@@ -195,7 +214,7 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
     bool narrator = true, explicitBanter = true;
     public ProgramQueue Production
     {
-        get { lock (gate) return new(now, next, second, pending != null, secondVoice != null); }
+        get { lock (gate) return new(now, next, second, pending != null, secondVoice != null,guestSet); }
     }
     int frame, lastFrame, fadeLength, elapsed, bridge, speechEnd, intro;
     bool paused, skip, waiting;
@@ -229,34 +248,43 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
     {
         lock (gate) { paused = value; SignalAudience(); }
     }
-    public void Skip(bool resumeDesktop = true)
+    // The switch arms before the first set piece and turns off before the
+    // last piece finishes. Neither edge should admit a manual transition.
+    bool RadioSkipReady => !setMode && now is {Deck:null} && retiring==null && !skip;
+
+    internal bool CanSkip(bool phone=false)
     {
-        lock (gate)
+        lock(gate) return RadioSkipReady &&
+            (!phone || !history.TryPeek(out var heard) || !heard.Download.Live);
+    }
+
+    public bool Skip(bool resumeDesktop=true)
+    {
+        lock(gate)
         {
-            if (now != null && retiring == null)
-            {
-                skip = true;
-                EndComment();
-                if (resumeDesktop && !PhoneListening) Pause(false);
-            }
+            if(!CanSkip(phone:!resumeDesktop)) return false;
+            skip=true;
+            EndComment();
+            if(resumeDesktop && !PhoneListening) Pause(false);
+            return true;
         }
     }
 
-    // The phone can still be hearing the previous track. A guest must
-    // authorize the exact live deck, with its successor already available.
+    // Paid radio skips require an immediate handoff on the exact song the
+    // caller is hearing. Recheck under the audio lock before any charge.
     internal bool CanGuestSkip(Guid track)
     {
-        lock (gate) return !held && listeners != null && now?.Download.Id == track &&
-            (!history.TryPeek(out var heard) || heard.Download.Id == track) &&
-            next != null && retiring == null && !skip && comment == null;
+        lock(gate) return RadioSkipReady && !held && listeners!=null && now!.Download.Id==track &&
+            (!history.TryPeek(out var heard) || !heard.Download.Live && heard.Download.Id==track) &&
+            next!=null && comment==null;
     }
 
     internal bool TryGuestSkip(Guid track)
     {
-        lock (gate)
+        lock(gate)
         {
-            if (!CanGuestSkip(track)) return false;
-            skip = true;
+            if(!CanGuestSkip(track)) return false;
+            skip=true;
             Advance();
             return true;
         }
@@ -272,8 +300,9 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
     {
         lock (gate)
         {
-            if (now == null || retiring != null || !double.IsFinite(portion)) return;
+            if (now == null || now.Deck!=null || retiring != null || !double.IsFinite(portion)) return;
             EndComment();
+            ForgetPlan();
             frame = (int)(Math.Clamp(portion, 0, 1) * (now.Frames - Hz));
             ForgetHistory();
             waiting = skip = false;
@@ -285,18 +314,23 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
         if (audio != null) Array.Clear(audio.Data);
         audio = null;
     }
-    public void Apply(Settings s)
+    public void Apply(Settings s,Guid visitor=default,GuestSet? order=null)
     {
         lock (gate)
         {
+            keepSets=s.KeepMusic;
+            if(!keepSets && tape!=null) { tape.Finish(cancel:true); tape=null; }
+            SwitchProgram(s.LiveSet,visitor,order);
             Volume(s.Volume);
             narrator = s.Narrator;
+            currentHost=s.Host;
             explicitBanter = s.ExplicitBanter;
             keepHistory = s.PhoneEnabled;
             if (!keepHistory) ForgetHistory();
             WakeProducer();
-            bool Excluded(Song? song) => song != null && song.Track.Listener?.Music != true &&
+            bool Excluded(Song? song) => !SetQueued && song != null && song.Deck==null && song.Track.Listener?.Music != true &&
                 !s.Genres.Contains(song.Track.Genre);
+            if(!keepSets || Excluded(standby) || !s.Mixed && standby?.Track.Vocals==true) standby=null;
             if (Excluded(second))
             {
                 timeline++;
@@ -330,15 +364,24 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
         {
             EndComment();
             commented = false;
+            EndSet();
             now = next = retiring = second = null;
             songPost = null;
+            guestSet=null;
+            parked=parkedSecond=null;
+            Release(ref parkedVoice);
             recent.Clear();
             Release(ref secondVoice);
             audience?.TrySetCanceled();
             audience = null;
             Release(ref live);
             Release(ref pending);
-            frame = lastFrame = elapsed = fadeLength = 0;
+            frame = lastFrame = elapsed = fadeLength = repeated = sectionStart = 0;
+            finishedDeck=returnParent=Guid.Empty;
+            holdPosition=-1;
+            standby=null;
+            ForgetPlan(); onAirBlend=null; mixLevel=null; LastMove=null;
+            settleFrames=0;
             held = paused = waiting = skip = false;
             lastSkip=refillUntil=0;
             Array.Clear(tap);
@@ -356,10 +399,19 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
         lock (gate)
         {
             var queue = Production;
-            if (queue.Second != null || queue.Tail != after) return false;
+            if (queue.Second != null || !AcceptsAfter(after)) return false;
+            if(song.Deck!=null && (!setMode || song.Track.GuestSetId!=(guestSet?.Id??Guid.Empty))) return false;
+            if(guestSet is {Opening:not null} request)
+            {
+                if(!IsOpener(song) || parked!=null && !request.Direct) return false;
+                guestSet=request with {Opening=null};
+            }
+            else if(IsOpener(song)) return false;
+            standby=null;
+            returnParent=Guid.Empty;
             if (now == null)
             {
-                now = song; now.Scene = NextScene(); intro = 1200; frame = 0;
+                now = song; now.Scene = NextScene(); intro = 1200; frame = sectionStart = song.Deck?.Cue??0;
                 BroadcastPost(null);
             }
             else if (queue.Next != null) second = song;
@@ -380,6 +432,13 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
         lock (gate)
         {
             var pair = Production;
+            if ((pair.Now?.Deck!=null && pair.Now.Track.Seed==speech.From) ||
+                (pair.Next?.Deck!=null && (pair.Next.Track.Seed==speech.To || pair.Next.Track.Seed==speech.From)) ||
+                (pair.Second?.Deck!=null && pair.Second.Track.Seed==speech.To))
+            {
+                Array.Clear(speech.Data);
+                return false;
+            }
             if (narrator && (explicitBanter || !speech.ExplicitBanter) &&
                 pair.Now?.Track.Seed == speech.From && pair.Next?.Track.Seed == speech.To)
             {
@@ -405,6 +464,13 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
     {
         lock (gate)
         {
+            if(track.Deck!=null)
+            {
+                int played=frame-sectionStart+repeated;
+                return setMode && Listening && narrator && now==track && !commented && !waiting && !skip &&
+                    retiring==null && comment==null && played>=24*Hz && played<65*Hz &&
+                    LeadSeconds>=reserveSeconds+16 ? timeline : null;
+            }
             if (!Listening || !narrator || now != track || next == null || retiring != null ||
                 comment!=null || (commented && frame-lastCommentFrame<75*Hz) || skip || waiting || frame < 22 * Hz) return null;
             int introSpan = AlignedSpan(track, pending == null ? 6 * Hz : pending.Data.Length + 2 * Hz);
@@ -417,12 +483,22 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
     {
         lock (gate)
         {
-            if (!Listening || !narrator || now != track || next == null || second == null || skip ||
+            if (!Listening || !narrator || now != track || (track.Deck==null ? next == null || second == null : LeadSeconds<64 && next==null) || skip ||
                 waiting || retiring != null || comment != null) return false;
             int introSpan = AlignedSpan(track, pending == null ? 6 * Hz : pending.Data.Length + 2 * Hz);
             return track.Frames - frame - introSpan > 12 * Hz;
         }
     }
+    // Reactions can run on CPU while ACE fills the second slot. They do
+    // not reserve a spoken break, block generation or advance the text cursor.
+    internal bool CanReact(Song track)
+    {
+        lock(gate)
+            return Listening && narrator && now==track && !waiting && !skip && retiring==null && comment==null &&
+                (next!=null || track.Deck!=null && LeadSeconds>=64) &&
+                Math.Min(track.Deck?.Available??track.Frames,track.Frames)-frame>20*Hz;
+    }
+
     public bool Comment(Song track, long window, Announcement line, StudioChat.Post? post)
     {
         lock (gate)
@@ -431,6 +507,8 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
                 line.To != line.From || line.Data.Length is < 1 or > Announcement.MaxCommentSeconds * Hz ||
                 line.ExplicitBanter != explicitBanter) return false;
             if (string.IsNullOrWhiteSpace(line.Script)) return false;
+            if (track.Deck!=null && (!line.Hype || post!=null || line.Data.Length>3*Hz ||
+                line.Script.Split(' ',StringSplitOptions.RemoveEmptyEntries).Length>5)) return false;
             comment = line;
             if (post!=null) commentPost = post.StartComment(track.Track.Title, line);
             else
@@ -453,6 +531,13 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
     }
     void MixComment(ref float left, ref float right, float[] samples)
     {
+        if (comment?.Hype==true)
+        {
+            float shout=samples[commentFrame++];
+            left+=shout; right+=shout;
+            if(commentFrame>=samples.Length) EndComment();
+            return;
+        }
         const int attack = Hz / 2, release = Hz;
         int index = commentFrame++ - attack;
         float amount = index < 0 ? (index + attack) / (float)attack :
@@ -485,17 +570,39 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
         if (!keepHistory) post.Heard();
     }
 
+    MixLevel? mixLevel;
     void StartFade(bool loop, int wanted)
     {
         EndComment();
+        var plan=loop ? now?.Repeat : Pick(skip || next?.Track.Listener?.Music==true);
+        onAirBlend=plan?.From==frame ? plan : null;
+        mixLevel=onAirBlend?.Level;
+        ForgetPlan();
+        LastMove=onAirBlend?.Kind;
         retiring = now!;
         lastFrame = frame;
         elapsed = 0;
+        settleFrames=0;
+        BlendBeats=0;
         if (loop)
         {
-            // Crossfade to an earlier passage if generation is running late.
-            frame = Math.Max(0, retiring.Frames - AlignedSpan(retiring, 35 * Hz));
-            fadeLength = retiring.Frames - lastFrame;
+            if(onAirBlend is { Kind:Move.Repeat } repeat)
+            {
+                frame=repeat.Entry;
+                fadeLength=repeat.Audio.Length/2;
+                if(retiring.Deck!=null) repeated=Math.Min(150*Hz,repeated+lastFrame-frame);
+            }
+            else if(retiring.Deck is { } deck)
+            {
+                frame = Math.Max(deck.Cue,lastFrame-deck.Phrase(lastFrame-deck.Cue>=deck.Phrase(2)?2:1));
+                repeated=Math.Min(150*Hz,repeated+lastFrame-frame);
+                fadeLength=Math.Max(1,Math.Min(deck.Available-lastFrame,Hz/32));
+            }
+            else
+            {
+                frame = Math.Max(0, retiring.Frames - AlignedSpan(retiring, 35 * Hz));
+                fadeLength = Math.Max(1,Math.Min(Hz/32,retiring.Frames-lastFrame));
+            }
             waiting = true;
         }
         else
@@ -506,13 +613,19 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
                 if (second==null || lastSkip>0 && at-lastSkip<=180000) refillUntil=at+180000;
                 lastSkip=at;
             }
+            endingSet=null;
+            EndComment();
             recent.Insert(0, retiring.Download);
             TrimRecent();
             commented = false;
             now = next!;
             now.Scene = NextScene();
             next = null;
-            frame = 0;
+            repeated=0;
+            var entry=now.Deck?.MixIn ?? default;
+            frame = sectionStart = now.Deck!=null && (!IsOpener(now) || guestSet?.Direct==true)
+                ? onAirBlend?.Entry??entry.Frame : now.Deck?.Cue??0;
+            if(now.Deck!=null || retiring.Deck!=null) Release(ref pending);
             if (!narrator || (!explicitBanter && pending?.ExplicitBanter == true)) Release(ref pending);
             live = pending;
             BroadcastPost(live);
@@ -521,17 +634,70 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
             pending = secondVoice;
             second = null;
             secondVoice = null;
+            RestoreRadio();
             WakeProducer();
-            fadeLength = Math.Max(1, Math.Min(retiring.Frames - lastFrame,
+            if(IsOpener(now) && (guestSet?.Direct!=true || retiring.Deck==null))
+            {
+                fadeLength=1;
+                intro=1200;
+                lastFrame=retiring.Frames;
+            }
+            else if(onAirBlend is { } mix)
+            {
+                fadeLength=mix.Audio.Length/2;
+                BlendBeats=mix.Beats;
+                entryGain=mix.Gain;
+                settleFrames=mix.Recovery;
+            }
+            else if (retiring.Deck is { } outgoing)
+            {
+                if(now.Deck!=null)
+                {
+                    // A late decoder left no time for an audition. Keep
+                    // both sources at their native pitch.
+                    fadeLength=Math.Max(1,Math.Min(outgoing.Available-lastFrame,Hz/12));
+                    settleFrames=EntryLevel.End(fadeLength,entry.Period);
+                    entryGain=LiveDeck.Match(outgoing,now.Deck,(lastFrame,outgoing.Phrase(1)/32d),
+                        (frame,entry.Period),frame,settleFrames,now.Deck.Available);
+                    LastMove=Move.Cut;
+                }
+                else if(now.Deck==null && !skip)
+                {
+                    // A finished set has a clean endpoint. Keep the next
+                    // regular recording completely out of its download.
+                    bool holding=holdPosition>=0;
+                    fadeLength=holding ? Hz/60 : 1;
+                    intro=holding ? 0 : 1200;
+                    lastFrame=retiring.Frames;
+                }
+                else fadeLength=Math.Max(1,Math.Min(outgoing.Available-lastFrame,Hz));
+            }
+            else if(now.Deck!=null)
+            {
+                fadeLength=Math.Max(1,Math.Min(Hz/20,retiring.Frames-lastFrame));
+                LastMove=Move.Cut;
+            }
+            else fadeLength = Math.Max(1, Math.Min(retiring.Frames - lastFrame,
                 skip && live == null ? 2 * Hz : wanted));
-            Played.Enqueue((retiring.Track.Seed,DateTime.UtcNow.AddSeconds((double)fadeLength/Hz+PhoneLeadSeconds).Ticks));
             skip = waiting = false;
         }
         vocalFade = live != null;
         speechEnd = live != null ? live.Data.Length + Hz * 2 : 0;
+        // A prepared mix owns every frame through the native tail. Fit
+        // unprepared fades to the real buffer before computing their curve.
+        if(onAirBlend==null && now!.Deck is { } incoming)
+            fadeLength=Math.Min(fadeLength,Math.Max(1,incoming.Available-frame-2*Hz));
         bridge = Math.Max(fadeLength, speechEnd);
+        if(!loop) Played.Enqueue((retiring.Track.Seed,DateTime.UtcNow.AddSeconds((double)fadeLength/Hz+PhoneLeadSeconds).Ticks));
     }
 
+    // Leave a little reconstruction headroom for the stream and MP3 archive.
+    // This fixed knee does not change when the host talks.
+    static float SetLimit(float x)
+    {
+        float v=Math.Abs(x);
+        return v<.72f ? x : MathF.CopySign(.72f+.145f*MathF.Tanh((v-.72f)/.145f),x);
+    }
     static float Limit(float x)
     {
         float v = Math.Abs(x);
@@ -552,8 +718,14 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
             }
             // Next changes decks at sample zero of this block. Stamp its audio,
             // song and transcript together, even when no later Read follows.
-            if (skip && retiring == null && next != null) Advance();
-            var block = phone == null && !keepHistory ? null : new byte[count * sizeof(float)];
+            if (skip && retiring == null && next != null && now.Deck==null) Advance();
+            BeginSet();
+            CheckDedication();
+            int recordFrom=inside ? 0 : -1;
+            int recordUntil=count;
+            Tune? recorded=now.Deck==null ? null : now.Track;
+            var block = phone == null && !keepHistory && tape==null && !(keepSets && next?.Deck!=null)
+                ? null : new byte[count * sizeof(float)];
             if (keepHistory)
             {
                 history.Enqueue(new(block!, now.Track, frame, (int)now.Length, Speaker, now.Scene, now.Download, commentPost ?? songPost));
@@ -573,20 +745,76 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
             var line = narrator && (explicitBanter || pending?.ExplicitBanter != true) ? pending : null;
             int wanted = AlignedSpan(now, line == null ? 6 * Hz : line.Data.Length + 2 * Hz);
             int loopSpan = AlignedSpan(now, 4 * Hz);
+            int changeAt=ChangeAt(wanted,loopSpan);
             for (int i = offset; i + 1 < end; i += 2)
             {
-                if (retiring == null)
+                if (retiring == null && frame>=changeAt)
                 {
-                    int remain = now.Frames - frame;
-                    if (next != null && (skip || remain <= wanted)) StartFade(false, wanted);
-                    else if (next == null && remain <= loopSpan) StartFade(true, loopSpan);
+                    if(LeavingSet && !skip && now.Deck is { Complete:true } ending)
+                    {
+                        if(!setMode && next==null && standby!=null)
+                        {
+                            returnParent=now.Download.Id;
+                            next=standby;
+                            standby=null;
+                        }
+                        if(next==null || next.Deck!=null && !IsOpener(next))
+                        {
+                            if(finishedDeck!=ending.Song.Download.Id)
+                            {
+                                finishedDeck=ending.Song.Download.Id;
+                                recordUntil=i-offset;
+                                waiting=true;
+                                intro=1200;
+                            }
+                            changeAt=int.MaxValue;
+                        }
+                    }
                 }
-                float left = now!.Pcm[frame * 2], right = now.Pcm[frame * 2 + 1];
-                frame++;
+                if(retiring==null && frame>=changeAt)
+                {
+                    bool loop=next==null || WaitingForRadioCopy || (now.Deck is { } part &&
+                        (comment!=null || SwitchPoint(part,skip || next.Track.Listener?.Music==true)==int.MaxValue));
+                    if(!loop && IsOpener(next) && inside)
+                    {
+                        // A single output block can straddle two recordings.
+                        // Send exactly the old prefix before opening the new one.
+                        int length=i-offset-recordFrom;
+                        if(tape!=null && block!=null && recordFrom>=0 && length>0)
+                            tape.Send(block.AsMemory(recordFrom*4,length*4),recorded);
+                        EndSet();
+                        recordFrom=-1;
+                    }
+                    StartFade(loop, loop?loopSpan:wanted);
+                    if(now.Deck!=null)
+                    {
+                        BeginSet();
+                        recorded=now.Track;
+                        if(recordFrom<0) recordFrom=i-offset;
+                    }
+                }
+                float left,right;
+                if(now!.Deck is { } heldDeck && now.Download.Id==finishedDeck)
+                    HoldSample(heldDeck,out left,out right);
+                else
+                {
+                    left=now.Pcm[frame*2]; right=now.Pcm[frame*2+1];
+                    if(settleFrames>0 && frame-sectionStart<settleFrames)
+                    {
+                        float trim=EntryLevel.At(entryGain,frame-sectionStart,fadeLength,settleFrames);
+                        left*=trim;right*=trim;
+                    }
+                    if(LeavingSet && now.Deck is {Complete:true} closing && closing.MusicalEnd-frame<=Hz/200)
+                    {
+                        float tail=(closing.MusicalEnd-frame-1)/(Hz*.005f);
+                        left*=tail; right*=tail;
+                    }
+                    frame++;
+                }
                 if (retiring != null)
                 {
-                    float t = Math.Min(1, (float)elapsed / fadeLength);
-                    float a = MathF.Cos(t * MathF.PI * .5f);
+                    float t = elapsed>=fadeLength-1 ? 1 : (float)elapsed/(fadeLength-1);
+                    float a = t==1 ? 0 : MathF.Cos(t * MathF.PI * .5f);
                     float b = MathF.Sin(t * MathF.PI * .5f);
                     float duck = 1, voice = 0;
                     if (vocalFade)
@@ -602,28 +830,53 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
                         }
                     }
                     float oldL = 0, oldR = 0;
-                    if (lastFrame < retiring.Frames)
+                    if(onAirBlend is { } mix)
+                    {
+                        left=mix.Audio[elapsed*2];right=mix.Audio[elapsed*2+1];
+                    }
+                    else if(holdPosition>=0 && retiring.Deck is { } backing)
+                        HoldSample(backing,out oldL,out oldR);
+                    else if (lastFrame < retiring.Frames)
                     {
                         oldL = retiring.Pcm[lastFrame * 2];
                         oldR = retiring.Pcm[lastFrame * 2 + 1];
                         lastFrame++;
                     }
-                    left = (oldL * a + left * b) * duck + voice;
-                    right = (oldR * a + right * b) * duck + voice;
+                    if(onAirBlend==null)
+                    {
+                        left = (oldL * a + left * b) * duck + voice;
+                        right = (oldR * a + right * b) * duck + voice;
+                    }
                     if (++elapsed >= bridge)
                     {
+                        if(inside && now.Deck==null) recordUntil=i-offset+(fadeLength==1?0:2);
                         retiring = null;
+                        holdPosition=-1;
+                        onAirBlend=null;
                         Release(ref live);
                         vocalFade = false;
                         wanted = AlignedSpan(now, 6 * Hz);
                         loopSpan = AlignedSpan(now, 4 * Hz);
+                        changeAt=ChangeAt(wanted,loopSpan);
                     }
                 }
-                else if (comment != null) MixComment(ref left, ref right, comment.Data);
+                if(mixLevel is { } ride)
+                {
+                    int at=frame-sectionStart-1;
+                    float trim=ride.At(at);
+                    left*=trim; right*=trim;
+                    if(at>=ride.End) mixLevel=null;
+                }
+                if (comment != null && (retiring==null || comment.Hype)) MixComment(ref left, ref right, comment.Data);
                 gain += (target - gain) * .0025f;
                 float volume = desktop ? gain : 0;
                 float start = intro > 0 ? 1f - intro-- / 1200f : 1f;
-                left = Limit(left) * start; right = Limit(right) * start;
+                if(now.Deck!=null)
+                {
+                    left=SetLimit(left)*start;
+                    right=SetLimit(right)*start;
+                }
+                else { left = Limit(left) * start; right = Limit(right) * start; }
                 if (block != null)
                 {
                     remote[i - offset] = left;
@@ -634,6 +887,9 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
                 buffer[i] = left * volume;
                 buffer[i + 1] = right * volume;
             }
+            if(tape!=null && block!=null && recordFrom>=0)
+                tape.Send(block.AsMemory(recordFrom*4,(recordUntil-recordFrom)*4),recorded);
+            if(inside && (now.Deck==null || finishedDeck==now.Download.Id) && retiring==null) EndSet();
             if (block != null) phone?.Invoke(block);
             return count;
         }

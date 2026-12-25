@@ -14,79 +14,121 @@ public partial class Player
             ArrangePanels(fit: false);
     }
 
-    // Place the parent first, then its child. Recompute from the stored edge on
-    // each resize so switching compact mode or showing a dedication stays flush.
+    // IDs 1..4 match the persisted links and the drag array below.
+    SideWindow[] Panels => [ChatWindow, ListWindow, WordsWindow, Screen];
+    void ValidatePanelLinks()
+    {
+        var panels = Panels;
+        for (int i=1; i<=panels.Length; i++)
+        {
+            int parent=i;
+            for (int steps=0; parent>0; steps++)
+            {
+                if (parent>panels.Length || steps>=panels.Length)
+                {
+                    panels[i-1].Attach(panels[i-1].Home);
+                    break;
+                }
+                parent=panels[parent-1].Link?.Parent(parent) ?? 0;
+            }
+        }
+    }
+
+    // Lay out parent windows before their children. Closing the parent only
+    // suspends a magnetic link until the same panel is shown again.
     internal void ArrangePanels(SideWindow? opening = null, bool fit = true)
     {
         if (positioning || dragging || !IsLoaded || WindowState != WindowState.Normal || closing) return;
-        bool chat = ChatWindow.IsVisible || opening == ChatWindow;
-        bool list = ListWindow.IsVisible || opening == ListWindow;
-        if (!chat && !list) return;
+        var panels = Panels;
+        bool Shown(int i) => i==0 || (!panels[i-1].Fullscreen && (panels[i-1].IsVisible || panels[i-1]==opening));
         positioning = true;
         try
         {
-            var first = chat ? ChatWindow : ListWindow;
-            SideWindow? second = chat && list ? ListWindow : null;
-            if (second != null && first.Link?.Other == true) (first, second) = (second, first);
-            var a = first.Link?.Other == true ? first.Home : first.Link;
-            var b = second?.Link;
-            bool separateChat = ChatWindow.Floating || (list && ChatWindow.Link?.Other == true && ListWindow.Floating);
+            var order = new List<int>();
+            var links = new DockLink?[panels.Length+1];
+            var anchored = new bool[links.Length];
+            var boxes = new Box[links.Length];
+            anchored[0]=true;
+            boxes[0]=Bounds(this);
+            void Visit(int i)
+            {
+                if (i==0 || !Shown(i) || order.Contains(i)) return;
+                var p=panels[i-1];
+                var link=p.Link;
+                if (link!=null && !Shown(link.Parent(i))) link=p.Home;
+                if (link!=null)
+                {
+                    int parent=link.Parent(i);
+                    Visit(parent);
+                    anchored[i]=anchored[parent];
+                }
+                links[i]=link;
+                order.Add(i);
+            }
+            for (int i=1; i<=panels.Length; i++) Visit(i);
+            bool separateChat = Shown(1) && !anchored[1];
             FloatingInput.Visibility = separateChat ? Visibility.Visible : Visibility.Collapsed;
             ChatWindow.MinHeight = separateChat ? 208 : 164;
-            var root = Bounds(this);
-            var firstBox = Bounds(first);
-            var secondBox = second == null ? default : Bounds(second);
-            var work = fit ? SideWindow.WorkArea(this, root.Left + Width / 2, root.Top + 15) : Rect.Empty;
-            if (a != null) firstBox = Preferred(first);
-            if (b != null) secondBox = Preferred(second!);
-            Box Preferred(SideWindow panel) => new(0, 0, panel.PreferredWidth, Math.Max(panel.MinHeight, panel.PreferredHeight));
-
-            void Align()
+            foreach (int i in order)
             {
-                if (a != null) firstBox = a.Place(firstBox, root);
-                if (b != null)
-                {
-                    secondBox = b.Place(secondBox, b.Other ? firstBox : root);
-                    // A large size change can consume space a staggered panel used.
-                    if (a != null && (b.Other ? secondBox.Overlaps(root) : secondBox.Overlaps(firstBox)))
-                        secondBox = new DockLink(a.Edge).Place(secondBox, firstBox);
-                }
+                var p=panels[i-1];
+                boxes[i]=links[i]==null ? Bounds(p) : new Box(0,0,p.PreferredWidth,Math.Max(p.MinHeight,p.PreferredHeight));
             }
-            Align();
-            bool joinsPlayer = b != null && (!b.Other || a != null);
-            if (!work.IsEmpty && (a != null || joinsPlayer))
+
+            Rect Align()
             {
-                // Temporarily trim oversized panels without changing their saved sizes.
-                Rect Group()
+                Rect group=new(boxes[0].Left,boxes[0].Top,Width,Height);
+                foreach (int i in order)
                 {
-                    Rect group = new(root.Left, root.Top, Width, Height);
-                    if (a != null) group.Union(new Rect(firstBox.Left, firstBox.Top, firstBox.Width, firstBox.Height));
-                    if (joinsPlayer) group.Union(new Rect(secondBox.Left, secondBox.Top, secondBox.Width, secondBox.Height));
-                    return group;
-                }
-                Box Fit(Box box, SideWindow panel)
-                {
-                    var group = Group();
-                    return box with
+                    if (links[i] is not { } link) continue;
+                    int parent=link.Parent(i);
+                    var box=link.Place(boxes[i],boxes[parent]);
+                    // A resized or temporarily rehomed panel can now occupy an
+                    // existing sibling's position. Continue past that sibling.
+                    for (int n=0; n<order.Count; n++)
                     {
-                        Width = Math.Max(panel.MinWidth, box.Width - Math.Max(0, group.Width - work.Width)),
-                        Height = Math.Max(panel.MinHeight, box.Height - Math.Max(0, group.Height - work.Height))
-                    };
+                        int hit=-1;
+                        if (anchored[i] && box.Overlaps(boxes[0])) hit=0;
+                        foreach (int j in order)
+                        {
+                            if (j==i) break;
+                            if (anchored[j]==anchored[i] && box.Overlaps(boxes[j])) hit=j;
+                        }
+                        if (hit<0) break;
+                        box=new DockLink(link.Edge).Place(box,boxes[hit]);
+                    }
+                    boxes[i]=box;
+                    if (anchored[i]) group.Union(new Rect(box.Left,box.Top,box.Width,box.Height));
                 }
-                if (joinsPlayer) { secondBox = Fit(secondBox, second!); Align(); }
-                if (a != null) { firstBox = Fit(firstBox, first); Align(); }
-                var group = Group();
-                double dx = Math.Clamp(group.Left, work.Left, Math.Max(work.Left, work.Right - group.Width)) - group.Left;
-                double dy = Math.Clamp(group.Top, work.Top, Math.Max(work.Top, work.Bottom - group.Height)) - group.Top;
-                root = root.Move(dx, dy);
-                Left = root.Left;
-                Top = root.Top;
+                return group;
+            }
+            var group=Align();
+            var work=fit ? SideWindow.WorkArea(this,Left+Width/2,Top+15) : Rect.Empty;
+            if (!work.IsEmpty && order.Any(i=>anchored[i]))
+            {
+                // Fit the group without overwriting preferred sizes.
+                for (int n=order.Count-1; n>=0 && (group.Width>work.Width || group.Height>work.Height); n--)
+                {
+                    int i=order[n];
+                    if (!anchored[i]) continue;
+                    var p=panels[i-1];
+                    boxes[i]=boxes[i] with {
+                        Width=Math.Max(p.MinWidth,boxes[i].Width-Math.Max(0,group.Width-work.Width)),
+                        Height=Math.Max(p.MinHeight,boxes[i].Height-Math.Max(0,group.Height-work.Height))
+                    };
+                    group=Align();
+                }
+                double dx=Math.Clamp(group.Left,work.Left,Math.Max(work.Left,work.Right-group.Width))-group.Left;
+                double dy=Math.Clamp(group.Top,work.Top,Math.Max(work.Top,work.Bottom-group.Height))-group.Top;
+                boxes[0]=boxes[0].Move(dx,dy);
+                Left=boxes[0].Left;
+                Top=boxes[0].Top;
                 Align();
             }
-            if (a != null) first.Place(firstBox);
-            if (b != null) second!.Place(secondBox);
+            foreach (int i in order)
+                if (links[i]!=null) panels[i-1].Place(boxes[i]);
         }
-        finally { positioning = false; }
+        finally { positioning=false; }
     }
 
     // The pointer delta always comes from the original screen position. Using
@@ -141,8 +183,8 @@ public partial class Player
         readonly Player player;
         readonly Window[] windows;
         readonly DockLink?[] links;
-        readonly Box?[] start, current = new Box?[3];
-        readonly bool[] moving = new bool[3];
+        readonly Box?[] start, current;
+        readonly bool[] moving;
         readonly bool alone;
         Snap? snap;
         bool moved;
@@ -152,14 +194,16 @@ public partial class Player
         {
             player = owner;
             this.alone = alone;
-            windows = [owner, owner.ChatWindow, owner.ListWindow];
-            links = [null, owner.ChatWindow.Link, owner.ListWindow.Link];
-            start = windows.Select(w => w.IsVisible ? Bounds(w) : (Box?)null).ToArray();
+            windows = [owner, ..owner.Panels];
+            links = [null, ..owner.Panels.Select(panel=>panel.Link)];
+            current = new Box?[windows.Length];
+            moving = new bool[windows.Length];
+            start = windows.Select(w => w.IsVisible && w is not SideWindow {Fullscreen:true} ? Bounds(w) : (Box?)null).ToArray();
             moving[Array.IndexOf(windows,source)] = true;
             if (alone) return;
-            for (int pass = 0; pass < 2; pass++)
-                for (int i = 1; i <= 2; i++)
-                    if (links[i] is { } link && moving[link.Other && start[3-i] != null ? 3-i : 0])
+            for (int pass = 0; pass < windows.Length; pass++)
+                for (int i = 1; i < windows.Length; i++)
+                    if (links[i] is { } link && moving[start[link.Parent(i)] != null ? link.Parent(i) : 0])
                         moving[i] = true;
         }
 
@@ -201,7 +245,7 @@ public partial class Player
             if (moved && commit)
             {
                 var after = Magnets.Connect(current, links, moving, snap);
-                for (int i = 1; i <= 2; i++)
+                for (int i = 1; i < windows.Length; i++)
                 {
                     if (start[i] == null) continue;
                     var panel = (SideWindow)windows[i];
@@ -212,6 +256,7 @@ public partial class Player
             else if (moved)
                 for (int i = 0; i < windows.Length; i++)
                     if (start[i] is Box box) { windows[i].Left = box.Left; windows[i].Top = box.Top; }
+            player.ValidatePanelLinks();
             player.dragging = false;
             player.ArrangePanels();
         }

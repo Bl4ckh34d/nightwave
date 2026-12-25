@@ -1,6 +1,7 @@
 # Music and per-machine state are private to each station.
 /Songs/
 *.mp3
+*.f32
 *.wav
 !Source/Mara.wav
 !Source/Miles.wav

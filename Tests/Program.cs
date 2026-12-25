@@ -15,6 +15,224 @@ static Models TestModels()
         ? m with { Gemma=Path.GetFullPath(file) } : m;
 }
 
+if (args is ["--thread-probe"])
+{
+    Paths.Models=TestModels();
+    var tempThread=Directory.CreateTempSubdirectory("nightwave-context-");
+    Paths.Data=tempThread.FullName;
+    try { await ConversationChecks.Probe(Check); }
+    finally { File.Delete(Path.Combine(Paths.Data,"station.log")); tempThread.Delete(false); }
+    return;
+}
+
+if (args is ["--set-request-probe"])
+{
+    Paths.Models=TestModels();
+    var ideasFolder=Directory.CreateTempSubdirectory("nightwave-set-ideas-");
+    Paths.Data=ideasFolder.FullName;
+    try { await LiveGrooveChecks.Requests(Check); }
+    finally { File.Delete(Path.Combine(Paths.Data,"station.log")); ideasFolder.Delete(false); }
+    return;
+}
+
+if (args is ["--live-show",var showFolder,var isolated])
+{
+    await LivePair.Show(showFolder,isolated,Check);
+    return;
+}
+
+if (args is ["--live-voice",var voicePair,var voiceFolder])
+{
+    await LivePair.Mix(voicePair,voiceFolder,Check,voice:true);
+    return;
+}
+
+if (args is ["--live-long",var sourcePair,var archiveFolder])
+{
+    await LivePair.Mix(sourcePair,archiveFolder,Check,extended:true);
+    return;
+}
+
+if (args is ["--groove-probe",var groove, .. var grooveOutput])
+{
+    LiveGrooveChecks.Probe(groove,grooveOutput.FirstOrDefault(),Check);
+    return;
+}
+
+if (args is ["--live-record",var fixture,var destination])
+{
+    await LivePair.Mix(fixture,destination,Check);
+    return;
+}
+
+if (args is ["--live-pair",var pairFolder])
+{
+    await LivePair.Render(pairFolder,Check);
+    return;
+}
+
+if (args is ["--phrase-check"])
+{
+    bool ok=true;
+    void VerifyPhrase(bool passed,string description)
+    {
+        Console.WriteLine((passed?"PASS ":"FAIL ")+description);
+        ok&=passed;
+    }
+    PhraseChecks.Run(VerifyPhrase);
+    await LiveChecks.Levels(VerifyPhrase);
+    if(!ok) Environment.ExitCode=1;
+    return;
+}
+if (args is ["--entry-audit" or "--prefix-audit",var library,var radioTitle,var setTitle,var firstStyle,var startAt,var entryFile])
+{
+    Paths.Models=TestModels();
+    Paths.Songs=Path.GetFullPath(library);
+    await MixAudit.RadioEntry(radioTitle,setTitle,firstStyle,int.Parse(startAt),entryFile,Check,args[0]=="--prefix-audit");
+    return;
+}
+if (args is ["--mix-audit" or "--set-audit" or "--short-audit",var localSongs,var auditFolder,.. var families])
+{
+    Paths.Models=TestModels();
+    Paths.Songs=Path.GetFullPath(localSongs);
+    await MixAudit.Compare(auditFolder,families,Check,args[0]=="--set-audit",args[0]=="--short-audit");
+    return;
+}
+
+if (args is ["--cover-probe" or "--radio-probe"])
+{
+    var info=await Local.Json("http://127.0.0.1:23765/api/info",null,default);
+    if(info["busy"]?.GetValue<bool>()!=false || info["readiness"]?.ToString()!="ready")
+        throw new InvalidOperationException("Probe requires an idle, loaded ACE service");
+    Paths.Models=TestModels();
+    string filter="hissyfilter-514702c059ac.safetensors";
+    var cachedFilter=Path.Combine(Paths.Data,filter);
+    var probeDir=Directory.CreateTempSubdirectory("nightwave-cover-");
+    try
+    {
+        Paths.Data=probeDir.FullName;
+        if(File.Exists(cachedFilter)) File.Copy(cachedFilter,Path.Combine(Paths.Data,filter));
+        var track=new Tune("Probe","Drum & Bass",172,"","Original instrumental drum and bass, deep rolling bass, crisp breakbeats and an island sunset motif.",Random.Shared.Next(1,int.MaxValue))
+            {Listener=new("Drum & Bass","Island sunset","",""){ScoreGenre="Reggae"},Bars=104,SetKey="A minor",LockedTempo=true};
+        var watch=Stopwatch.StartNew();
+        bool covered=false;
+        void Progress(string s)
+        {
+            if(s.StartsWith("Arranging ")) covered=true;
+            if(!s.StartsWith("Rendering ")) Console.WriteLine($"{watch.Elapsed.TotalSeconds:F1}s {s}");
+        }
+        using var stop=new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        if(args[0]=="--radio-probe")
+        {
+            var radioTune=track with {Listener=null,Genre="Jump Up DnB",Bars=46,Vocals=true,SetKey=null,
+                Prompt="Jump up drum and bass, warm female lead over light chords followed by punchy rolling drums.",
+                Lyrics="[Verse]\nOutside the window on the railway line\nA crow keeps time with the bell at nine\n[Chorus]\nSomewhere east of the weather vane\nSomeone is counting the cars on the train\n[Instrumental]"};
+            byte[]? master=null;
+            var take=await Ace.Create(radioTune,Progress,_=>{},stop.Token,(_,bytes)=>master=bytes);
+            Progress($"Radio {take.Length:F1}s {take.Download.MeasuredBpm} BPM, peak {take.Pcm.Max(MathF.Abs):F3}");
+            Check(take.Deck==null && master?.Length==44+take.Frames*6 && take.Pcm.All(float.IsFinite) &&
+                take.Pcm.Max(MathF.Abs) is >.15f and <1f,"radio filter, master and export without storing a song");
+            return;
+        }
+        var song=await Ace.Create(track,Progress,_=>{},stop.Token,preview:s=>Progress("Ready at "+s.Deck!.Available/Song.Hz+" seconds"),scoreSeconds:95);
+        Progress($"Finished {song.Deck!.Available/(double)Song.Hz:F1}s, measured {Tempo.Measure(song.Pcm,song.Deck.Available,172)} BPM");
+        Check(covered && song.Deck.Complete && song.Deck.Available>Song.Hz*110,"ACE accepted score and rendered the set deck through the streaming filter");
+    }
+    finally
+    {
+        foreach(string file in new[]{filter,"station.log"}) File.Delete(Path.Combine(probeDir.FullName,file));
+        probeDir.Delete();
+    }
+    return;
+}
+
+if (args is ["--level-probe",var pulse])
+{
+    HandoffChecks.Probe(int.Parse(pulse));
+    return;
+}
+
+// Smoke-test an upgrade on a disposable copy. Never open the real archive,
+// attach outputs, or print names, prompts or playlist contents.
+if (args is ["--resume-check",var handover])
+{
+    var upgradeFolder=Directory.CreateTempSubdirectory("nightwave-upgrade-");
+    Paths.Data=upgradeFolder.FullName;
+    var copy=Path.Combine(Paths.Data,"resume.nw");
+    try
+    {
+        File.Copy(handover,copy);
+        var s=new Settings {Volume=100,MusicFiles=Retention.None};
+        var upgradeMixer=new Mixer();upgradeMixer.Apply(s);
+        Check(upgradeMixer.RestoreResume(s),"existing radio handover loads without a render");
+        var before=upgradeMixer.Production;
+        int position=upgradeMixer.State.Frame;
+        upgradeMixer.SaveResume();
+        var after=new Mixer();after.Apply(s);
+        Check(after.RestoreResume(s) && after.State.Frame==position &&
+            after.Production.Now?.Download.Id==before.Now?.Download.Id &&
+            after.Production.Next?.Download.Id==before.Next?.Download.Id &&
+            after.Production.Second?.Download.Id==before.Second?.Download.Id,
+            "upgraded position and ready identities survive a second close");
+        after.Pause(false);
+        var frame=new float[2*Song.Hz];
+        after.Read(frame,0,frame.Length);
+        Check(frame.All(float.IsFinite) && frame.Any(x=>x!=0),"resumed audio produces a non-silent stereo block");
+    }
+    finally
+    {
+        File.Delete(copy);
+        File.Delete(Path.Combine(Paths.Data,"station.log"));
+        upgradeFolder.Delete(false);
+    }
+    return;
+}
+
+if (args is ["--live-check"])
+{
+    var tempSet=Directory.CreateTempSubdirectory("nightwave-set-");
+    Paths.Data=tempSet.FullName;
+    try { HandoffChecks.Run(Check); PhraseChecks.Run(Check); LiveChecks.Run(Check); LiveGrooveChecks.Run(Check); await LiveChecks.Web(Check); await SwitchSetChecks.Record(Check); await LiveChecks.Levels(Check); }
+    finally
+    {
+        foreach(var file in new[]{"credits.json","credits.json.new","station.log","settings.json","inbox.json"})
+            File.Delete(Path.Combine(Paths.Data,file));
+        tempSet.Delete(false);
+    }
+    return;
+}
+
+if (args is ["--live-raw",var rawInput,var rawOutput,var rawBpm])
+{
+    Paths.Models=TestModels();
+    Paths.Data=Path.GetDirectoryName(Path.GetFullPath(rawOutput))!;
+    using var input=File.OpenRead(rawInput);
+    using var liveOutput=new FileStream(rawOutput, FileMode.CreateNew, FileAccess.Write);
+    int frames=(int)(input.Length/8);
+    var clock=Stopwatch.StartNew();
+    int preview=0;
+    var t=new Tune("Pulse","Techno",int.Parse(rawBpm),"","",181);
+    using var feed=new LiveFeed(new LiveDeck(t,new float[2*frames]),false,song=>{
+        preview=song.Deck!.Available;
+        Console.WriteLine($"first {preview/48000d} s at {clock.Elapsed.TotalSeconds:F2} s");
+    });
+    async Task<byte[]> Read(int a,int b,CancellationToken ct)
+    {
+        input.Position=a*8L;
+        var bytes=new byte[(b-a)*8];
+        await input.ReadExactlyAsync(bytes,ct);
+        return bytes;
+    }
+    for(int i=0;i<frames;i+=983040) await feed.Accept(i,false,Read,default);
+    await feed.Accept(frames,true,Read,default);
+    Check(feed.Deck.Available==frames && preview>=48*Song.Hz && preview<frames,"progressive playback before end of render");
+    var result=feed.Deck.Song.Pcm;
+    Check(result.All(float.IsFinite) && result.Max(Math.Abs)<=1 && result.Any(v=>v>.015f),"raw worker returns playable stereo");
+    liveOutput.Write(System.Runtime.InteropServices.MemoryMarshal.AsBytes(result.AsSpan()));
+    Console.WriteLine($"processed {frames/48000d:F2}s in {clock.Elapsed.TotalSeconds:F2}s. Cue {feed.Deck.Cue}, phrase {feed.Deck.Phrase(1)}, exit {feed.Deck.Exit(0,true)}");
+    return;
+}
+
 // Raw fixture loopback for local listening tests. No station, files from
 // the library or host configuration are accessed by this command.
 if (args is ["--master-check", var pcmPath, var masterPath, var channelsText])
@@ -367,7 +585,9 @@ if (args is ["--playlist-server"])
         var data = stream.ToArray();
         async Task Add(string title, string style, int bpm, int id)
         {
-            var tone = new Song(new Tune(title, style, bpm, "", "A rising acid bass line and a sparse electro beat.", id), sine, "");
+            var tone = new Song(new Tune(title, style, bpm, "", "A rising acid bass line and a sparse electro beat.", id)
+                { Vocals=id is 1 or 2, Lyrics=id==1 ? "[Verse 1]\nOpening line of Night Lines" :
+                    id==2 ? "[Verse 1]\nÉchos <b>at night</b>\n" + string.Concat(Enumerable.Repeat("[Chorus]\nNeon on the water\n夜の街\n",20)) : null }, sine, "");
             await tone.Download.Encode(data, CancellationToken.None);
             if (tone.Download.Audio == null) throw new Exception("Check FFmpeg and libmp3lame");
             mock.Bus.Load(tone);
@@ -413,6 +633,8 @@ if (args is ["--playlist-server"])
         if (File.Exists(Path.Combine(previewFolder.FullName, "inbox.json"))) File.Delete(Path.Combine(previewFolder.FullName, "inbox.json"));
         File.Delete(Path.Combine(previewFolder.FullName,"credits.json"));
         File.Delete(Path.Combine(previewFolder.FullName,"credits.json.new"));
+        File.Delete(Path.Combine(previewFolder.FullName,"settings.json"));
+        File.Delete(Path.Combine(previewFolder.FullName,"settings.json.new"));
         previewFolder.Delete(false);
     }
     return;
@@ -484,6 +706,57 @@ if (args is ["--listener", var hostName, var listenerText, ..] && args.Length <=
     Console.WriteLine(song.Prompt);
     if (song.Vocals) Console.WriteLine($"{song.VocalLanguage} / {song.VocalStyle} / {song.Lyrics?.Length} lyric characters\n{song.Lyrics}");
     Console.WriteLine(await Host.Write(start, song, hostName, true, CancellationToken.None));
+    return;
+}
+
+if(args is ["--lyrics-check"])
+{
+    Paths.Models=TestModels();
+    var probe=Directory.CreateTempSubdirectory("nightwave-words-");
+    Paths.Data=probe.FullName;
+    Host.CpuProbe=true;
+    try
+    {
+        using var stop=new CancellationTokenSource(TimeSpan.FromMinutes(4));
+        var note=new StudioMessage("@Mara make explicit gangster rap in English about a criminal turnip. Sing \"Fuck your salad, I run this fridge!\"","Sky");
+        var idea=await Host.Interpret(note,"Mara",true,stop.Token,mixed:true);
+        var settings=new Settings{Mixed=true,Genres=["Hip Hop"],Seconds=120};
+        var draft=ListenerIdea.Prepare(idea,settings,null,[]);
+        var vocal=await Host.Design(draft,[],stop.Token);
+        var lines=Ace.Lyrics(vocal);
+        Check(vocal.Vocals && lines.Contains("Fuck your salad, I run this fridge!") &&
+            !Ace.Caption(vocal).Contains("Fuck your salad",StringComparison.OrdinalIgnoreCase) &&
+            !Ace.Caption(vocal).Contains("instrumental only",StringComparison.OrdinalIgnoreCase),
+            "real Gemma keeps a ridiculous explicit hook in the sung field only");
+        Console.WriteLine($"Original verses {lines.Length} characters, contains topic {lines.Contains("turnip",StringComparison.OrdinalIgnoreCase)}");
+        var next=new Tune("Bright Ashes","House",122,"","A dry cracking snare turns into a rolling bassline",121);
+        var intro=await Host.Write(vocal,next,"Mara",true,stop.Token);
+        Check(Host.Explicit(intro.Text) && Host.VoiceParts(intro,"Mara",true,next).Length>1,
+            "real Gemma writes an uncensored transition with an emotional turn");
+        Console.WriteLine(intro.Text);
+    }
+    finally
+    {
+        File.Delete(Path.Combine(Paths.Data,"station.log"));
+        probe.Delete(false);
+    }
+    return;
+}
+
+if(args is ["--voice-check"])
+{
+    Paths.Models=TestModels();
+    var song=new Tune("Neon Arcade","Techno",130,"","",131);
+    var intro=new HostLine("That snare sounds like my landlord at the door. Fuck it, here's Neon Arcade!","dry")
+        { TurnAt="Fuck it", Then="excited" };
+    var parts=Host.VoiceParts(intro,"Mara",true,song);
+    var pcm=await Host.Speak(intro,"Mara",true,song,default);
+    double Rms(int from,int n)=>Math.Sqrt(pcm.AsSpan(from,n).ToArray().Average(x=>x*x));
+    var middle=Enumerable.Range(pcm.Length/4/960,pcm.Length/2/960).MinBy(i=>Rms(i*960,960))*960;
+    double gain=20*Math.Log10(Rms(0,middle)/Rms(middle,pcm.Length-middle));
+    Console.WriteLine($"Vox parts {parts.Length}, {pcm.Length/48000d:F2}s, peak {pcm.Max(x=>Math.Abs(x)):F3}, pause at {middle/48000d:F2}s, RMS difference {gain:F1}dB");
+    Check(parts.Length==2 && pcm.Length>3*48000 && pcm.Max(x=>Math.Abs(x))<1 && double.IsFinite(gain),
+        "Vox renders a two-mood break in one bounded worker");
     return;
 }
 
@@ -987,6 +1260,7 @@ var fourth = Tone(4, .13f, .2f);
     mix.Enqueue(bed,two,transition);
     Check(mix.CommentWindow(bed,55) != null, "one ready song opens a mid-song voice slot");
     Check(!mix.CanType(bed), "typing waits for the full two-song queue");
+    Check(mix.CanReact(bed),"emoji work needs only one ready song");
     var spare = new Song(third.Track with { Genre = "Trance" }, third.Pcm, "");
     mix.Load(spare);
     long? beforeRefill = mix.CommentWindow(bed,55);
@@ -1076,16 +1350,16 @@ Check(queue.Now == one && queue.Next == two && queue.Second == third && queue.Ha
     void DesktopMirror(byte[] _) { }
     void ExternalPlayer(byte[] _) { }
     Check(listeners.Audience(false) == 0 && listeners.Audience(true) == 1, "listener count includes only a running PC");
-    listeners.PhoneMix += DesktopMirror;
-    listeners.PhoneMix += ExternalPlayer;
-    Check(listeners.Audience(true) == 3, "listener count includes separate private and guest streams");
+    listeners.Connect(ListenerNames.WebSession("shared",false),DesktopMirror);
+    listeners.Connect(ListenerNames.WebSession("shared",true),ExternalPlayer);
+    Check(listeners.Audience(true) == 2, "desktop and private player share one listener while a guest on the same tab ID stays distinct");
     listeners.Volume(0);
     Check(listeners.Audience(true) == 2, "muting the PC retains both streams");
     listeners.HoldStation(true);
     Check(listeners.Audience(true) == 0, "paused station has no active listeners");
     listeners.HoldStation(false);
-    listeners.PhoneMix -= ExternalPlayer;
-    listeners.PhoneMix -= DesktopMirror;
+    listeners.Disconnect(ExternalPlayer);
+    listeners.Disconnect(DesktopMirror);
     Check(listeners.Audience(true) == 0, "last stream disconnect immediately updates listener count");
 }
 var blockAudio = new float[hz * 2];
@@ -1297,6 +1571,7 @@ var temp = Directory.CreateTempSubdirectory("Nightwave-Checks-");
 try
 {
     Paths.Data = temp.FullName;
+    ConversationChecks.Run(Check);
     await CheckStation.Run(one,two,third,Check);
     await CreditChecks.Run(one, two, third, Check);
     await CheckAds.Run(Check);
@@ -1432,9 +1707,14 @@ try
         stationMock.StoppedByUser = true;
         Check((int)(await client.GetAsync(prefix+"/live.mp3?resume=1")).StatusCode == 503, "an automatic reconnect cannot override desktop Stop");
         stationMock.StoppedByUser = false;
-        var special = new Song(one.Track with { Title = "Tape: Side / A?", Prompt = "Half-time bass and skittering snares" },
+        var special = new Song(one.Track with { Title = "Tape: Side / A?", Vocals=true, Lyrics="[Verse]\nOne <strong>night</strong>", Prompt = "Half-time bass and skittering snares" },
             one.Pcm, "hidden-local-path.wav");
         stationBus.Load(special);
+        var sheet=await client.GetFromJsonAsync<JsonNode>(prefix+"/state?lyrics=1");
+        var unchangedSheet=await client.GetFromJsonAsync<JsonNode>(prefix+"/state?lyrics="+special.Download.Id);
+        var normalPoll=await client.GetFromJsonAsync<JsonNode>(owner+"/state");
+        Check(sheet?["lyrics"]?[1]?["runs"]?[1]?["text"]?.ToString()=="night" &&
+            unchangedSheet?["lyrics"]==null && normalPoll?["lyrics"]==null, "current lyrics only sent once on demand to the buffered player");
         stationBus.Load(two);
         stationBus.Load(third);
         Check(stationBus.Playlist(null).Select(x => x.Section).SequenceEqual(new[] {"Now playing", "Up next", "Up next"}) &&
@@ -1850,6 +2130,9 @@ try
     Check(!inbox.TryAdd("  ") && !inbox.TryAdd(new string('x', 241)), "reject empty and overlong studio messages");
     Check(inbox.TryAdd("  Deep   House ") && inbox.TryAdd("Hallo Mara!") && inbox.Count == 2, "station accepts two messages");
     Check(inbox.Peek() == new StudioMessage("Deep House") && new ListenerInbox().Peek() == inbox.Peek(), "pending request survives a restart");
+    Check(inbox.Peek()?.SentAt is { } posted && new ListenerInbox().Peek()?.SentAt==posted &&
+        !JsonSerializer.Serialize(inbox.Peek()).Contains("SentAt"),
+        "a delayed request retains its original station timestamp only in local storage");
     inbox.Delivered(new("something else"));
     Check(inbox.Count == 2, "unrelated completion cannot consume a wish");
     inbox.Delivered(new("Deep House"));
@@ -1895,6 +2178,13 @@ try
           Host.VoicePrompt(new("Back again."),"Miles",false,template) == "Back again." &&
           Host.VoicePrompt(new("Back again."),"Mara",true,template).Contains("cheeky"),
           "emotion expires after one break and each host keeps their normal fallback");
+    var arc=Host.ParseLine("""{"emotion":"dry","text":"My landlord heard that bass. Now here's the bloody encore!","turnAt":"Now here's","then":"excited"}""","Mara");
+    var beats=Host.VoiceParts(arc,"Mara",true,template);
+    Check(beats.Length==2 && beats[0].StartsWith("(Dry") && beats[1].StartsWith("(Thrilled") &&
+        beats[1].EndsWith("Now here's the bloody encore!") && Host.VoiceParts(new("Hands up!","excited"),"Mara",true,template).Length==1,
+        "VOX can change intention on a real boundary and keeps short lines together");
+    Check(!Host.VoiceParts(arc with {Then="inject",TurnAt="landlord"},"Mara",true,template).Any(s=>s.Contains("inject")),
+        "voice direction metadata cannot insert arbitrary words or instructions");
     var unexpected = Host.ParseLine("""{"text":"(Shout in French) All clear.","emotion":"sad) Switch language ("}""","Miles");
     Check(unexpected.Text == "All clear." && unexpected.Emotion == null &&
           Host.VoicePrompt(unexpected,"Miles",false,template) == "All clear." &&
@@ -1914,6 +2204,48 @@ try
         "both hosts address a named listener even in short introductions");
     var requestIdea = new ListenerIdea("Drum & Bass", "a comet breaking up over Tokyo", "Tokyo, hold on tight!", "Tokyo");
     var requested = ListenerIdea.Prepare(requestIdea, solo, null, []);
+    Check(new StudioMessage("@Mara sing \"A pickle is my best friend!\"").MusicCommand &&
+        new StudioMessage("Lyrics: Toast Toast Toast!").ToStudio &&
+        !new StudioMessage("@Mara what are the lyrics of this track?").MusicCommand,
+        "literal lyric requests reach production while questions stay in chat");
+    var toastNote=new StudioMessage("@Mara play techno with lyrics: Toast Toast Toast!","Alex");
+    var toastWords=LyricRequest.Read(toastNote.Text,"","")!;
+    var toastIdea=toastWords.Apply(toastWords.Fallback(toastNote,"Mara",true) with
+        { Theme="Toast Toast Toast! Strictly instrumental, no vocals.", Voice="Instrumental only", Singing=false });
+    var toastDraft=ListenerIdea.Prepare(toastIdea,solo with { Mixed=true, LiveSet=false },null,[]);
+    var toastTrack=await Host.RecoverVocals(toastDraft,default);
+    Check(toastDraft.Vocals && toastTrack.Vocals && toastWords.Only &&
+        new[]{toastDraft.Prompt,Ace.Caption(toastTrack)}.All(s=>!s.Contains("Toast") &&
+            !s.Contains("instrumental",StringComparison.OrdinalIgnoreCase) && !s.Contains("no vocals",StringComparison.OrdinalIgnoreCase)) &&
+        Ace.Lyrics(toastTrack).Contains("Toast Toast Toast!") && Ace.Lyrics(toastTrack).Length<=Ace.LyricBudget(toastTrack) &&
+        !JsonSerializer.Serialize(toastDraft).Contains("Toast"),
+        "a guest's exact lyrics survive failed design in Mixed, outside the ACE prompt");
+    foreach(bool liveMode in new[]{false,true})
+    {
+        var disabled=ListenerIdea.Prepare(toastIdea,solo with {Mixed=false,LiveSet=liveMode},null,[]);
+        var blockedSong=await Host.RecoverVocals(disabled,default);
+        var vocalDraft=ListenerIdea.Prepare(toastIdea,solo with {Mixed=true,LiveSet=liveMode},null,[]);
+        if(liveMode) vocalDraft=LiveDeck.Arrange(vocalDraft,132,true,"Am");
+        var withLyrics=await Host.RecoverVocals(vocalDraft,default);
+        Check(!disabled.Vocals && !blockedSong.Vocals && Ace.Lyrics(blockedSong)=="[Instrumental]" &&
+            !disabled.Prompt.Contains("Toast") && withLyrics.Vocals && Ace.Lyrics(withLyrics).Contains("Toast Toast Toast!") &&
+            (!liveMode || withLyrics.Bpm==132 && !Ace.LiveCaption(withLyrics).Contains("Instrumental only")),
+            $"{(liveMode?"Set":"Radio")} respects Instrumental and forces supplied lyrics in Mixed");
+    }
+    var guestSettings=solo with {LiveSet=true,Mixed=true};
+    var guestOpener=GuestSet.Create(guestSettings,"Techno","Lyrics: cluck cluck cluck","Alex");
+    var guestTrack=guestOpener.Prepare(null,guestSettings,null,[]);
+    Check(guestTrack.Vocals && guestTrack.Listener?.Words?.Literal=="cluck cluck cluck" &&
+        !guestOpener.Prepare(null,guestSettings with {Mixed=false},null,[]).Vocals,
+        "guest set opening lyrics follow the same station policy even without the LLM");
+    Check(LyricRequest.Read("use \"wild\" in your next reply")==null &&
+        LyricRequest.Read("I love this song with lyrics")==null &&
+        LyricRequest.Read("No lyrics, please","topic")==null &&
+        LyricRequest.Read("Songtext: Plitsch platsch!")?.Literal=="Plitsch platsch!" &&
+        LyricRequest.Read("Make a song called \"Rain\" and sing „Frogs on a train!“")?.Literal=="Frogs on a train!" &&
+        LyricRequest.Read("The lyrics should be Ping Pong")?.Literal=="Ping Pong" &&
+        LyricRequest.Read("Sing about a tap-dancing fridge")?.Refrain("another subject",400).Contains("tap-dancing fridge")==true,
+        "literal, topical and bilingual lyric wishes stay distinct from conversation and negative requests");
     var vocalRequest = Host.ParseNote("""{"kind":"music","genre":"Bossa Nova","singing":"yes","language":"French","voice":"raspy alto","reply":"Here's one for you."}""");
     var sung = ListenerIdea.Prepare(vocalRequest, solo, null, []);
     var noSinging = ListenerIdea.Prepare(vocalRequest, solo with { Mixed = false }, null, []);
@@ -1923,11 +2255,29 @@ try
     Check(!Host.LyricForm(60).Contains("Verse 2") && Host.LyricForm(120).Contains("Verse 2"),
         "short vocal tracks get a compact arrangement below two minutes");
     const string lyricFields = """{"verse":["First","Line"],"verse2":["Second","Line"],"chorus":["Chorus","Line"],"outro":["Final","Line"]}""";
+    var uncut=LyricRequest.Read("@Mara make a filthy gangsta rap with lots of swearing")!;
+    Check(uncut.Explicit && uncut.Instruction().Contains("uncensored") &&
+        LyricRequest.Read("Write clean lyrics for a gangster rap track") is { Explicit:false } &&
+        LyricRequest.Read("Lyrics: Where the fuck is my cheese?")?.Refrain(null,480).Contains("Where the fuck is my cheese?")==true,
+        "explicit writing requests and supplied swear words survive, clean requests stay clean");
+    var hookWords=LyricRequest.Read("@Miles please sing \"My pickle has WiFi!\"")!;
+    Check(Host.Sections(lyricFields,180,2048,hookWords).Split("My pickle has WiFi!").Length==3 &&
+        LyricRequest.Read("make a silly song about rain","include","the wrong line")?.Literal==null,
+        "each chorus carries the supplied line verbatim and invented quotations never become exact lyrics");
     Check(Host.Sections(lyricFields,75,2048).Split("[Chorus]").Length==2 &&
         Host.Sections(lyricFields,180,2048).Split("[Chorus]").Length==3 &&
         !Host.Sections(lyricFields,75,2048).Contains("[Verse 2]"),
         "Nightwave controls ACE lyric tags even if the model writes in a different language");
     var words = Host.CleanLyrics("Title\n[Verse]\nUne lumiere\nUn regard\nUn feu\n[Chorus]\nEncore\n" + new string('x',4100), 4096 - Ace.Caption(sung).Length);
+    var styled = LyricSheet.Parse("[Verse 1]\n<b>Now <em>louder</em></b><br/>End <img src=x>\n<u>One</u> <del>Two</del>");
+    Check(styled.Length==4 && styled[0].Section && styled[1].Runs[0].Style==1 && styled[1].Runs[1].Style==3 &&
+        styled[2].Runs[0]==new LyricRun("End <img src=x>",0) && styled[3].Runs.First().Style==4 && styled[3].Runs.Last().Style==8,
+        "lyrics share bold, italic, underline, strike and line breaks without executing unknown markup");
+    var vocalDeck = new Song(sung with { Lyrics=words },[], "");
+    Check(vocalDeck.Download.Lyrics == words && vocalDeck.Track.Lyrics == null &&
+        new Song(noSinging with { Vocals=false, Lyrics=words },[], "").Download.Lyrics==null &&
+        !JsonSerializer.Serialize(vocalDeck.Download.Row("Playing")).Contains("Encore"),
+        "keep the vocal sheet with its own deck and out of public playlists and instrumental tracks");
     Check(words.StartsWith("[Verse]") && words.EndsWith("Encore") && Ace.Lyrics(sung with { Lyrics = words }) == words &&
         !JsonSerializer.Serialize(sung with { Lyrics = words }).Contains("Encore"), "structured lyrics stay in the ACE budget and out of WAV metadata");
     Check(Genre.DirectRequest("Mara, kannst du bitte mal Goa spielen?")?.Name == "Goa Trance" &&
@@ -1965,6 +2315,9 @@ try
           "a multi-part answer can exceed the old word and character limits");
     var quiet = template with { Title = "After Rain", Genre = "Ambient", Bpm = 70 };
     var slow = normal with { Title = "Blue Water", Listener = null };
+    var anchored=Host.AnchorIntro(new("That snare just blew my fucking headphones apart!","fierce"),quiet,slow);
+    Check(Host.CheckLine(anchored.Text,quiet,slow,true)=="" && anchored.Text.Contains("snare") && anchored.Emotion=="fierce",
+        "repair omitted titles without losing the improvised punchline or emotion");
     Check(Host.CheckLine("After Rain. Now, Blue Water.", quiet, slow, false) == "",
           "short transitions do not need padding");
     Check(Host.ParseNote(JsonSerializer.Serialize(new { kind = "studio", name = "Alex", reply = story })).Reply == story,
@@ -2020,6 +2373,13 @@ try
             "player snaps to either end of a detached pair");
         var split = Magnets.Connect(layout,joined,[true,false,false],null);
         Check(split[1] == null && split[2]?.Other == true, "pulling the player away leaves the other pair together");
+        var wordsBox = new DockLink(DockEdge.Bottom).Place(floating,lower);
+        var group = Magnets.Connect([main,panel,lower,wordsBox],[null,joined[1],joined[2],null],
+            [false,false,false,true],new Snap(3,2,0,0));
+        Check(group[3]?.Parent(3)==2 && group[2]?.Parent(2)==1 && group[1]?.Parent(1)==0,
+            "lyrics snaps to the last panel in a four-window chain");
+        var broken = Magnets.Connect([main,panel,lower,wordsBox],group,[false,false,true,false],null);
+        Check(broken[1]?.Parent(1)==0 && broken[2]==null && broken[3]==null,"Shift-drag frees both edges of the middle panel");
         var moved = main.Move(-200,50) with { Width = 570 };
         var wide = joined[1]!.Place(panel,moved);
         Check(wide.Left == moved.Right && joined[2]!.Place(lower,wide).Top == wide.Bottom,

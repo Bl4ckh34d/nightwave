@@ -7,6 +7,8 @@ if (Get-Process -Name Nightwave -ErrorAction SilentlyContinue | Where-Object { $
 }
 dotnet run --project $checks -c Release
 if ($LASTEXITCODE) { throw 'Radio checks failed.' }
+dotnet run --project $checks -c Release --no-build -- --live-check
+if ($LASTEXITCODE) { throw 'Live set checks failed.' }
 dotnet publish $project -c Release --nologo
 if ($LASTEXITCODE) { throw 'Publish failed.' }
 $binary = Join-Path $root 'Source\bin\Release\net8.0-windows\win-x64\publish\Nightwave.exe'

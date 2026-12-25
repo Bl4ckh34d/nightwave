@@ -22,7 +22,21 @@
                   <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="43"/><ColumnDefinition Width="43"/></Grid.ColumnDefinitions>
                   <Border Grid.ColumnSpan="3" BorderThickness="0,0,0,1" BorderBrush="{StaticResource Panel}" Margin="14,0,10,0"/>
                   <StackPanel VerticalAlignment="Center" Margin="10,0,4,0">
-                    <TextBlock x:Name="TitleText" Text="{Binding Track.Title}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Track.Title}"/>
+                    <DockPanel Background="Transparent" ToolTipService.ShowDuration="60000" ToolTipService.InitialShowDelay="250"
+                               AutomationProperties.HelpText="{Binding Track.Prompt}">
+                      <DockPanel.ToolTip>
+                        <ToolTip Background="{StaticResource Ink}" Foreground="{StaticResource Text}" BorderBrush="{StaticResource Panel}" Padding="10,7">
+                          <StackPanel MaxWidth="390">
+                            <TextBlock Text="{Binding Track.Title}" Foreground="{StaticResource Mint}" TextWrapping="Wrap" FontWeight="SemiBold"/>
+                            <TextBlock x:Name="Production" Text="{Binding Track.Prompt}" FontSize="13" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                          </StackPanel>
+                        </ToolTip>
+                      </DockPanel.ToolTip>
+                      <Path x:Name="PromptIcon" DockPanel.Dock="Right" Margin="4,0,0,0" VerticalAlignment="Center"
+                            Stroke="{StaticResource Phosphor}" StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                            Data="M7.5,1 A6.5,6.5 0 1 1 7.49,1 M7.5,7.2 L7.5,10.6 M7.5,4.4 L7.5,4.65"/>
+                      <TextBlock x:Name="TitleText" Text="{Binding Track.Title}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                    </DockPanel>
                     <TextBlock Text="{Binding Detail}" FontSize="12" Foreground="{StaticResource Soft}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Detail}"/>
                   </StackPanel>
                   <TextBlock Grid.Column="1" Text="{Binding Duration}" FontFamily="{StaticResource Digits}" Foreground="{StaticResource Phosphor}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
@@ -33,6 +47,10 @@
                 </Grid>
               </StackPanel>
               <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding HasPrompt}" Value="False">
+                  <Setter TargetName="PromptIcon" Property="Visibility" Value="Collapsed"/>
+                  <Setter TargetName="Production" Property="Visibility" Value="Collapsed"/>
+                </DataTrigger>
                 <DataTrigger Binding="{Binding Track.Section}" Value="Now playing">
                   <Setter TargetName="Line" Property="Background" Value="{StaticResource LCD}"/>
                   <Setter TargetName="TitleText" Property="Foreground" Value="{StaticResource Mint}"/>

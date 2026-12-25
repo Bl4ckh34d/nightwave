@@ -16,6 +16,8 @@ internal sealed partial class Radio
         {
             if (archive != null) return;
             archive = new RecordingLibrary();
+            Bus.NewRecording=bpm=>StartRecording(bpm);
+            Bus.ResumeRecording=bookmark=>StartRecording(bookmark.Bpm,bookmark);
             MusicSaveError = archive.Apply(false,Options.MusicFiles,startup:true);
             VoiceSaveError = archive.Apply(true,Options.NarratorFiles,startup:true);
             Migrate();
@@ -25,11 +27,13 @@ internal sealed partial class Radio
     internal bool ResumeSession() => Bus.RestoreResume(Options,track=>
         archive?.Available.Values.FirstOrDefault(e=>RecordingLibrary.Matches(e,track))?.Row?.Id);
 
-    public void Update(Settings options)
+    public void Update(Settings options,Guid visitor=default,GuestSet? order=null)
     {
         var previous = Options;
+        if(order==null) options=ContinueSet(options);
+        if(previous.LiveSet && !options.LiveSet) Bus.EndingTempo=previous.SessionBpm;
         Options = options;
-        Bus.Apply(options);
+        Bus.Apply(options,visitor,order);
         lock (storage)
         {
             if (options.MusicFiles != previous.MusicFiles)
@@ -47,6 +51,7 @@ internal sealed partial class Radio
         Task[] pending;
         lock (storage) pending = saving.Append(Migration).ToArray();
         await Task.WhenAll(pending);
+        await Task.WhenAll(recordings.ToArray());
         converting.Dispose();
     }
 
@@ -135,7 +140,7 @@ internal sealed partial class Radio
     }
 
     internal string? DownloadStatus(TrackFile? file) => file == null ? null : !Options.KeepMusic ? "Off" :
-        preparing.ContainsKey(file.Id) ? "Encoding" :
+        file.Live ? "Live mix" : preparing.ContainsKey(file.Id) ? "Encoding" :
         archive == null ? file.Status : archive.Available.ContainsKey(file.Id) ? "Ready" : "Off";
 
     internal async Task<TrackFile?> Download(Guid id, CancellationToken stop)
@@ -145,6 +150,7 @@ internal sealed partial class Radio
         if (archive == null) return live?.Audio != null ? live : null;
         if (!archive.Available.TryGetValue(id,out var entry)) return null;
         if (live?.Audio != null) return live;
+        if(entry.Size>26_000_000 && !entry.Legacy) return null; // larger sets stream via SavedSet
         try
         {
             var song = new TrackFile(entry.Row!);

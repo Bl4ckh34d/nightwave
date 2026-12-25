@@ -48,7 +48,7 @@ internal sealed class Replay(Func<long>? clock=null)
         if (cut<0 || !int.TryParse(stem[(cut+3)..],out int seed) ||
             queue.Now?.Track.Seed==seed || queue.Next?.Track.Seed==seed || queue.Second?.Track.Seed==seed ||
             played.TryGetValue(seed,out long last) && last>Now-Gap) return null;
-        return new Tune(row.Title,row.Genre,row.Bpm,"",row.Prompt??"",seed) { Vocals=item.Vocals==true };
+        return new Tune(row.Title,row.Genre,row.Bpm,"",row.Prompt??"",seed) { Vocals=item.Vocals==true, Lyrics=item.Lyrics };
     }
 
     internal static async Task<float[]> Decode(string exe,RecordingLibrary.Entry entry,CancellationToken stop)
@@ -104,10 +104,19 @@ internal sealed class Replay(Func<long>? clock=null)
 internal sealed partial class Radio
 {
     readonly Replay replay=new();
+    Task standbyJob=Task.CompletedTask;
+    async Task PrepareStandby(ProgramQueue queue,Settings selected,CancellationToken token)
+    {
+        try { await TryRefill(queue,selected,token); }
+        catch(OperationCanceledException) when(token.IsCancellationRequested) { }
+        catch(Exception ex) { Paths.Log("Set standby unavailable "+ex.GetType().Name); }
+    }
     internal async Task<bool> TryRefill(ProgramQueue queue,Settings selected,CancellationToken token)
     {
         if (archive==null || !selected.KeepMusic || Inbox.Count!=0 || queue.Now==null || queue.Second!=null ||
             PhoneServer.FindEncoder(Paths.Models.Ffmpeg) is not { } exe) return false;
+        bool reserve=queue.Now.Deck!=null;
+        if(reserve && (selected.LiveSet || queue.Next!=null)) return false;
         var files=archive.Available.Values.ToArray();
         Random.Shared.Shuffle(files);
         foreach (var item in files)
@@ -115,11 +124,12 @@ internal sealed partial class Radio
             if (replay.Candidate(item,queue,selected) is not { } track) continue;
             try
             {
-                Status="Loading saved song";
+                if(!reserve) Status="Loading saved song";
                 var song=new Song(track,await Replay.Decode(exe,item,token),"",item.Row!.Id);
                 token.ThrowIfCancellationRequested();
-                if (Options!=selected || !archive.Contains(item) || Bus.StationPaused ||
-                    !Inbox.WhileEmpty(()=>Bus.Enqueue(queue.Tail,song))) return false;
+                if (Options!=selected || !archive.Contains(item) || Bus.StationPaused) return false;
+                if (reserve) return Inbox.WhileEmpty(()=>Bus.ArmStandby(queue.Now,song));
+                if (!Inbox.WhileEmpty(()=>Bus.Enqueue(queue.Tail,song))) return false;
                 Remember(track);
                 used.Add(track.Genre);
                 return true;

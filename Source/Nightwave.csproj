@@ -3,7 +3,7 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <Version>2.0.2</Version>
+    <Version>2.2.0</Version>
     <Authors>Nightwave</Authors>
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
@@ -27,7 +27,7 @@
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
     <EmbeddedResource Include="Genres.txt" LogicalName="Nightwave.Genres.txt" />
     <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
-    <EmbeddedResource Include="voice.py;Mara.wav;Miles.wav" />
+    <EmbeddedResource Include="hissy.py;voice.py;Mara.wav;Miles.wav" />
     <EmbeddedResource Include="../THIRD-PARTY-NOTICES.txt" LogicalName="Nightwave.Notices" />
   </ItemGroup>
 </Project>

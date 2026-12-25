@@ -44,7 +44,7 @@ static class Review
         w.Show();
         w.UpdateLayout();
     }
-    public static async void Run(string destination)
+    public static async void Run(string destination,bool playlistOnly=false)
     {
         Directory.CreateDirectory(destination);
         try
@@ -64,6 +64,24 @@ static class Review
             if (!player.ChatWindow.IsVisible || !player.ListWindow.IsVisible || !player.ChatPanel.IsVisible ||
                 !player.Playlist.IsVisible || player.Station.Running)
                 throw new Exception("Chat and playlist must open on startup without starting audio");
+            if (player.SetDot.Fill!=(Brush)player.FindResource("Soft") || player.Station.Options.LiveSet)
+                throw new Exception("Default set indicator");
+            player.SetButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(!player.TempoPopup.IsOpen || player.Station.Options.LiveSet) throw new Exception("Set should ask before starting");
+            player.SetGenre.Text="Neurofunk";
+            player.SetWish.Text="Rolling bass over thunder";
+            player.TempoInput.Text="172";
+            player.SaveTempo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(player.TempoPopup.IsOpen || player.Station.Options.EffectiveBpm!=172 ||
+                Settings.Load().SetPreset!="Only Neurofunk" || player.Station.Bus.Production.Guest?.Opening?.Text!="Rolling bass over thunder")
+                throw new Exception("Desktop form must save the genre and book the requested opener");
+            if (!player.Station.Options.LiveSet || player.SetDot.Fill!=(Brush)player.FindResource("Mint"))
+                throw new Exception("Desktop set button");
+            player.UpdateLayout();
+            Capture(player.Chassis,Path.Combine(destination,"set-button.png"));
+            player.SetButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (player.Station.Options.LiveSet || player.SetDot.Fill!=(Brush)player.FindResource("Soft"))
+                throw new Exception("Desktop set off");
             DockedSnapshot(player,829,193,Path.Combine(destination,"startup.png"));
             player.ChatWindow.Toggle();
             player.ListWindow.Toggle();
@@ -75,6 +93,8 @@ static class Review
                     throw new Exception($"Unexpected player size {player.ActualWidth} x {player.ActualHeight}");
             }
             VerifySize(285, 193);
+            if(new[]{player.ListWindow,player.ChatWindow,player.WordsWindow,player.Screen}.Any(w=>w.HeaderRow.Height.Value!=21))
+                throw new Exception("Compact panel headers must match the 21 DIP player bar");
             var radio = player.Station;
             {
                 var tone = new float[Song.Hz * 2 * 25];
@@ -83,7 +103,8 @@ static class Review
                     double t = i / (2d * Song.Hz);
                     tone[i] = tone[i+1] = (float)(.37*Math.Sin(2*Math.PI*93*t)*Math.Exp(-6*(t%.5))+.09*Math.Sin(2*Math.PI*3800*t));
                 }
-                var one = new Song(new Tune("Signal One","Techno",120,"","",97), tone, "");
+                var one = new Song(new Tune("Signal One","Techno",120,"","Deep rhythmic pulse and a clear lead vocal.",97)
+                    { Vocals=true, Lyrics="[Verse 1]\nWrite our names in the <b>rain</b>\nWatch the streetlights run\n[Chorus]\nIf the night still knows our names\nSend a signal, just one\n[Verse 2]\nDown the last train line\n光が見える\nEncore une nuit\nEin kleiner Stern\n[Chorus]\nSend a signal, just one" }, tone, "");
                 var two = new Song(new Tune("Signal Two","Trance",130,"","",99), tone, "");
                 var three = new Song(new Tune("After Hours","Space Ambient",78,"","",123),tone,"");
                 using (var raw = new MemoryStream())
@@ -99,13 +120,52 @@ static class Review
                 radio.Bus.Seek(.44);
                 radio.Running = true;
                 radio.Names.Claim(StudioChat.Desktop,"DJ Booth");
-                radio.Names.Claim("fixture","Night Owl");
+                string tab=Guid.NewGuid().ToString("N"),lease=ListenerNames.WebSession(tab,true);
+                var visitor=Guid.NewGuid();
+                radio.Names.Claim(lease,"Night Owl");
                 void Receiver(byte[] samples) { }
-                radio.Bus.Connect("fixture",Receiver);
-                player.AudienceTip.RaiseEvent(new RoutedEventArgs(ToolTip.OpenedEvent));
-                if (player.AudienceNames.Text!="DJ Booth"+Environment.NewLine+"Night Owl")
+                radio.Bus.Connect(lease,Receiver);
+                using var guestMeter=player.Rewards.Open(visitor,tab);
+                guestMeter.Sent(true);
+                player.ShowAudience();
+                if (!player.AudienceNames.Children.OfType<DockPanel>().Select(row=>row.Children.OfType<TextBlock>().Last().Text)
+                        .SequenceEqual(new[]{"DJ Booth","Night Owl"}))
                     throw new Exception("Listener tooltip missed an active stream");
+                var grant=player.AudienceNames.Children.OfType<DockPanel>().SelectMany(row=>row.Children.OfType<Button>()).Single();
+                grant.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if(player.Rewards.Status(visitor,tab).Balance!=10) throw new Exception("Desktop reward was not credited");
+                player.AudienceCard.Measure(new Size(330,360));
+                player.AudienceCard.Arrange(new Rect(player.AudienceCard.DesiredSize));
+                Capture(player.AudienceCard,Path.Combine(destination,"reward-desktop.png"));
                 player.RefreshUI();
+                if(player.TempoReading.Text!="120 BPM" || player.TempoReading.Focusable)
+                    throw new Exception("Read-only tempo");
+                player.SetButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if(!player.TempoPopup.IsOpen || player.SetGenre.Text!="Neurofunk" || player.SetWish.Text!="")
+                    throw new Exception("Opening text must not leak into the next booking");
+                player.SetWish.Text="Start with rolling bass and a thunderstorm";
+                player.TempoInput.Text="144";
+                await Task.Delay(120);
+                Capture((FrameworkElement)player.TempoPopup.Child,Path.Combine(destination,"tempo-desktop.png"));
+                player.CancelSet.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if(radio.Options.EffectiveBpm!=0 || one.Track.Bpm!=120 || player.TempoReading.Text!="120 BPM" || radio.Options.LiveSet)
+                    throw new Exception("Cancelling must leave radio untouched");
+                player.WordsWindow.Toggle();
+                player.WordsWindow.UpdateLayout();
+                await Task.Delay(150);
+                if (player.LyricsTitle.Text!="Signal One" || player.LyricLines.Blocks.Count<10 ||
+                    player.LyricsScroll.ExtentHeight<=player.LyricsScroll.ViewportHeight || player.Volume.ActualWidth<210 ||
+                    player.LyricLines.Blocks.FirstBlock?.NextBlock is not System.Windows.Documents.Paragraph verse ||
+                    verse.Inlines.LastInline?.FontWeight!=FontWeights.Bold)
+                    throw new Exception($"Lyrics, formatting or volume range missing. Title {player.LyricsTitle.Text}, lines {player.LyricLines.Blocks.Count}, scroll {player.LyricsScroll.ExtentHeight}/{player.LyricsScroll.ViewportHeight}, volume {player.Volume.ActualWidth}");
+                player.LyricsScroll.SelectAll();
+                if (!player.LyricsScroll.IsReadOnly || !player.LyricsScroll.Selection.Text.Contains("names in the rain") ||
+                    !player.LyricsScroll.Selection.Text.Contains("光が見える") ||
+                    !ApplicationCommands.Copy.CanExecute(null,player.LyricsScroll)) throw new Exception("Cannot select and copy lyrics");
+                player.LyricsScroll.Selection.Select(verse.ContentStart,verse.ContentStart);
+                player.LyricsScroll.ScrollToHome();
+                Capture(player.WordsWindow.Frame,Path.Combine(destination,"lyrics.png"));
+                player.WordsWindow.Toggle();
                 player.RefreshRotation();
                 var genres=radio.Options.Genres.Order(StringComparer.OrdinalIgnoreCase).ToArray();
                 if (!player.RotationNames.Items.Cast<string>().SequenceEqual(genres))
@@ -146,7 +206,7 @@ static class Review
                 VerifySize(285, 193);
                 if (radio.Bus.State.Frame != frame || radio.Bus.State.Now != one || radio.Bus.State.Next != two)
                     throw new Exception("Resizing changed the music");
-                void KeyPress(Key key)
+                void KeyPress(Key key,bool handled=true)
                 {
                     // These are unmodified shortcuts. WPF reads modifier state from
                     // the physical keyboard even for a synthetic routed event.
@@ -154,7 +214,7 @@ static class Review
                     var args = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(player), 0, key)
                     { RoutedEvent = Keyboard.PreviewKeyDownEvent };
                     player.RaiseEvent(args);
-                    if (!args.Handled) throw new Exception($"Unhandled {key}, modifiers {Keyboard.Modifiers}, focus {Keyboard.FocusedElement}");
+                    if (args.Handled!=handled) throw new Exception($"Unexpected key handling for {key}, modifiers {Keyboard.Modifiers}, focus {Keyboard.FocusedElement}");
                 }
                 if (!player.DownloadButton.IsEnabled || player.DownloadButton.Tag is not Guid id || id != one.Download.Id)
                     throw new Exception("Missing current track download");
@@ -162,14 +222,73 @@ static class Review
                 var playlist = player.Playlist;
                 await Task.Delay(80);
                 if (playlist.Rows.Items.Count != 2 || playlist.Empty.IsVisible) throw new Exception("Playlist rows");
+                static IEnumerable<DependencyObject> Children(DependencyObject element)
+                {
+                    for(int i=0;i<VisualTreeHelper.GetChildrenCount(element);i++)
+                    {
+                        var child=VisualTreeHelper.GetChild(element,i);
+                        yield return child;
+                        foreach(var item in Children(child)) yield return item;
+                    }
+                }
+                var prompts=Children(playlist.Rows).OfType<DockPanel>().Where(x=>x.ToolTip is ToolTip).ToArray();
+                if(prompts.Length!=2 || prompts[0].DataContext is not PlaylistLine {HasPrompt:true} ||
+                    prompts[1].DataContext is not PlaylistLine {HasPrompt:false}) throw new Exception("Missing desktop prompt");
+                var tip=(ToolTip)prompts[0].ToolTip;
+                tip.PlacementTarget=prompts[0];
+                tip.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;
+                tip.IsOpen=true;
+                await Task.Delay(80);
+                if(!Children(tip).OfType<TextBlock>().Any(b=>b.Text==one.Track.Prompt && b.TextWrapping==TextWrapping.Wrap))
+                    throw new Exception("Prompt tooltip did not bind the full music description");
+                Capture(tip,Path.Combine(destination,"prompt.png"));
+                tip.IsOpen=false;
+                if(playlistOnly)
+                {
+                    Capture(player.ListWindow.Frame,Path.Combine(destination,"list.png"));
+                    File.WriteAllText(Path.Combine(destination,"review.log"),"OK");
+                    Application.Current.Shutdown(0);
+                    return;
+                }
                 VerifySize(285, 193);
                 if (Math.Abs(player.ListWindow.ActualWidth - 272) > 1 || Math.Abs(player.ListWindow.Left - player.Left - 285) > 1)
                     throw new Exception($"Right dock {player.ListWindow.ActualWidth}/{player.ListWindow.Width} left {player.ListWindow.Left}, PC {player.Left}, width {player.Width}");
                 KeyPress(Key.L);
                 await Task.Delay(65);
                 VerifySize(285, 193);
-                var visual = new VisualWindow();
-                Open(visual);
+                var beforeVisuals=radio.Options;
+                radio.Options=beforeVisuals with {Visual=47,VisualSeconds=0};
+                KeyPress(Key.V);
+                var screen=player.OwnedWindows.OfType<SideWindow>().SingleOrDefault(w=>w.Heading.Text=="Visuals");
+                if (screen==null || !screen.Docked) throw new Exception("Visuals must use the magnetic panel frame");
+                var visual=player.Visuals!;
+                screen.UpdateLayout();
+                double x0=screen.Left, y0=screen.Top;
+                player.MoveForReview(player,23,9);
+                if(Math.Abs(screen.Left-x0-23)>1 || Math.Abs(screen.Top-y0-9)>1)
+                    throw new Exception("Visualizer must follow the player");
+                player.MoveForReview(screen,100,-100);
+                if(!screen.Floating) throw new Exception("Pull visualizer away");
+                KeyPress(Key.L);
+                var right=player.ListWindow;
+                player.MoveForReview(screen,right.Left+right.Width-screen.Left-4,right.Top-screen.Top);
+                if(screen.Link?.Parent(4)!=2 || Math.Abs(screen.Left-right.Left-right.Width)>1)
+                    throw new Exception("Snap visuals to playlist");
+                double previous=screen.Left;
+                player.MoveForReview(right,60,30);
+                if(Math.Abs(screen.Left-previous-60)>1) throw new Exception("Drag linked visualizer with playlist");
+                player.MoveForReview(screen,-130,-420,alone:true);
+                if(!screen.Floating) throw new Exception("Shift-drag separates the visualizer");
+                right.Attach(right.Home);
+                KeyPress(Key.L);
+                player.MoveForReview(screen,player.Left-screen.Left,player.Top-screen.Top-screen.Height+4);
+                if(!screen.Docked || screen.Link?.Edge!=DockEdge.Top) throw new Exception("Snap visualizer back");
+                screen.Width=552;
+                screen.Height=350;
+                screen.RememberSize();
+                var layout=screen.Placement;
+                if(layout.Width!=552 || layout.Height!=350) throw new Exception("Resized magnetic visualizer");
+                Capture(screen.Frame,Path.Combine(destination,"visual-frame.png"));
                 for (int step = 0; step < 100 && !visual.Ready; step++) await Task.Delay(100);
                 if (!visual.Ready) throw new Exception("WebView2 initialization");
                 for (int i = 0; i < 30; i++)
@@ -185,19 +304,25 @@ static class Review
                     throw new Exception("Native visual " + view.ToJsonString());
                 using (var target = File.Create(Path.Combine(destination, "native-visual.png"))) await visual.Capture(target);
                 // Exercise the full physical drawing buffer without moving the window onto the user's screen.
-                var scale=VisualTreeHelper.GetDpi(visual);
-                visual.WindowStyle=WindowStyle.None;
-                visual.ResizeMode=ResizeMode.NoResize;
-                visual.Width=3840/scale.DpiScaleX;
-                visual.Height=1600/scale.DpiScaleY;
-                visual.UpdateLayout();
+                var scale=VisualTreeHelper.GetDpi(screen);
+                visual.ToggleFull(maximize:false);
+                screen.Width=3840/scale.DpiScaleX;
+                screen.Height=1600/scale.DpiScaleY;
+                screen.UpdateLayout();
+                player.MoveForReview(player,13,8);
+                if (screen.Width<3800/scale.DpiScaleX) throw new Exception("Dock layout resized fullscreen visuals");
                 await Task.Delay(650);
                 var dimensions=JsonNode.Parse(await visual.InspectSize())!.AsArray().Select(n=>n!.GetValue<int>()).ToArray();
                 if (dimensions[0]<3836 || dimensions[1]<1596 || dimensions[0]!=dimensions[2] || dimensions[1]!=dimensions[3] ||
                     dimensions[0]!=dimensions[4] || dimensions[1]!=dimensions[5])
                     throw new Exception("Native WebGL size "+string.Join(",",dimensions));
                 File.WriteAllText(Path.Combine(destination,"render-size.txt"),string.Join(" x ",dimensions.Take(2)));
-                visual.Close();
+                visual.ToggleFull(maximize:false);
+                if (screen.Placement!=layout || screen.Width!=552 || screen.Height!=350 || !screen.Docked ||
+                    Math.Abs(screen.Top+screen.Height-player.Top)>1) throw new Exception("Fullscreen must restore the dock");
+                KeyPress(Key.V);
+                radio.Options=beforeVisuals;
+                if (screen.IsVisible || player.Visuals!=null) throw new Exception("Closing visuals must release the web view");
                 KeyPress(Key.Home);
                 if (radio.Bus.State.Frame != 0) throw new Exception("Restart");
                 KeyPress(Key.M);
@@ -212,6 +337,15 @@ static class Review
                 if (player.Volume.Value != 21 || radio.Bus.Muted || radio.Listeners != 1)
                     throw new Exception("PC Play did not restore volume");
                 player.Volume.Value = 45;
+                player.SetButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                player.SetGenre.Text="";
+                player.SaveTempo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                KeyPress(Key.N,handled:false);
+                if (!radio.Options.LiveSet || player.Skip.IsEnabled || radio.Bus.State.Skip)
+                    throw new Exception("Set mode must disable Next and the N key");
+                player.SetButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (radio.Options.LiveSet || !player.Skip.IsEnabled)
+                    throw new Exception("Radio mode should restore Next");
                 player.ListenerName.Text = "Lena";
                 if (player.SendNote.IsEnabled) throw new Exception("A name alone cannot be sent");
                 player.Note.Text = "Greetings to the studio!";
@@ -376,6 +510,18 @@ static class Review
                 CheckFlush(chatWindow,listWindow);
                 MoveTo(listWindow,player.Left+6,player.Top-listWindow.Height-9);
                 CheckFlush(listWindow,player);
+                var lyrics=player.WordsWindow;
+                lyrics.Toggle();
+                lyrics.SetFloating(true);
+                lyrics.Width=345;
+                lyrics.Height=470;
+                lyrics.RememberSize();
+                MoveTo(lyrics,listWindow.Left+3,listWindow.Top-lyrics.Height+5);
+                CheckFlush(lyrics,listWindow);
+                player.MoveForReview(player,35,15);
+                CheckFlush(lyrics,listWindow);
+                if (lyrics.Link?.Parent(3)!=2 || lyrics.Height!=470) throw new Exception("Lyrics magnetic chain");
+                lyrics.Toggle();
                 if (player.Note.Text != "Unsent text" || radio.Bus.State != playback)
                     throw new Exception("Snapping changed draft or playback");
                 Keyboard.ClearFocus();
@@ -462,6 +608,19 @@ static class Review
             if (dialog.MinTime.Text != "3:00" || dialog.MaxTime.Text != "5:00")
                 throw new Exception("Random length lost after switching preset");
             Capture(dialog.ShellBoard, Path.Combine(destination, "settings-range.png"));
+            if(dialog.SetPreset.SelectedItem as string!=SetStyles.Auto || !dialog.SetPreset.IsVisible)
+                throw new Exception("Missing set preset before starting a set");
+            dialog.SetPreset.SelectedItem="Drum & Bass";
+            dialog.LiveSet.IsChecked=true;
+            Click(dialog.LiveSet);
+            dialog.UpdateLayout();
+            if(dialog.TrackLength.IsVisible || dialog.LengthRange.IsVisible) throw new Exception("Set shows fixed duration");
+            if(dialog.SetPreset.SelectedItem as string!="Drum & Bass") throw new Exception("Set lost its preset");
+            Capture(dialog.ShellBoard,Path.Combine(destination,"settings-set.png"));
+            dialog.LiveSet.IsChecked=false;
+            Click(dialog.LiveSet);
+            dialog.UpdateLayout();
+            if(!dialog.LengthRange.IsVisible || dialog.MinTime.Text!="3:00") throw new Exception("Set lost duration preferences");
             if (dialog.ActualWidth < 670) throw new Exception("Settings scaled with player");
             dialog.Scroll.ScrollToEnd();
             await Task.Delay(60);
@@ -469,7 +628,7 @@ static class Review
             Capture(dialog.ShellBoard, Path.Combine(destination, "bottom.png"));
             CheckBox[] Boxes() => dialog.Groups.Children.OfType<System.Windows.Controls.Primitives.UniformGrid>()
                 .SelectMany(x => x.Children.OfType<CheckBox>()).ToArray();
-            void Click(Button b) => b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            void Click(System.Windows.Controls.Primitives.ButtonBase b) => b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             if (Boxes().Length != Genre.PageSize) throw new Exception("First page");
             Click(dialog.RemoveGenres);
             if (dialog.SaveButton.IsEnabled) throw new Exception("Empty pool");

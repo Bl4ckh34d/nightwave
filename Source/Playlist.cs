@@ -13,21 +13,25 @@ internal sealed record PlaylistRow(string Section, string Title, string Genre, i
 // Retiring a deck can free its large float buffer independently of this entry.
 internal sealed class TrackFile
 {
+    internal bool Live { get; init; }
+    internal volatile int MeasuredBpm;
     internal readonly Guid Id = Guid.NewGuid();
     internal readonly string Title, Genre;
     internal readonly string? Prompt;
+    internal readonly string? Lyrics;
     internal readonly int Bpm, Length;
     internal string Name => "Nightwave - " + SafeTitle(Title) + ".mp3";
     readonly bool? vocals;
     volatile byte[]? audio;
     volatile bool failed;
     internal byte[]? Audio => audio;
-    internal string Status => audio != null ? "Ready" : failed ? "Unavailable" : "Encoding";
+    internal string Status => Live ? "Off" : audio != null ? "Ready" : failed ? "Unavailable" : "Encoding";
 
     internal TrackFile(Tune track, int length, Guid? restoreId = null)
     {
         if (restoreId is Guid id) Id=id;
         vocals=track.Vocals;
+        Lyrics=track.Vocals && !string.IsNullOrWhiteSpace(track.Lyrics) ? track.Lyrics : null;
         Title = track.Title;
         Genre = track.Genre;
         Prompt = track.Prompt;
@@ -104,7 +108,7 @@ internal sealed class TrackFile
                     throw new IOException("MP3 encoding failed. " + Local.Tail(await errors));
                 ct.ThrowIfCancellationRequested();
                 audio = Mp3Recording.Tag(output.GetBuffer().AsSpan(0,(int)output.Length),
-                    new(voice,Title,Genre,Bpm,samples,voice ? null : Prompt,voice ? null : vocals));
+                    new(voice,Title,Genre,Bpm,samples,voice ? null : Prompt,voice ? null : vocals,voice ? null : Lyrics));
             }
             finally { Local.End(process); }
         }

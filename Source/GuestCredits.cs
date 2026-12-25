@@ -4,14 +4,14 @@ namespace Nightwave;
 // writes advance time. A second player in the same browser cannot multiply it.
 internal sealed class GuestCredits
 {
-    internal const int SkipPrice = 30, ShortlistPrice = 10, Limit = 90;
+    internal const int SkipPrice = 30, ShortlistPrice = 10, SetPrice = 100, Limit = 200;
     const int Minute = 60000, BonusInterval = 3 * Minute, MaxGap = 3000, Capacity = 512;
     readonly Func<long> clock;
     readonly object gate = new();
     readonly string path = Path.Combine(Paths.Data, "credits.json");
     readonly HashSet<Connection> streams = [];
     readonly Dictionary<Guid, Account> accounts = [];
-    long nextSkip;
+    long nextSkip, nextSet;
     bool dirty;
 
     sealed class Account
@@ -24,9 +24,9 @@ internal sealed class GuestCredits
         public long LastVisit { get; set; }
         internal long Through;
     }
-    sealed record Saved(long CooldownUntil, Dictionary<Guid, Account> Accounts);
+    sealed record Saved(long CooldownUntil, Dictionary<Guid, Account> Accounts, long SetUntil = 0);
     internal record View(int Balance, int ProgressMs, bool Active, int Cooldown,
-        int SkipCost = SkipPrice, int ShortlistCost = ShortlistPrice, int Max = Limit);
+        int SkipCost = SkipPrice, int ShortlistCost = ShortlistPrice, int Max = Limit, int SetCost = SetPrice, int SetCooldown = 0);
 
     static long Utc => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     internal GuestCredits(Func<long>? time = null)
@@ -36,6 +36,7 @@ internal sealed class GuestCredits
         {
             if (!File.Exists(path) || new FileInfo(path).Length > 2 * 1024 * 1024 ||
                 JsonSerializer.Deserialize<Saved>(File.ReadAllBytes(path)) is not { Accounts: not null } saved) return;
+            nextSet = clock() + Math.Clamp(saved.SetUntil - Utc,0,15*Minute);
             nextSkip = clock() + Math.Clamp(saved.CooldownUntil - Utc,0,Minute);
             foreach (var (id, entry) in saved.Accounts.Take(Capacity))
                 if (id != Guid.Empty && entry is { Balance: >= 0 and <= Limit, Listening: >= 0, Reacted.Count: <= StudioChat.Capacity })
@@ -51,7 +52,7 @@ internal sealed class GuestCredits
             if (!dirty) return;
             try
             {
-                var data = new Saved(Utc + Math.Max(0,nextSkip-clock()),accounts);
+                var data = new Saved(Utc + Math.Max(0,nextSkip-clock()),accounts,Utc+Math.Max(0,nextSet-clock()));
                 File.WriteAllBytes(path + ".new", JsonSerializer.SerializeToUtf8Bytes(data));
                 File.Move(path + ".new", path, true);
                 dirty = false;
@@ -63,6 +64,7 @@ internal sealed class GuestCredits
     internal sealed class Connection(GuestCredits ledger, Guid browser, string session) : IDisposable
     {
         internal Guid Browser => browser;
+        internal readonly Guid Ticket=Guid.NewGuid();
         internal string Session => session;
         internal long? Last;
         internal void Sent(bool playing) => ledger.OnAudio(this,playing);
@@ -122,6 +124,43 @@ internal sealed class GuestCredits
         return null;
     }
 
+    // A reward targets one active audio connection. Its random ticket
+    // expires at disconnect, and never doubles as a browser identifier.
+    internal (Guid? Ticket,int? Balance) RewardRow(string lease)
+    {
+        lock(gate)
+        {
+            Connection? found=null;
+            foreach(var s in streams)
+            {
+                if(ListenerNames.WebSession(s.Session,true)!=lease) continue;
+                // Overlapping HTTP streams from one browser share a
+                // wallet. Ambiguous claims from different browsers fail closed.
+                if(found!=null && found.Browser!=s.Browser) return default;
+                found??=s;
+            }
+            if(found==null || Active(found.Browser,found.Session,clock()) is not { } account) return default;
+            return (found.Ticket,account.Balance);
+        }
+    }
+
+    internal int? Reward(Guid ticket,string[] leases)
+    {
+        lock(gate)
+        {
+            var s=streams.FirstOrDefault(c=>c.Ticket==ticket);
+            if(s==null) return null;
+            string lease=ListenerNames.WebSession(s.Session,true);
+            if(!leases.Contains(lease) || RewardRow(lease).Ticket!=ticket ||
+                !accounts.TryGetValue(s.Browser,out var a) || a.Balance==Limit) return null;
+            a.Balance=Math.Min(Limit,a.Balance+10);
+            a.LastVisit=Utc;
+            dirty=true;
+            Save();
+            return a.Balance;
+        }
+    }
+
     internal View Status(Guid browser, string session)
     {
         lock (gate)
@@ -129,7 +168,7 @@ internal sealed class GuestCredits
             long now = clock();
             var a = accounts.GetValueOrDefault(browser);
             return new(a?.Balance ?? 0, (int)((a?.Listening ?? 0) % Minute), Active(browser,session,now) != null,
-                (int)((Math.Max(0,nextSkip-now)+999)/1000));
+                (int)((Math.Max(0,nextSkip-now)+999)/1000), SetCooldown:(int)((Math.Max(0,nextSet-now)+999)/1000));
         }
     }
 
@@ -186,14 +225,18 @@ internal sealed class GuestCredits
     internal bool Shortlist(Guid browser, string session, Func<bool> promote) =>
         Spend(browser,session,ShortlistPrice,false,promote);
 
-    bool Spend(Guid browser, string session, int price, bool skip, Func<bool> perform)
+    internal bool SetMode(Guid browser,string session,Func<bool> change,bool successor=false) =>
+        Spend(browser,session,SetPrice,false,change,successor);
+
+    bool Spend(Guid browser, string session, int price, bool skip, Func<bool> perform,bool successor=false)
     {
         lock (gate)
         {
             long now = clock();
-            if (skip && now < nextSkip || Active(browser,session,now) is not { } a ||
+            if (skip && now < nextSkip || price==SetPrice && !successor && now < nextSet || Active(browser,session,now) is not { } a ||
                 a.Balance < price || !perform()) return false;
             a.Balance -= price;
+            if (price==SetPrice) nextSet=now+15*Minute;
             if (skip) nextSkip = now + Minute;
             dirty = true;
             Save();

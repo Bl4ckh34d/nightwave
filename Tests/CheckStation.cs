@@ -28,6 +28,50 @@ internal static class CheckStation
         check(residents.Touch(mobile)=="nova" && residents.Claim(publicTab,"Nova")=="Nova2" &&
             residents.Claim(laptopSession,null)!=residents.Claim(StudioChat.Desktop,null),
             "releasing one device leaves the other owner reservation and anonymous numbers intact");
+        var shared=new Radio(new Settings {Volume=30}) {Running=true};
+        shared.Names.Claim(StudioChat.Desktop,"Desk");
+        shared.Names.Claim(laptopSession,"Laptop");
+        shared.Names.Claim(mobile,"Phone");
+        shared.Names.Claim(publicTab,"Visitor");
+        void Laptop(byte[] bytes) { }
+        void Phone(byte[] bytes) { }
+        void Guest(byte[] bytes) { }
+        shared.Bus.Connect(laptopSession,Laptop);
+        shared.Bus.Connect(mobile,Phone);
+        shared.Bus.Connect(publicTab,Guest);
+        check(shared.Listeners==2 && shared.TunedIn().SequenceEqual(["Desk","Visitor"]),
+            "different nicknames on PC and two private streams produce one named owner row plus one guest");
+        shared.Names.Claim(StudioChat.Desktop,null);
+        check(shared.TunedIn().SequenceEqual(["Laptop","Visitor"]),
+            "prefer an active named private stream to an automatic desktop name");
+        shared.Bus.Volume(0);
+        shared.Bus.Disconnect(Laptop);
+        check(shared.Listeners==2 && shared.TunedIn().SequenceEqual(["Phone","Visitor"]),
+            "the last active owner device keeps the owner in the audience");
+        shared.Bus.Disconnect(Phone);
+        check(shared.Listeners==1 && shared.TunedIn().SequenceEqual(["Visitor"]),
+            "only the guest remains after the last active private stream leaves");
+        void Reconnect(byte[] bytes) { }
+        shared.Bus.Connect(publicTab,Reconnect);
+        check(shared.Listeners==1 && shared.TunedIn().SequenceEqual(["Visitor"]),
+            "overlapping Funnel reconnects count the same lease only once");
+        shared.Bus.Disconnect(Guest);
+        check(shared.Listeners==1 && shared.TunedIn().SequenceEqual(["Visitor"]),
+            "the replacement guest stream stays visible when the old one disconnects");
+        shared.Bus.Disconnect(Reconnect);
+        check(shared.Listeners==0,"last guest disconnect clears the row");
+        string extra=ListenerNames.WebSession("other",true);
+        shared.Bus.Connect(extra,Reconnect,a);
+        shared.Bus.Connect(publicTab,Guest,a);
+        shared.Bus.Connect("guest:else",Other,b);
+        shared.Names.Claim("guest:else","Second");
+        check(shared.Listeners==2 && shared.TunedIn().SequenceEqual(["Visitor","Second"]),
+            "two tabs of one guest prefer the named tab and a separate guest still counts");
+        shared.Bus.Disconnect(Guest);
+        check(shared.Listeners==2 && shared.TunedIn()[0].StartsWith("Listener"),
+            "remaining tab keeps its own anonymous identity");
+        shared.Bus.Disconnect(Reconnect);
+        shared.Bus.Disconnect(Other);
         var roster=new Radio(new Settings {Volume=30}) {Running=true};
         roster.Names.Claim(StudioChat.Desktop,"Desk");
         roster.Names.Claim("quiet","Idle");
@@ -162,6 +206,7 @@ internal static class CheckStation
         var options=new Settings { Genres=["Techno"],Narrator=true,ExplicitBanter=true };
         var bus=new Mixer(new StudioChat());
         bus.Apply(options);
+        second=new Song(second.Track with { Vocals=true,Lyrics="[Chorus]\nWe meet again" },second.Pcm,"",second.Download.Id);
         bus.Load(first);
         bus.Enqueue(first,second,new(first.Track.Seed,second.Track.Seed,"Mara",new float[Song.Hz],true,"Up next."));
         bus.Enqueue(second,third,new(second.Track.Seed,third.Track.Seed,"Mara",new float[Song.Hz],true,"Keep going."));
@@ -176,6 +221,7 @@ internal static class CheckStation
             next.Production is {Count:2,HasBreak:true,HasSecondBreak:true} &&
             next.Production.Next?.Download.Id==second.Download.Id && next.Production.Second?.Track==third.Track &&
             !File.Exists(Path.Combine(Paths.Data,"resume.nw")),"exact queue, frame, track IDs and both announcements survive clean restart");
+        check(next.Production.Next?.Download.Lyrics==second.Download.Lyrics,"queued vocal sheet survives restart");
         next.Pause(false);
         var actual=new float[sample.Length];
         bus.Read(sample,0,sample.Length); next.Read(actual,0,actual.Length);
@@ -221,9 +267,13 @@ internal static class CheckStation
             using var audio=new MemoryStream();
             using (var writer=new WaveFileWriter(audio,new WaveFormat(48000,24,2)))
                 writer.WriteSamples(third.Pcm,0,third.Pcm.Length);
-            var old=new Song(third.Track,third.Pcm,"");
+            const string archived="[Chorus]\nDanse encore!\n光が見える";
+            var old=new Song(third.Track with {Vocals=true,Lyrics=archived},third.Pcm,"");
             await archive.SaveMusic(old,audio.ToArray());
             string songPath=Directory.GetFiles(temp.FullName,"*.mp3").Single();
+            var encoded=File.ReadAllBytes(songPath);
+            check(encoded.AsSpan().IndexOf("USLT"u8)>=0 && encoded.AsSpan().IndexOf(System.Text.Encoding.UTF8.GetBytes(archived))>=0,
+                "the actual MP3 carries a standard UTF-8 lyrics frame alongside Nightwave metadata");
             File.SetLastWriteTimeUtc(songPath,DateTime.UtcNow.AddHours(-3));
             var live=new Radio(saved);
             live.OpenArchive();
@@ -234,6 +284,44 @@ internal static class CheckStation
             check(await live.TryRefill(live.Bus.Production,saved,CancellationToken.None) &&
                 live.Bus.Production.Next?.Track.Seed==third.Track.Seed && live.Bus.Production.Next?.Track.Listener==null,
                 "actual retained MP3 supplies a clean standby deck without ACE");
+            check(live.Bus.Production.Next?.Download.Lyrics==archived,"archived vocal lyrics reach the replay deck after reopening");
+            var exit=new Radio(saved);
+            exit.OpenArchive();
+            exit.Bus.NewRecording=null; // Keep the isolated one-song archive fixed.
+            try
+            {
+                var deck=LiveGrooveChecks.Beat(812,128,0,24);
+                var liveSettings=saved with { LiveSet=true };
+                var buf=new float[2*Song.Hz];
+                void Arm()
+                {
+                    exit.Bus.Clear();
+                    exit.Update(liveSettings);
+                    exit.Bus.Load(deck.Song);
+                    exit.Update(saved);
+                }
+                void Finish() { for(int i=0;i<25;i++) exit.Bus.Read(buf,0,buf.Length); }
+                Arm();
+                check(await exit.TryRefill(exit.Bus.Production,saved,default) && exit.Bus.Production.Count==0,
+                    "a decoded set-exit backup stays outside the real queue");
+                exit.Bus.Load(first);
+                Finish();
+                check(exit.Bus.State.Now==first,"on-time production wins over an eligible saved song");
+                Arm();
+                check(await exit.TryRefill(exit.Bus.Production,saved,default),"standby can be armed again");
+                Finish();
+                check(exit.Bus.State.Now?.Track.Seed==third.Track.Seed && exit.Bus.State.Now.Deck==null &&
+                    exit.Bus.Enqueue(deck.Song,second) && exit.Bus.State.Next==second,
+                    "late production keeps rendering across promotion of an archive track");
+                Arm();
+                check(await exit.TryRefill(exit.Bus.Production,saved,default) &&
+                    exit.Inbox.Post(new("@Mara play house","Sam"),true,a,a),"a request arrives after archive decode");
+                Finish();
+                check(exit.Bus.State.Now==deck.Song && exit.Bus.State.Waiting && buf.Any(x=>x!=0),
+                    "a new request vetoes the standby song and gets a phrase bridge");
+                exit.Inbox.Delivered(exit.Inbox.Peek()!);
+            }
+            finally { await exit.CloseArchive(); }
             live.Bus.SaveResume();
             await live.CloseArchive();
             var reopened=new Radio(saved); reopened.OpenArchive();

@@ -169,6 +169,10 @@ internal record Settings
 {
     public int Visual { get; init; }
     public int VisualSeconds { get; init; } = 30;
+    public bool LiveSet { get; init; }
+    public int SessionBpm { get; init; }
+    internal int EffectiveBpm => LiveSet ? SessionBpm : 0;
+    public string SetPreset { get; init; } = SetStyles.Auto;
     public bool Mixed { get; init; } = true;
     public Retention NarratorFiles { get; init; }
     public Retention MusicFiles { get; init; }
@@ -181,6 +185,8 @@ internal record Settings
     public bool Compact { get; init; } = true;
     public PanelPosition? ChatWindow { get; init; }
     public PanelPosition? PlaylistWindow { get; init; }
+    public PanelPosition? LyricsWindow { get; init; }
+    public PanelPosition? VisualsWindow { get; init; }
     public bool PhoneEnabled { get; init; }
     public string GuestKey { get; init; } = "";
     public int Volume { get; init; } = 45;
@@ -207,6 +213,8 @@ internal record Settings
                     MusicFiles = ReadMode(nameof(MusicFiles),s.MusicFiles,"KeepMusic"),
                     NarratorFiles = ReadMode(nameof(NarratorFiles),s.NarratorFiles,"KeepNarrator"),
                     Genres = valid.Length > 0 ? valid : Genre.Defaults,
+                    SessionBpm = s.LiveSet && Tempo.Valid(s.SessionBpm) ? s.SessionBpm : 0,
+                    SetPreset = SetStyles.Valid(s.SetPreset) ? s.SetPreset : SetStyles.Auto,
                     GuestKey = PhoneServer.ValidInvite(s.GuestKey) ? s.GuestKey : "",
                     Visual = s.Visual >= 0 && s.Visual < VisualOptions.Names.Length ? s.Visual : 0,
                     VisualSeconds = VisualOptions.Intervals.Contains(s.VisualSeconds) ? s.VisualSeconds : 30,
@@ -311,7 +319,12 @@ internal record Tune(string Title, string Genre, int Bpm, string Color, string P
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public ListenerIdea? Listener { get; init; }
-    // Lyric drafts are only needed while rendering.
+    internal string? SetKey { get; init; }
+    internal Guid GuestSetId { get; init; }
+    internal bool OpensSet { get; init; }
+    internal string? SetAnchor { get; init; }
+    internal bool LockedTempo { get; init; }
+    // Keep lyrics out of the playlist and prompt history. The MP3 and resume file store them separately.
     [System.Text.Json.Serialization.JsonIgnore]
     public string? Lyrics { get; init; }
     public bool Vocals { get; init; }

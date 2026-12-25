@@ -103,9 +103,67 @@
               <RadioButton x:Name="Mixed" GroupName="Vocal" Content="Mixed" MinWidth="140" ToolTip="Songs with and without singing. Requests can ask for a language, voice or instrumental."/>
               <RadioButton x:Name="Instrumental" GroupName="Vocal" Content="Instrumental only" MinWidth="140"/>
             </StackPanel>
-            <TextBlock Text="Song vocals" VerticalAlignment="Center" Margin="6,0"/>
+            <StackPanel Orientation="Horizontal">
+              <CheckBox x:Name="LiveSet" Content="Live set mode" Click="LiveSetChanged" VerticalAlignment="Center" FontWeight="SemiBold"
+                        ToolTip="Mix on eight-bar boundaries. Save one MP3 at the end if music retention is on."/>
+              <TextBlock Text="Song vocals" VerticalAlignment="Center" Margin="28,0,0,0"/>
+            </StackPanel>
           </DockPanel>
-          <DockPanel DockPanel.Dock="Top" Margin="0,4,0,10">
+          <DockPanel DockPanel.Dock="Top" Margin="6,3,0,5">
+            <TextBlock VerticalAlignment="Center" Width="106" Text="Set preset"/>
+            <ComboBox x:Name="SetPreset" AutomationProperties.Name="Set preset" SelectionChanged="SetPresetChanged"
+                      Height="30" Width="185" MaxDropDownHeight="308" Foreground="{StaticResource Mint}">
+              <ComboBox.Template>
+                <ControlTemplate TargetType="ComboBox">
+                  <Grid>
+                    <ToggleButton Focusable="False" ClickMode="Press" Cursor="Hand"
+                                  IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                      <ToggleButton.Template>
+                        <ControlTemplate TargetType="ToggleButton">
+                          <Border Background="{StaticResource Ink}" BorderBrush="{StaticResource Ridge}" BorderThickness="1" Padding="9,0" x:Name="Box">
+                            <DockPanel>
+                              <Path DockPanel.Dock="Right" Data="M 0 0 L 5 5 L 10 0" Stroke="{StaticResource Soft}" StrokeThickness="1.5" VerticalAlignment="Center"/>
+                              <TextBlock Foreground="{StaticResource Mint}" VerticalAlignment="Center"
+                                         Text="{Binding SelectedItem, RelativeSource={RelativeSource AncestorType=ComboBox}}"/>
+                            </DockPanel>
+                          </Border>
+                          <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource Mint}"/></Trigger>
+                            <Trigger Property="IsChecked" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource Sweep}"/></Trigger>
+                          </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                      </ToggleButton.Template>
+                    </ToggleButton>
+                    <Border x:Name="FocusRing" IsHitTestVisible="False" BorderThickness="1"/>
+                    <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True" Focusable="False">
+                      <Border Background="{StaticResource Ink}" MinWidth="{TemplateBinding ActualWidth}" BorderThickness="1" BorderBrush="{StaticResource Ridge}">
+                        <ScrollViewer MaxHeight="{TemplateBinding MaxDropDownHeight}" CanContentScroll="True" VerticalScrollBarVisibility="Auto"><ItemsPresenter/></ScrollViewer>
+                      </Border>
+                    </Popup>
+                  </Grid>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="FocusRing" Property="BorderBrush" Value="{StaticResource Focus}"/></Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </ComboBox.Template>
+              <ComboBox.ItemContainerStyle>
+                <Style TargetType="ComboBoxItem">
+                  <Setter Property="Template"><Setter.Value>
+                    <ControlTemplate TargetType="ComboBoxItem">
+                      <Border Padding="9,5" Background="{TemplateBinding Background}"><ContentPresenter/></Border>
+                      <ControlTemplate.Triggers>
+                        <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="{StaticResource Off}"/><Setter Property="Foreground" Value="{StaticResource Mint}"/></Trigger>
+                        <Trigger Property="IsHighlighted" Value="True"><Setter Property="Background" Value="{StaticResource Panel}"/></Trigger>
+                      </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                  </Setter.Value></Setter>
+                  <Setter Property="Foreground" Value="{StaticResource Text}"/><Setter Property="Background" Value="{StaticResource Ink}"/>
+                </Style>
+              </ComboBox.ItemContainerStyle>
+            </ComboBox>
+            <TextBlock x:Name="SetHint" Margin="12,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{StaticResource Soft}"/>
+          </DockPanel>
+          <DockPanel x:Name="TrackLength" DockPanel.Dock="Top" Margin="0,4,0,10">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
               <RadioButton x:Name="Short" GroupName="Duration" Content="2:00" Width="70"/>
               <RadioButton x:Name="Normal" GroupName="Duration" Content="2:45" Width="70"/>
@@ -116,6 +174,9 @@
             </StackPanel>
             <TextBlock Text="Target track length" VerticalAlignment="Center" Margin="6,0"/>
           </DockPanel>
+          <TextBlock DockPanel.Dock="Top" Margin="6,4,0,10" Foreground="{StaticResource Soft}" TextWrapping="Wrap"
+                     Visibility="{Binding IsChecked, ElementName=LiveSet, Converter={StaticResource WhenChecked}}"
+                     Text="Each section plays for at least 90 seconds. Keep music to save one MP3 per set."/>
           <UniformGrid x:Name="LengthRange" DockPanel.Dock="Top" Columns="2" Margin="6,0,0,8"
                        Visibility="{Binding IsChecked, ElementName=RandomLength, Converter={StaticResource WhenChecked}}">
             <DockPanel Margin="0,0,12,0">

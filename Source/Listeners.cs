@@ -4,6 +4,13 @@ namespace Nightwave;
 
 internal record StudioMessage(string Text, string Name = "")
 {
+    // Preserve value equality, including when two listeners send identical
+    // text. Only the server stamps queued requests. No client-supplied time.
+    sealed record Stamp(DateTimeOffset Value);
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<StudioMessage,Stamp> sent=new();
+    internal DateTimeOffset? SentAt=>sent.TryGetValue(this,out var stamp)?stamp.Value:null;
+    internal void MarkSent(DateTimeOffset time)=>sent.AddOrUpdate(this,new(time));
+
     // Only an explicit @ tag, request command or clear music request is direct.
     // Listeners can talk about the hosts without reserving a production slot.
     internal bool ToStudio
@@ -19,7 +26,7 @@ internal record StudioMessage(string Text, string Name = "")
             if (Regex.IsMatch(Text, @"(?:^|\s)@(?:mara|miles|dj|studio)\b", match))
                 return true;
             if (Text.StartsWith('@')) return false;
-            if (Regex.IsMatch(Text, PlayCommand, match))
+            if (Regex.IsMatch(Text, PlayCommand, match) || LyricRequest.Read(Text)!=null)
                 return true;
             return Regex.IsMatch(Text, @"\b(?:please|next|bitte|spielen|auflegen|hören)[.!?]*$", match)
                 && Genre.DirectRequest(Text) != null;
@@ -35,7 +42,7 @@ internal record StudioMessage(string Text, string Name = "")
             const RegexOptions match = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
             var body = Regex.Replace(Text, @"^(?:(?:hey|hi) )?(?:@(?:mara|miles|dj|studio)\b|/dj\b)[,!: ]*", "", match);
             return Regex.IsMatch(body, @"^(?:/request\b|(?:song request|request|musikwunsch|wunsch)\s*:)", match) ||
-                Regex.IsMatch(body, PlayCommand, match) || Genre.DirectRequest(body) != null;
+                Regex.IsMatch(body, PlayCommand, match) || Tempo.Direction(body) || Genre.DirectRequest(body)!=null || LyricRequest.Read(body)!=null;
         }
     }
     public const int NameLimit = 32;
@@ -83,7 +90,10 @@ internal sealed partial class StudioChat(Func<long>? clock = null, Func<double>?
     internal sealed class Post(StudioChat chat, StudioMessage note, bool direct, bool transition = false, string? chatTo = null, bool midSong = false)
     {
         DateTimeOffset time;
+        internal DateTimeOffset Time=>time;
         internal StudioMessage Note => note;
+        internal long? PostedAt { get; private set; }
+        internal string? Background { get; init; }
         internal Dictionary<string,HashSet<string>>? Votes;
         internal bool Direct => direct;
         internal bool FromHost => transition || chatTo != null;
@@ -129,7 +139,8 @@ internal sealed partial class StudioChat(Func<long>? clock = null, Func<double>?
 
         internal void Publish()
         {
-            time = DateTimeOffset.UtcNow;
+            time = note.SentAt??DateTimeOffset.UtcNow;
+            PostedAt = chat.Now;
             if (!FromHost) ReadyAt = Environment.TickCount64 + Random.Shared.Next(3000,12001);
             Id = Interlocked.Increment(ref chat.sequence);
             Volatile.Write(ref chat.posts[Id % Capacity], this);
@@ -192,8 +203,8 @@ internal sealed partial class StudioChat(Func<long>? clock = null, Func<double>?
             if (post?.Id == id) yield return post;
         }
     }
-    // The host only sees live listener posts. Saved history, host transcripts
-    // and queued studio jobs have their own lifetimes.
+    // Only fresh listener posts can trigger a reaction or reply. The host
+    // sees a separate, read-only conversation leading up to the target.
     const int ContextSize = 5, ContextMs = 3 * 60 * 1000, ContextBytes = 768;
     readonly Queue<(Post Post, long Expires)> window = new(ContextSize);
     long Now => clock?.Invoke() ?? Environment.TickCount64;
@@ -236,7 +247,7 @@ internal sealed partial class StudioChat(Func<long>? clock = null, Func<double>?
         string name = post.Note.Name, message = post.Note.Text;
         string Render(string text)
         {
-            var row = new JsonObject { ["name"]=name, ["text"]=text };
+            var row = new JsonObject { ["name"]=name, ["text"]=text, ["sentAt"]=Host.MessageTime(post.Time) };
             if (post.StationOwner) row["stationOwner"]=true;
             if (numbered) row["id"]=post.Id;
             if (listeners>=2) row["reactors"]=listeners;
@@ -269,7 +280,8 @@ internal sealed partial class StudioChat(Func<long>? clock = null, Func<double>?
             long after = forReactions ? reacted : forTyping ? typed : covered;
             // Count each listener once, even if they hit every emoji. The
             // station's own reactions never pull its attention back to a post.
-            fresh = window.Select(item => item.Post).Where(p => p.Id > after && (numbered || !p.Direct))
+            fresh = window.Select(item => item.Post).Where(p => p.Id > after && (numbered || !p.Direct) &&
+                    (!forReactions || p.Votes?.Values.Any(v=>v.Contains("Mara") || v.Contains("Miles"))!=true))
                 .Select(p => (p,p.Votes?.Values.SelectMany(v=>v).Where(v=>v is not ("Mara" or "Miles"))
                     .Distinct().Count() ?? 0)).ToArray();
         }
@@ -317,7 +329,6 @@ internal sealed partial class StudioChat(Func<long>? clock = null, Func<double>?
         {
             if (room.Through <= typed || room.Focus is not { InChat: true, FromHost: false } last || !InWindow(last.Id)) return;
             typed = room.Through;
-            reacted = Math.Max(reacted,typed);
             if (!string.IsNullOrWhiteSpace(answer))
                 last.WriteReply(host,answer);
         }
@@ -330,9 +341,15 @@ internal sealed partial class StudioChat(Func<long>? clock = null, Func<double>?
     {
         lock (gate)
         {
-            var post = new Post(this,message,direct) { StationOwner=owner, Attention = roll?.Invoke() ?? Random.Shared.NextDouble() };
+            bool blocked=StudioGuard.Override(message.Text) || StudioGuard.Override(message.Name);
+            var post = new Post(this,message,direct)
+            {
+                StationOwner=owner, Attention=roll?.Invoke() ?? Random.Shared.NextDouble(),
+                Background=blocked?null:PriorTurns()
+            };
             post.Publish();
-            if (StudioGuard.Override(message.Text) || StudioGuard.Override(message.Name)) return;
+            if (blocked) return;
+            if(direct && post.Background!=null) queuedContext.AddOrUpdate(message,post.Background);
             TrimWindow();
             if (window.Count == ContextSize) window.Dequeue();
             window.Enqueue((post, Now + ContextMs));
@@ -379,12 +396,13 @@ internal sealed partial class StudioChat(Func<long>? clock = null, Func<double>?
         lock (gate)
         {
             window.Clear();
-            reacted = typed = covered = Interlocked.Read(ref sequence);
+            queuedContext.Clear();
+            contextFloor = reacted = typed = covered = Interlocked.Read(ref sequence);
         }
     }
     internal void Clear()
     {
-        lock (gate) { window.Clear(); Array.Clear(posts); Changed(); }
+        lock (gate) { window.Clear(); queuedContext.Clear(); Array.Clear(posts); Changed(); }
     }
 }
 
@@ -403,13 +421,14 @@ internal sealed class ListenerInbox
     public readonly StudioChat Chat = new();
     internal readonly MaraMemory Mara = new();
     internal Func<bool>? MaraOnDuty;
+    internal Action? RequestQueued;
     readonly object gate = new();
     readonly string file = Path.Combine(Paths.Data, "inbox.json");
     readonly List<StudioMessage> pending = [];
     readonly HashSet<StudioMessage> needsHost = [];
     // Private metadata stays out of the message sent to the host and players.
     sealed record Ticket(Guid? Browser, Guid Id, bool Priority = false);
-    sealed record SavedNote(string Text, string Name, Ticket? Ticket = null, MaraMemory.Stamp? Author = null);
+    sealed record SavedNote(string Text, string Name, Ticket? Ticket = null, MaraMemory.Stamp? Author = null,DateTimeOffset? SentAt=null);
     readonly Dictionary<StudioMessage,Ticket> tickets = new(ReferenceEqualityComparer.Instance);
     StudioMessage? generating;
 
@@ -432,6 +451,7 @@ internal sealed class ListenerInbox
                 };
                 if (entry != null && !StudioGuard.Override(entry.Text) && !StudioGuard.Override(entry.Name))
                 {
+                    if(savedNote?.SentAt is { } sentAt) entry.MarkSent(sentAt);
                     pending.Add(entry);
                     if (savedNote?.Author is { Key.Length:64 } author) Mara.Restore(entry,author);
                     else Mara.Bind(entry,savedNote?.Ticket?.Browser);
@@ -452,13 +472,17 @@ internal sealed class ListenerInbox
     internal StudioMessage[] Pending() { lock (gate) return pending.ToArray(); }
     // A declined song gets a quoted response, never a place in production
     // or an association with the next random song.
-    internal void Decline(StudioMessage note,string response)
+    internal void Decline(StudioMessage note,string response) => AnswerInChat(note,"Mara",response);
+    internal void AnswerInChat(StudioMessage note,string host,string response)
     {
         lock (gate)
         {
             if (!pending.Any(p=>ReferenceEquals(p,note))) return;
-            if (Chat.Find(note) is { } post) post.WriteReply("Mara",response);
-            else new StudioChat.Post(Chat,new(response,"Mara"),false,chatTo:note.Name).Publish();
+            if (Chat.Find(note) is { } post)
+            {
+                if(post.TypedBy(host)==null) post.WriteReply(host,response);
+            }
+            else new StudioChat.Post(Chat,new(response,host),false,chatTo:note.Name).Publish();
             Delivered(note);
         }
     }
@@ -552,9 +576,10 @@ internal sealed class ListenerInbox
             Mara.Bind(message,identity ?? browser,owner);
             if ((owner || identity!=null) && Mara.Identity(message) is { } author &&
                 pending.Count(n=>Mara.Identity(n)?.Key==author.Key)>=PerListener) return false;
+            message.MarkSent(DateTimeOffset.UtcNow);
             pending.Add(message);
             if (browser != Guid.Empty && message.MusicCommand) tickets[message] = new(browser,Guid.NewGuid());
-            if (Save()) { Chat.Add(message, true,owner); return true; }
+            if (Save()) { RequestQueued?.Invoke(); Chat.Add(message, true,owner); return true; }
             tickets.Remove(message);
             pending.RemoveAt(pending.Count - 1);
             return false;
@@ -578,7 +603,7 @@ internal sealed class ListenerInbox
         try
         {
             File.WriteAllText(file + ".new", JsonSerializer.Serialize(pending.Select(n =>
-                new SavedNote(n.Text,n.Name,tickets.GetValueOrDefault(n),Mara.Identity(n)))));
+                new SavedNote(n.Text,n.Name,tickets.GetValueOrDefault(n),Mara.Identity(n),n.SentAt))));
             File.Move(file + ".new", file, true);
             return true;
         }
@@ -586,14 +611,19 @@ internal sealed class ListenerInbox
     }
 }
 
-internal record ReplyContext(string Text, string Host, bool Banter, string Mode, string First, string Second,bool StationOwner=false);
+internal record ReplyContext(string Text, string Host, bool Banter, string Mode, string First, string Second,bool StationOwner=false,DateTimeOffset? SentAt=null);
 
 internal record ListenerIdea(string Genre, string Theme, string Reply, string Name)
 {
+    internal string? ScoreGenre { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal LyricRequest? Words { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public ReplyContext? Context { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public string? Emotion { get; init; }
+    internal string? TurnAt { get; init; }
+    internal string? Then { get; init; }
     public bool? Singing { get; init; }
     public string Language { get; init; } = "";
     public string Voice { get; init; } = "";
@@ -607,12 +637,13 @@ internal record ListenerIdea(string Genre, string Theme, string Reply, string Na
         bool forced = !string.IsNullOrEmpty(idea?.Genre);
         var pool = forced ? settings with { Genres = [idea!.Genre] } : settings;
         var t = Tune.Pick(pool, previous, forced ? [] : used).Arrange(settings.Seconds, Random.Shared, settings.RandomRange);
-        if (!string.IsNullOrEmpty(idea?.Theme))
+        if (!settings.Mixed && idea?.Words!=null) idea=idea with {Words=null,Singing=false};
+        bool sing = settings.Mixed && (idea?.Words!=null || (idea?.Singing ?? (t.Seed % 2 == 0)));
+        if (sing && idea?.Words!=null)
+            t=t with {Prompt=$"{t.Genre}, {t.Bpm} BPM. Clear lead singing with a melodic hook. {idea.Theme}."};
+        else if (!string.IsNullOrEmpty(idea?.Theme))
             t = t with { Prompt = $"Instrumental {t.Genre}, {t.Bpm} BPM. Central theme: {idea.Theme}. " +
                 Nightwave.Genre.All.First(g => g.Name == t.Genre).Sound + ". Develop this idea, resolve with a clean outro. No vocals." };
-        // The listener can choose the format of this song in Mixed. The
-        // station's instrumental-only switch takes precedence over requests.
-        bool sing = settings.Mixed && (idea?.Singing ?? (t.Seed % 2 == 0));
         return t with
         {
             Listener = idea, Vocals = sing,

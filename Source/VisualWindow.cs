@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Shell;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 
@@ -8,22 +9,27 @@ namespace Nightwave;
 
 // A local, optional canvas. The WebView never receives the music stream,
 // listener messages, station URL, or a handle to the host application.
-internal sealed class VisualWindow : Window
+internal sealed class VisualWindow : IDisposable
 {
+    readonly SideWindow window;
+    readonly Player player;
+    readonly WindowChrome chrome;
+    Box normal;
+    PanelPosition? saved;
+    internal PanelPosition Placement => saved ?? window.Placement;
     readonly WebView2 view;
     readonly float[] wave = new float[96];
     bool closed, waiting, full;
-    WindowState prior;
+
     int lastPreset = -1, lastInterval = -1;
     bool playing;
     internal bool Ready { get; private set; }
 
-    public VisualWindow()
+    internal VisualWindow(SideWindow window,Player player)
     {
-        Title = "Nightwave Visuals";
-        Width = 800; Height = 486; MinWidth = 320; MinHeight = 200;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = (Brush)FindResource("Ink");
+        this.window=window;
+        this.player=player;
+        chrome=WindowChrome.GetWindowChrome(window);
         view = new WebView2
         {
             DefaultBackgroundColor = System.Drawing.Color.Black,
@@ -33,13 +39,23 @@ internal sealed class VisualWindow : Window
                     "Nightwave", "Visuals")
             }
         };
-        Content = view;
-        Loaded += Connect;
-        Closed += (_, _) => { closed = true; Ready = false; view.Dispose(); };
+        view.Loaded += Connect;
+        window.Body.Content = view;
+    }
+
+    public void Dispose()
+    {
+        if(closed) return;
+        closed=true;
+        Ready=false;
+        view.Loaded-=Connect;
+        window.Body.Content=null;
+        view.Dispose();
     }
 
     async void Connect(object sender, RoutedEventArgs e)
     {
+        view.Loaded-=Connect;
         try
         {
             await view.EnsureCoreWebView2Async();
@@ -59,7 +75,7 @@ internal sealed class VisualWindow : Window
                     case "ready": Ready = true; break;
                     case "drawn": waiting = false; break;
                     case "full": ToggleFull(); break;
-                    case "exit": if (full) ToggleFull(); else Close(); break;
+                    case "exit": if (full) ToggleFull(); else window.Toggle(); break;
                 }
             };
             var renderer = Encoding.UTF8.GetString(Local.Resource("Shaders.js")) + "\n" +
@@ -92,27 +108,51 @@ internal sealed class VisualWindow : Window
         catch (Exception ex) { Paths.Log("Visualizer " + ex.Message); Fail(); }
     }
 
-    void ToggleFull()
+    internal void ToggleFull(bool maximize=true)
     {
-        if (!full) prior = WindowState;
-        WindowState = WindowState.Normal;
-        WindowStyle = full ? WindowStyle.SingleBorderWindow : WindowStyle.None;
-        ResizeMode = full ? ResizeMode.CanResize : ResizeMode.NoResize;
-        WindowState = full ? prior : WindowState.Maximized;
-        full = !full;
+        if(closed) return;
+        var row=((Grid)window.Frame.Child).RowDefinitions[0];
+        if(!full)
+        {
+            saved=window.Placement;
+            normal=new(window.Left,window.Top,window.Width,window.Height);
+            window.Fullscreen=full=true;
+            window.Handle.Visibility=window.Grip.Visibility=Visibility.Collapsed;
+            row.Height=new(0);
+            window.Frame.BorderThickness=new(0);
+            window.Body.Margin=new(0);
+            WindowChrome.SetWindowChrome(window,null);
+            window.ResizeMode=ResizeMode.NoResize;
+            if(maximize) window.WindowState=WindowState.Maximized;
+        }
+        else
+        {
+            window.WindowState=WindowState.Normal;
+            window.ResizeMode=ResizeMode.CanResize;
+            WindowChrome.SetWindowChrome(window,chrome);
+            window.Frame.BorderThickness=new(1);
+            window.Body.Margin=chrome.ResizeBorderThickness;
+            window.Fullscreen=false;
+            window.MatchHeader();
+            window.Handle.Visibility=window.Grip.Visibility=Visibility.Visible;
+            window.Place(normal);
+            window.Fullscreen=full=false;
+            saved=null;
+            player.ArrangePanels();
+        }
     }
 
     void Fail()
     {
         if (closed) return;
         Ready = false;
-        Content = new TextBlock { Text = "Visuals unavailable. Check Microsoft Edge WebView2 Runtime and reopen this window.",
-            Foreground = (Brush)FindResource("Text"), Margin = new Thickness(24), TextWrapping = TextWrapping.Wrap };
+        window.Body.Content = new TextBlock { Text = "Visuals unavailable. Check Microsoft Edge WebView2 Runtime and reopen this window.",
+            Foreground = (Brush)window.FindResource("Text"), Margin = new Thickness(24), TextWrapping = TextWrapping.Wrap };
     }
 
     public void Push(Settings options, Spectrum meter, bool play, int tempo = 120, double position = 0, int songScene = 0)
     {
-        if (!Ready || waiting || WindowState == WindowState.Minimized) return;
+        if (!Ready || waiting || window.WindowState == WindowState.Minimized) return;
         bool perSong = options.VisualSeconds == VisualOptions.PerSong;
         int preset = perSong ? songScene : options.Visual, interval = perSong ? 0 : options.VisualSeconds;
         if (!play && !playing && lastPreset == preset && lastInterval == interval) return;

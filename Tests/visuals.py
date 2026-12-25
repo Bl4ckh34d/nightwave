@@ -67,6 +67,49 @@ PROBE = """([fallback,sheets]) => {
 }"""
 
 
+# Verify the live compositor, including async dispatch and rapid changes.
+MORPH = """() => {
+    const root = document.querySelector("canvas");
+    const scene = new NightwaveVisuals(root);
+    scene.resize.disconnect();
+    const gpu = scene.getGPU();
+    gpu.parallel = null;
+    scene.tempo=120; scene.playing=true;
+    scene.bands.fill(5); scene.bass=.45; scene.mid=.33; scene.high=.29; scene.volume=.41;
+    const gl=gpu.gl;
+    function take(id,ms) {
+        scene.scene=id; scene.last=ms; scene.fresh=true;
+        scene.draw();
+        if (scene.surface!==gpu.surface || gl.getError()!==gl.NO_ERROR) throw Error("WebGL dropped");
+        const b=new Uint8Array(4*gpu.surface.width*gpu.surface.height);
+        gl.readPixels(0,0,gpu.surface.width,gpu.surface.height,gl.RGBA,gl.UNSIGNED_BYTE,b);
+        return b;
+    }
+    const dist=(a,b)=>a.reduce((sum,x,i)=>sum+Math.abs(x-b[i]),0)*4/(3*a.length);
+    const before=take(0,100);
+    const start=take(2,200);
+    if (!gpu.morph || dist(before,start)>1) throw Error("cut at start");
+    const half=take(2,1200);
+    const end=take(2,2250);
+    const blend=before.map((x,i)=>(x+end[i])/2);
+    if (gpu.morph || dist(half,before)<5 || dist(half,end)<5 || dist(half,blend)<4 || dist(end,take(2,2320))>1)
+        throw Error("frozen, linear or incomplete morph");
+    gpu.order=[];
+    const modes=[];
+    for(let n=0;n<48;n++) {
+        take(n,2400+n*700);
+        take(n,2790+n*700);
+        modes.push(gpu.morph?.mode);
+    }
+    if(new Set(modes).size!==16 || modes.some((m,i)=>m===modes[i-1]) ||
+       modes.some((m,i)=>modes.filter(v=>v===m).length!==3)) throw Error("morph rotation");
+    root.style.width='180px';root.style.height='320px';
+    take(3,36500);take(7,36600);take(7,37500);take(7,39500);
+    if(gpu.morph || gl.getError()!==gl.NO_ERROR) throw Error("unfinished portrait change");
+    return true;
+}"""
+
+
 def run():
     parser=argparse.ArgumentParser()
     parser.add_argument("--sheets",type=Path,help="Write the settings thumbnails to this folder")
@@ -87,6 +130,10 @@ def run():
         for module in ("Shaders.js","Visuals.js"):
             page.add_script_tag(path=str(SOURCE/module))
         report=page.evaluate(PROBE,[opts.fallback,bool(opts.sheets)])
+        if not opts.fallback:
+            page.set_content('<canvas style="width:208px;height:117px"></canvas>')
+            assert page.evaluate(MORPH)
+            print("PASS 16 shuffled nonlinear WebGL morphs, endpoints, 48 rapid changes and portrait resize")
         browser.close()
     assert not errors, errors
     if opts.sheets:

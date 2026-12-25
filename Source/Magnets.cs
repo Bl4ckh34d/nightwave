@@ -12,10 +12,12 @@ internal readonly record struct Box(double Left, double Top, double Width, doubl
 
 internal enum DockEdge { Left, Right, Top, Bottom }
 
-// A panel follows the player or the other panel. Keep a deliberately staggered
+// A panel follows the player or another panel. Keep a deliberately staggered
 // layout when resizing, and preserve a flush far edge when it was aligned.
-internal sealed record DockLink(DockEdge Edge, bool Other = false, double Offset = 0, bool End = false)
+internal sealed record DockLink(DockEdge Edge, bool Other = false, double Offset = 0, bool End = false, int Anchor = 0)
 {
+    // The original two-panel layout stored just Other. Resolve legacy settings.
+    internal int Parent(int child) => !Other ? 0 : Anchor>0 ? Anchor : child==1 ? 2 : 1;
     public Box Place(Box panel, Box anchor)
     {
         bool side = Edge is DockEdge.Left or DockEdge.Right;
@@ -45,7 +47,7 @@ internal readonly record struct Snap(int Moving, int Target, double X, double Y)
 
 internal static class Magnets
 {
-    // Indices 0, 1 and 2 are the player, chat and playlist. A null box is hidden.
+    // Fixed order is player, chat, playlist, lyrics. A null box is hidden.
     internal const int Reach = 18;
     internal static Snap? Find(Box?[] boxes, bool[] moving)
     {
@@ -93,21 +95,33 @@ internal static class Magnets
     internal static DockLink?[] Connect(Box?[] boxes, DockLink?[] before, bool[] moving, Snap? snap)
     {
         var links = (DockLink?[])before.Clone();
-        bool pair = boxes[1] != null && boxes[2] != null &&
-            ((moving[1] == moving[2] && (before[1]?.Other == true || before[2]?.Other == true)) || snap?.Joins(1, 2) == true);
-        for (int i = 1; i <= 2; i++)
+        // Drop links cut by the drag. Reorient the remaining connected components
+        // from the player or the stationary end of a floating group.
+        var edges = new List<(int A,int B)>();
+        for (int i=1; i<boxes.Length; i++)
         {
-            if (boxes[i] is not Box panel) continue;
-            if (snap?.Joins(0, i) == true) links[i] = DockLink.Between(panel, boxes[0]!.Value, false);
-            else if (moving[0] != moving[i] || before[i]?.Other == true) links[i] = null;
+            if (boxes[i]==null) continue;
+            links[i]=null;
+            if (before[i] is not { } link) continue;
+            int parent=link.Parent(i);
+            if (boxes[parent]!=null && moving[i]==moving[parent]) edges.Add((i,parent));
         }
-        if (pair)
+        if (snap is { } hit) edges.Add((hit.Moving,hit.Target));
+        var seen=new HashSet<int>();
+        void Orient(int parent)
         {
-            int parent = links[1] != null ? 1 : links[2] != null ? 2 :
-                snap?.Joins(1, 2) == true ? snap.Value.Target : before[1]?.Other == true ? 2 : 1;
-            int child = 3 - parent;
-            links[child] = DockLink.Between(boxes[child]!.Value, boxes[parent]!.Value, true);
+            if (boxes[parent]==null || !seen.Add(parent)) return;
+            foreach (var (a,b) in edges)
+            {
+                int child = a==parent ? b : b==parent ? a : -1;
+                if (child<0 || seen.Contains(child)) continue;
+                links[child]=DockLink.Between(boxes[child]!.Value,boxes[parent]!.Value,parent!=0) with { Anchor=parent };
+                Orient(child);
+            }
         }
+        Orient(0);
+        foreach (int i in Enumerable.Range(1,boxes.Length-1).OrderBy(i=>moving[i]).ThenBy(i=>before[i]!=null))
+            Orient(i);
         return links;
     }
 }

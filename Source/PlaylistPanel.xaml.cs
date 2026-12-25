@@ -6,6 +6,7 @@ namespace Nightwave;
 
 internal sealed record PlaylistLine(PlaylistRow Track, string Heading)
 {
+    public bool HasPrompt => !string.IsNullOrWhiteSpace(Track.Prompt);
     public bool Ready => Track.Status == "Ready";
     public string Duration => Track.Length > 0 ? $"{Track.Length / 60}:{Track.Length % 60:00}" : "";
     public string Detail => Track.Id == null ? $"{Track.Status}   /   {Track.Genre}   /   {Track.Bpm} BPM" :
@@ -40,21 +41,29 @@ public partial class PlaylistPanel : UserControl
 
     internal static async Task Save(Window owner, Radio station, Guid id)
     {
-        var file = await station.Download(id,CancellationToken.None);
-        if (file?.Audio is not { } data)
+        var set=station.SavedSet(id);
+        await using var stream=set?.Stream;
+        var file = stream==null ? await station.Download(id,CancellationToken.None) : null;
+        if (stream==null && file?.Audio==null)
         {
             MessageBox.Show(owner, "This track is no longer available.", "Nightwave");
             return;
         }
-        // Hold the selected bytes while the dialog is open, even across a song change.
+        // Hold the selected recording across a song change. Long sets stream directly from disk.
         var dialog = new SaveFileDialog
         {
             Title = "Download song", Filter = "MP3 audio (*.mp3)|*.mp3", DefaultExt = ".mp3",
-            FileName = file.Name, OverwritePrompt = true, AddExtension = true
+            FileName = set?.Name ?? file!.Name, OverwritePrompt = true, AddExtension = true
         };
         try
         {
-            if (dialog.ShowDialog(owner) == true) await System.IO.File.WriteAllBytesAsync(dialog.FileName, data);
+            if (dialog.ShowDialog(owner)!=true) return;
+            if(stream==null) await System.IO.File.WriteAllBytesAsync(dialog.FileName,file!.Audio!);
+            else
+            {
+                await using var output=System.IO.File.Create(dialog.FileName);
+                await stream.CopyToAsync(output);
+            }
         }
         catch (Exception error)
         {

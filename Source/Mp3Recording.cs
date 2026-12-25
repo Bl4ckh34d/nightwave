@@ -8,7 +8,7 @@ namespace Nightwave;
 internal static class Mp3Recording
 {
     static ReadOnlySpan<byte> Owner => "nightwave.radio/recording/1\0"u8;
-    internal sealed record Info(bool Voice, string Title, string Genre, int Bpm, int Samples, string? Prompt, bool? Vocals=null);
+    internal sealed record Info(bool Voice, string Title, string Genre, int Bpm, long Samples, string? Prompt, bool? Vocals=null,string? Lyrics=null);
 
     static int Size(ReadOnlySpan<byte> bytes)
     {
@@ -38,7 +38,7 @@ internal static class Mp3Recording
     {
         int frameSize = info.Voice ? 384 : 960;
         long padding = bytes / frameSize * 1152 - info.Samples;
-        if (info.Samples <= 0 || info.Samples > (info.Voice ? Announcement.MaxSeconds : 610)*Song.Hz ||
+        if (info.Samples <= 0 || info.Samples > (info.Voice ? Announcement.MaxSeconds : info.Genre=="Live Set" ? int.MaxValue : 610)*(long)Song.Hz ||
             bytes % frameSize != 0 || padding is < 0 or > 2304)
             throw new InvalidDataException("Unexpected MP3 duration.");
         return frameSize;
@@ -60,15 +60,57 @@ internal static class Mp3Recording
         byte[] json = JsonSerializer.SerializeToUtf8Bytes(info);
         int payload = Owner.Length + json.Length;
         if (payload > 65536) throw new InvalidDataException("Recording metadata too large.");
-        var result = new byte[encoded.Length+10+payload];
+        // ID3v2.4 unsynchronised lyrics. The archive retains rich text in
+        // PRIV. Other players get a simple UTF-8 sheet without styling.
+        byte[] words=!info.Voice && info.Vocals==true && !string.IsNullOrWhiteSpace(info.Lyrics)
+            ? Encoding.UTF8.GetBytes(LyricSheet.Plain(info.Lyrics)) : [];
+        int extra=words.Length==0?0:15+words.Length;
+        if(tags+10+payload+extra>131072) throw new InvalidDataException("ID3 metadata too large.");
+        var result = new byte[encoded.Length+10+payload+extra];
         encoded[..10].CopyTo(result);
-        SetSize(result.AsSpan(6,4),tags+10+payload);
+        SetSize(result.AsSpan(6,4),tags+10+payload+extra);
         "PRIV"u8.CopyTo(result.AsSpan(10));
         SetSize(result.AsSpan(14,4),payload);
         Owner.CopyTo(result.AsSpan(20));
         json.CopyTo(result.AsSpan(20+Owner.Length));
-        encoded[10..].CopyTo(result.AsSpan(20+payload));
+        int pos=20+payload;
+        if(extra>0)
+        {
+            "USLT"u8.CopyTo(result.AsSpan(pos));
+            SetSize(result.AsSpan(pos+4,4),words.Length+5);
+            "\u0003und\0"u8.CopyTo(result.AsSpan(pos+10));
+            words.CopyTo(result,pos+15);
+        }
+        encoded[10..].CopyTo(result.AsSpan(pos+extra));
         return result;
+    }
+
+    // Reserve a fixed ID3 area so a multi-hour set can be named in place.
+    internal const int SetHeader=4096;
+    internal static void FinishSet(FileStream output,string title,int bpm,long frames)
+    {
+        var info=new Info(false,title,"Live Set",bpm,frames,null);
+        ValidateLength(info,output.Length-SetHeader);
+        var header=new byte[SetHeader];
+        "ID3\x04\0\0"u8.CopyTo(header);
+        SetSize(header.AsSpan(6,4),SetHeader-10);
+        int pos=10;
+        void Add(string id,ReadOnlySpan<byte> bytes)
+        {
+            Encoding.ASCII.GetBytes(id).CopyTo(header,pos);
+            SetSize(header.AsSpan(pos+4,4),bytes.Length);
+            bytes.CopyTo(header.AsSpan(pos+10));
+            pos+=10+bytes.Length;
+        }
+        Add("PRIV",[.. Owner,.. JsonSerializer.SerializeToUtf8Bytes(info)]);
+        Add("TIT2",[3,.. Encoding.UTF8.GetBytes(title)]);
+        Add("TPE1",[3,.. "Nightwave"u8]);
+        Add("TCON",[3,.. "Live Set"u8]);
+        output.Position=0;
+        output.Write(header);
+        output.Flush(true);
+        output.Position=0;
+        if(Inspect(output,false)!=info) throw new IOException("Invalid set recording");
     }
 
     internal static Info? Inspect(Stream input, bool voice)
