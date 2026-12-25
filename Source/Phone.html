@@ -1024,7 +1024,6 @@ const meter = byId('spectrum').getContext('2d');
 const inks = ['--off','--sweep','--mint','--amber'].map(key => palette.getPropertyValue(key).trim());
 const bands = new Float32Array(31), peaks = new Float32Array(31), binEnds = new Uint16Array(31);
 const rawBands = new Float32Array(31), db = new Float32Array(1024), pcm = new Float32Array(2048), wave = new Float32Array(96);
-const motion = matchMedia('(prefers-reduced-motion: reduce)');
 let audio, analyser, streamTap, elementTap, frame, lastFrame = 0, due = 0, audible = false;
 function drawBars() {
     meter.clearRect(0,0,154,32);
@@ -1047,21 +1046,32 @@ function animate(now) {
     due = Math.max(now, due + cadence);
     const dt = lastFrame ? Math.min(6,(now-lastFrame)/41) : 1;
     lastFrame = now;
-    analyser.getFloatFrequencyData(db);
-    let start=1;
-    for (let i=0; i<31; i++) {
-        let power=0;
-        while (start < binEnds[i]) power += 10**(db[start++]/10);
-        // Compensate the MP3 headroom and the analyser's Blackman window.
-        const value = Math.max(0,Math.min(10,(10*Math.log10(power+1e-10)+68.4)/4.5));
-        rawBands[i] = value;
-        bands[i] = Math.max(value,bands[i]-.76*dt);
-        peaks[i] = Math.max(bands[i],peaks[i]-.3*dt);
+    let measured = false;
+    if (analyser && audio?.state === 'running') {
+        try {
+            analyser.getFloatFrequencyData(db);
+            let start=1;
+            for (let i=0; i<31; i++) {
+                let power=0;
+                while (start < binEnds[i]) power += 10**(db[start++]/10);
+                // Compensate the MP3 headroom and the analyser's Blackman window.
+                const value = Math.max(0,Math.min(10,(10*Math.log10(power+1e-10)+68.4)/4.5));
+                rawBands[i] = value;
+                bands[i] = Math.max(value,bands[i]-.76*dt);
+                peaks[i] = Math.max(bands[i],peaks[i]-.3*dt);
+            }
+            analyser.getFloatTimeDomainData(pcm);
+            for (let i=0;i<wave.length;i++) wave[i] = pcm[i*8];
+            measured = true;
+        } catch {
+            // Keep the scene clock moving even if this browser blocks analysis.
+        }
+    }
+    if (!measured) {
+        rawBands.fill(0); bands.fill(0); peaks.fill(0); wave.fill(0);
     }
     drawBars();
     if (scene) {
-        analyser.getFloatTimeDomainData(pcm);
-        for (let i=0;i<wave.length;i++) wave[i] = pcm[i*8];
         scene.frame(rawBands,wave,now,tempo,Math.max(0,player.currentTime+anchor));
     }
 }
@@ -1077,29 +1087,38 @@ function haltMeter() {
     drawBars();
     scene?.stop();
 }
-function startMeter() {
-    if (!audible || !active || player.paused || motion.matches || document.hidden || options.open || modalPanel()) return haltMeter();
-    if (frame || audio?.state !== 'running') return;
+function connectAnalyser() {
+    if (!audio || audio.state !== 'running' || !analyser || streamTap || elementTap) return;
     try {
         // Capture a read-only copy where supported. Keep the native stream
         // playing on the lock screen and never play the tap through speakers.
-        if (player.captureStream && !elementTap) {
+        if (player.captureStream) {
             try {
-                streamTap = audio.createMediaStreamSource(player.captureStream());
+                const stream = player.captureStream();
+                streamTap = audio.createMediaStreamSource(stream);
                 streamTap.connect(analyser);
-            } catch { streamTap = null; }
+                return;
+            } catch {
+                streamTap?.disconnect();
+                streamTap?.mediaStream.getTracks().forEach(track => track.stop());
+                streamTap = null;
+            }
         }
         if (!streamTap && !elementTap) {
             elementTap = audio.createMediaElementSource(player);
             elementTap.connect(audio.destination);
             elementTap.connect(analyser);
         }
-        frame = requestAnimationFrame(animate);
-    } catch { haltMeter(); }
+    } catch { /* The scene still runs without live audio analysis. */ }
+}
+function startMeter() {
+    if (!audible || !active || player.paused || document.hidden || options.open || modalPanel()) return haltMeter();
+    connectAnalyser();
+    if (!frame) frame = requestAnimationFrame(animate);
 }
 function enableMeter() {
     const Context = window.AudioContext || window.webkitAudioContext;
-    if (!Context || (motion.matches && !elementTap)) return;
+    if (!Context) return startMeter();
     try {
         if (!audio) {
             audio = new Context();
@@ -1111,12 +1130,11 @@ function enableMeter() {
                 end = Math.min(1024,Math.max(end+1,Math.round(740**((i+1)/31)*48000/audio.sampleRate)));
                 binEnds[i] = end;
             }
-            audio.onstatechange = () => audio.state === 'running' ? startMeter() : haltMeter();
+            audio.onstatechange = () => active ? startMeter() : haltMeter();
         }
-        audio.resume().then(startMeter).catch(haltMeter);
-    } catch { haltMeter(); }
+        audio.resume().then(startMeter).catch(startMeter);
+    } catch { startMeter(); }
 }
-motion.addEventListener('change', () => active && !motion.matches ? enableMeter() : haltMeter());
 document.addEventListener('visibilitychange', () => active && !document.hidden ? enableMeter() : haltMeter());
 options.addEventListener('close', startMeter);
 function paint(status) {

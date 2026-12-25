@@ -89,7 +89,7 @@ Press **V** or click the spectrum on the desktop. Double-click the visual or pre
 
 Choose from **48 presets** under **Settings → Visuals**. Turn **Shuffle** off to keep one scene. With Shuffle enabled, use **− / +** for 15, 30, 60, 120 or 300 seconds, or enable **Change on new song**. Song mode gives each incoming track one preset from a shuffled set. The phone follows its buffered copy, so it switches when the track reaches that listener. Pausing and seeking keep the same effect.
 
-The first 24 use Canvas. The next 24 use WebGL 2 shaders with adaptive resolution. If WebGL 2 is unavailable, the canvas visuals continue. The animation follows tempo, playback position, bass attacks, high-frequency transients and signal level. If reduced motion is enabled on the device, the player keeps the image still.
+The first 24 use Canvas. The next 24 use WebGL 2 shaders with adaptive resolution. If WebGL 2 is unavailable, the canvas visuals continue. The animation follows tempo, playback position, bass attacks, high-frequency transients and signal level. It keeps following playback when reduced motion is enabled; that preference still suppresses incidental interface motion such as button presses and reward transitions.
 
 ![The original 24 Nightwave effects reacting to music](docs/visuals.jpg)
 

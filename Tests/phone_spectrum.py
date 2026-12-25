@@ -59,6 +59,11 @@ def check(browser, mode):
     page.route("**/*", route)
     if mode == "unavailable":
         page.add_init_script("window.AudioContext = window.webkitAudioContext = undefined")
+    if mode == "no-analyser":
+        page.add_init_script("""(() => {
+            const Context = window.AudioContext || window.webkitAudioContext;
+            if (Context) Context.prototype.createAnalyser = () => { throw new Error("blocked"); };
+        })()""")
     if mode == "fallback":
         page.add_init_script("HTMLMediaElement.prototype.captureStream = undefined")
     page.goto(URL)
@@ -94,8 +99,13 @@ def check(browser, mode):
     button = page.locator("#toggle")
     button.tap()
     page.wait_for_function("document.querySelector('audio').currentTime > 0.65", timeout=5000)
-    if mode == "unavailable":
+    if mode in ("unavailable", "no-analyser"):
         assert all(b["off"] for b in page.evaluate(SAMPLE))
+        before = page.evaluate("document.querySelector('#scene').toDataURL()")
+        page.wait_for_timeout(250)
+        after = page.evaluate("document.querySelector('#scene').toDataURL()")
+        assert page.evaluate("scene.playing && scene.time > 0.1"), "visuals stopped without Web Audio"
+        assert before != after, "visuals stayed frozen without Web Audio"
     else:
         low = page.evaluate(SAMPLE)
         assert any(b["lit"] and b["mint"] and b["peak"] for b in low[:7]) and not low[26]["lit"], low
@@ -123,11 +133,17 @@ def check(browser, mode):
     page.emulate_media(reduced_motion="reduce")
     button.tap()
     page.wait_for_function("document.querySelector('audio').currentTime > 0.5", timeout=5000)
-    assert all(b["off"] for b in page.evaluate(SAMPLE))
+    assert page.evaluate("scene.playing")
+    if mode not in ("unavailable", "no-analyser"):
+        page.wait_for_timeout(250)
+        assert any(b["lit"] for b in page.evaluate(SAMPLE)), "spectrum stopped under reduced motion"
+    else:
+        assert all(b["off"] for b in page.evaluate(SAMPLE))
     page.emulate_media(reduced_motion="no-preference")
-    if mode != "unavailable":
+    if mode not in ("unavailable", "no-analyser"):
         page.wait_for_timeout(350)
         assert any(b["lit"] for b in page.evaluate(SAMPLE))
+    page.wait_for_function("scene.playing", timeout=1500)
     button.tap()
     assert not errors and len(tunes) == 2, (errors, tunes)
     page.close()
@@ -257,7 +273,7 @@ if __name__ == "__main__":
         check(chrome,"visuals")
         chrome.close()
         chrome = playwright.chromium.launch()
-        for scenario in ("normal", "fallback", "unavailable"):
+        for scenario in ("normal", "fallback", "unavailable", "no-analyser"):
             check(chrome, scenario)
         check_guest(chrome)
         check_credits(chrome)
