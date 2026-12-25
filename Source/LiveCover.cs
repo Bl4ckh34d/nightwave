@@ -31,7 +31,7 @@ internal static partial class Ace
     static string ScoreCaption(Tune track)
     {
         string source=track.Listener!.ScoreGenre!;
-        string sound=Genre.Resolve(source)?.Sound??source;
+        string sound=track.Orchestration?.Arrangement ?? Genre.Resolve(source)?.Sound ?? source;
         return Tempo.Caption($"Original {source}. {sound}. {track.Listener.Theme} Write a distinctive melodic hook and chord progression. " +
             $"{track.Bars} bars, 4/4, {track.Bpm} BPM, {track.SetKey}. Eight-bar phrases. Instrumental first and last eight bars.",track.Bpm);
     }
@@ -138,15 +138,30 @@ internal static partial class Ace
     internal static async Task<JsonNode> Submit(Tune track,JsonObject options,Action<string> status,
         CancellationToken ct,Func<JsonObject,Task<JsonNode>> send)
     {
+        // Flash otherwise writes a second description that can replace the chosen sounds.
+        // Keep the full mix / timing directions in caption and only the musical brief in the plan.
+        if(track.Orchestration!=null)
+        {
+            string plan=track.LockedTempo ? Tempo.Caption(track.Prompt,track.Bpm) : track.Prompt;
+            if(plan.Length is >0 and <=2048 && !Regex.IsMatch(plan,@"</?think>|<\|[^|]*\|>",RegexOptions.IgnoreCase))
+                options["plan_caption"]=plan;
+        }
         // Only a definitive rejection before session creation is safe to
         // retry. A timeout could otherwise create a duplicate render.
-        try { return await send(options); }
-        catch(Local.ResponseError e) when(options.ContainsKey("score") &&
-            e.Status is System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.UnprocessableEntity)
+        while(true)
         {
-            ct.ThrowIfCancellationRequested();
-            Direct(track,options,status);
-            return await send(options);
+            try { return await send(options); }
+            catch(Local.ResponseError e) when(e.Status is System.Net.HttpStatusCode.BadRequest or
+                System.Net.HttpStatusCode.UnprocessableEntity)
+            {
+                ct.ThrowIfCancellationRequested();
+                // Each retry consumes one optional field. An older service can still
+                // render Gemma's original caption, including the requested instruments.
+                if(e.Message.Contains("plan_caption",StringComparison.OrdinalIgnoreCase) &&
+                    options.Remove("plan_caption")) continue;
+                if(!options.ContainsKey("score")) throw;
+                Direct(track,options,status);
+            }
         }
     }
 }

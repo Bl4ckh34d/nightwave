@@ -83,7 +83,7 @@ internal sealed partial class Radio
     void Remember(Tune t)
     {
         recent.Enqueue(t with { Listener = null });
-        while (recent.Count > 5) recent.Dequeue();
+        while (recent.Count > Host.MusicHistory) recent.Dequeue();
     }
     internal static bool RadioIntro(bool set,Song? from,Song? to) =>
         !set && from is {Deck:null} && to is {Deck:null};

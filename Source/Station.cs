@@ -316,8 +316,12 @@ internal record Models
     }
 }
 
+// Keep the creative choices apart from listener text and ACE's final metadata.
+internal sealed record Orchestration(string Theme, string Focus, string Instruments, string Arrangement);
+
 internal record Tune(string Title, string Genre, int Bpm, string Color, string Prompt, int Seed)
 {
+    public Orchestration? Orchestration { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public ListenerIdea? Listener { get; init; }
     internal string? SetKey { get; init; }

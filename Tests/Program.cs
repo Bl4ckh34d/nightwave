@@ -703,6 +703,47 @@ if (args is ["--listener", var hostName, var listenerText, ..] && args.Length <=
     return;
 }
 
+if(args is ["--instrument-check"])
+{
+    Paths.Models=TestModels();
+    Host.CpuProbe=true;
+    var dir=Directory.CreateTempSubdirectory("nightwave-orchestration-");
+    Paths.Data=dir.FullName;
+    try
+    {
+        using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(6));
+        var history=new List<Tune>();
+        var style=Genre.Resolve("Trance")!;
+        var settings=new Settings{Mixed=false,Genres=[style.Name],Seconds=120};
+        for(int n=0;n<5;n++)
+        {
+            bool set=n>=3;
+            var instrumentWish=n==4 ? new ListenerIdea(style.Name,"melody played on a bass clarinet","","") : null;
+            var draft=ListenerIdea.Prepare(instrumentWish,settings,null,[]);
+            if(set) draft=LiveDeck.Arrange(draft,136,true,"A minor");
+            var track=await Host.Design(draft,history.ToArray(),timeout.Token,set);
+            Console.WriteLine(track.Title+" | "+track.Color);
+            Check(!string.IsNullOrWhiteSpace(track.Orchestration?.Focus) && track.Prompt.Contains(track.Orchestration.Focus),
+                "the model's own focal sound reaches the renderer");
+            Check(!track.Prompt.Contains(style.Sound,StringComparison.OrdinalIgnoreCase),
+                "no catalogue instrumentation added to the model's arrangement");
+            Check(!track.Vocals && track.Genre==style.Name && (!set || track.Bpm==136) &&
+                (instrumentWish==null || track.Prompt.Contains(instrumentWish.Theme)),
+                "listener instructions, instrumental mode and set timing preserved");
+            if(instrumentWish!=null)
+                Check(track.Orchestration!.Focus.Contains("clarinet",StringComparison.OrdinalIgnoreCase),
+                    "the requested instrument actually leads the model's arrangement");
+            history.Add(track);
+        }
+    }
+    finally
+    {
+        File.Delete(Path.Combine(Paths.Data,"station.log"));
+        dir.Delete(false);
+    }
+    return;
+}
+
 if(args is ["--language-check"])
 {
     Paths.Models=TestModels();
@@ -959,6 +1000,76 @@ Check(Genre.All.Select(g => g.Name).Distinct(StringComparer.OrdinalIgnoreCase).C
     Genre.All.All(g => g.Low <= g.High && g.Sound.Length > 20 && g.Name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0),
     "unique genre presets with tempo, usable filenames and prompts");
 Console.WriteLine($"Catalogue size {Genre.All.Length}");
+{
+    var style=Genre.Resolve("Trance")!;
+    var tune=new Tune("Fallback title",style.Name,136,"fallback mood","injected catalogue fallback",936)
+        {Bars=80,LockedTempo=true};
+    var prior=Enumerable.Range(1,9).Select(i=>tune with {Title="History "+i, Seed=100+i,
+        Orchestration=new("Scene "+i,"Focal sound "+i,"Chosen texture "+i,"Shape "+i),Lyrics="Private verse",
+        Color="Not for the next track",Prompt="ACE metadata",
+        Listener=new(style.Name,"Private request","","Listener name")}).ToArray();
+    var music=Host.MusicBrief(tune,prior,false);
+    Check(!music.Requested && music.Temperature==1.05 && music.Seed==tune.Seed &&
+        Host.MusicBrief(tune with {Seed=937},prior,false).Seed==937,
+        "music sampling uses 1.05 and follows each new track seed");
+    Check(!music.Prompt.Contains(style.Sound) && !music.Prompt.Contains(tune.Prompt) &&
+        !music.Prompt.Contains(tune.Title) && !music.Prompt.Contains(tune.Color),
+        "catalogue instrumentation, fallback imagery and motifs stay out of Gemma's creative brief");
+    Check(music.Prompt.Contains("Focal sound 9") && music.Prompt.Contains("Focal sound 2") &&
+        !music.Prompt.Contains("Focal sound 1") && music.Prompt.Contains("Chosen texture 9") && music.Prompt.Contains("Shape 9") &&
+        !music.Prompt.Contains("Chosen texture 1") && !music.Prompt.Contains("Private") &&
+        !music.Prompt.Contains("Listener name") && !music.Prompt.Contains("Not for the next track") &&
+        !music.Prompt.Contains("ACE metadata"),
+        "bounded sound history uses the music director's choices without chat, lyrics or later metadata");
+    var picked=JsonSerializer.Deserialize<Tune>(JsonSerializer.Serialize(prior[^1]))!;
+    Check(picked.Orchestration==prior[^1].Orchestration,"instrumental choices survive a playback handover");
+    var wish=tune with {SetKey="E minor",Vocals=true,VocalLanguage="German",
+        Listener=new(style.Name,"Chosen texture 9 in the lead","","Listener name")};
+    var liveBrief=Host.MusicBrief(wish,prior,true);
+    Check(liveBrief.Prompt.Contains("Chosen texture 9 in the lead") && !liveBrief.Prompt.Contains("Listener name") &&
+        liveBrief.Prompt.Contains("136 BPM") && liveBrief.Prompt.Contains("E minor") &&
+        liveBrief.Prompt.Contains("German") && liveBrief.Temperature==1.05 && liveBrief.Requested &&
+        !liveBrief.Prompt.Contains("Focal sound 9") && !liveBrief.Prompt.Contains("Chosen texture 8"),
+        "a requested sound can recur in a set, alongside its fixed key, tempo and lyric language");
+    var fake=new JsonObject {["title"]="Borrowed Lenses",["theme"]="Windows after rain",
+        ["style"]="Floating trance",["mood"]="Light, reflective",["instruments"]="bowed ceramic resonators",
+        ["voice"]="low and clear",["language"]="German",["focus"]="singing bowls",["rest"]="unused sound",
+        ["arrangement"]="A held note fractures into three echoes",["bpm"]="182"};
+    var composed=Host.ApplyDesign(tune,prior,fake,false);
+    Check(composed.Bpm==136 && composed.Prompt.Contains("bowed ceramic resonators") &&
+        composed.Prompt.Contains("singing bowls") && composed.Orchestration?.Focus=="singing bowls" &&
+        !Ace.Caption(composed).Contains("unused sound") && !composed.Color.Contains("unused sound") &&
+        !composed.Prompt.Contains(style.Sound) && !composed.Prompt.Contains(tune.Prompt),
+        "model-selected timbre reaches the instrumental caption without a second fixed ensemble");
+    var requested=Host.ApplyDesign(wish,prior,fake,true);
+    Check(requested.Prompt.Contains("bowed ceramic resonators") && requested.Prompt.Contains("Chosen texture 9 in the lead") &&
+        requested.Prompt.Contains("German") && !requested.Prompt.Contains(style.Sound) && requested.Bpm==136,
+        "the model supplies the arrangement for a vocal request while preserving the requested features");
+    foreach(var item in new[]{composed,requested})
+    {
+        var options=new JsonObject{["caption"]=item.SetKey==null?Ace.Caption(item):Ace.LiveCaption(item),["lyrics"]="[Instrumental]"};
+        await Ace.Submit(item,options,_=>{},default,data=>{
+            Check(data["plan_caption"]?.ToString()==item.Prompt && data["caption"]!.ToString().Contains("bowed ceramic resonators"),
+                "ACE receives the chosen ensemble in both its input and its plan");
+            return Task.FromResult<JsonNode>(new JsonObject());
+        });
+    }
+    var compatibility=new JsonObject{["caption"]=Ace.Caption(composed),["lyrics"]="[Instrumental]"};
+    int planAttempts=0;
+    await Ace.Submit(composed,compatibility,_=>{},default,data=>{
+        if(++planAttempts==1)
+            throw new Local.ResponseError(System.Net.HttpStatusCode.BadRequest,"unknown parameter plan_caption");
+        return Task.FromResult<JsonNode>(new JsonObject());
+    });
+    Check(planAttempts==2 && !compatibility.ContainsKey("plan_caption") &&
+        compatibility["caption"]!.ToString()==Ace.Caption(composed),
+        "a server rejecting the optional plan field still gets the complete custom arrangement");
+    foreach(var item in new[]{tune,composed with { Prompt="Avoid </think> markers" },composed with {Prompt=new string('x',2049)}})
+        await Ace.Submit(item,new JsonObject{["caption"]="regular caption"},_=>{},default,data=>{
+            Check(!data.ContainsKey("plan_caption"),"unavailable or invalid custom plan keeps the normal ACE planning path");
+            return Task.FromResult<JsonNode>(new JsonObject());
+        });
+}
 if (args is ["--genres"])
 {
     Console.WriteLine(JsonSerializer.Serialize(Genre.All.Select(g => new { g.Name, g.Group, g.Search }), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
