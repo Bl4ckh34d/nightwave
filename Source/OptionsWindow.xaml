@@ -86,18 +86,11 @@
       </Border>
       <Grid>
         <DockPanel x:Name="StationPage" Margin="18,10,18,0">
-          <Grid DockPanel.Dock="Top">
-            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-            <StackPanel Orientation="Horizontal">
-              <CheckBox x:Name="EnableHost" Content="Enable narrator" VerticalAlignment="Center" FontWeight="SemiBold"/>
-              <CheckBox x:Name="Banter" Content="Explicit banter" Margin="10,0,0,0" IsEnabled="{Binding IsChecked, ElementName=EnableHost}"
-                        ToolTip="Give both hosts a cheekier delivery with occasional swearing."/>
-            </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" IsEnabled="{Binding IsChecked, ElementName=EnableHost}">
-              <RadioButton x:Name="Female" Content="Female   /   Mara" GroupName="Host" MinWidth="140"/>
-              <RadioButton x:Name="Male" Content="Male   /   Miles" GroupName="Host" MinWidth="140"/>
-            </StackPanel>
-          </Grid>
+          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+            <CheckBox x:Name="EnableHost" Content="Enable narrator" VerticalAlignment="Center" FontWeight="SemiBold"/>
+            <CheckBox x:Name="Banter" Content="Explicit banter" Margin="10,0,0,0" IsEnabled="{Binding IsChecked, ElementName=EnableHost}"
+                      ToolTip="Give Mara a cheekier delivery with occasional swearing."/>
+          </StackPanel>
           <DockPanel DockPanel.Dock="Top" Margin="0,4,0,0">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
               <RadioButton x:Name="Mixed" GroupName="Vocal" Content="Mixed" MinWidth="140" ToolTip="Songs with and without singing. Requests can ask for a language, voice or instrumental."/>

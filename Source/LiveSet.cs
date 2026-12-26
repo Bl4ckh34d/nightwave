@@ -9,7 +9,7 @@ internal static class SetControl
     const string Subject = @"(?:(?:the|a|our|this)\s+)?(?:live\s+)?set(?:\s+mode)?";
     static readonly Regex Request=new(
         @"^(?:/set\s+(?<mode>on|off)|" +
-        @"(?:(?:hey|hi|okay|ok)[, ]+\s*)?@?(?:Mara|Miles)[,!: ]+\s*" +
+        @"(?:(?:hey|hi|okay|ok)[, ]+\s*)?@?Mara[,!: ]+\s*" +
         @"(?:(?:can|could|will|would)\s+you\s+|let['’]s\s+)?(?:please[ ,]+)?" +
         @"(?:(?<mode>start|stop|end|finish|enable|disable|begin)\s+" + Subject +
         @"|(?:switch|turn)\s+(?:" + Subject + @"\s+(?<mode>on|off)|(?<mode>on|off)\s+" + Subject + @"))" +
@@ -127,7 +127,7 @@ internal sealed class SetTitle
         var title=raw?.Trim();
         if(title==null || title.Length is <3 or >32 ||
             !Regex.IsMatch(title,@"^[A-Za-z][A-Za-z'-]*(?: [A-Za-z][A-Za-z'-]*){0,3}$") ||
-            title is "Mara" or "Miles" or "Live Set" or "Nightwave") return null;
+            title is "Mara" or "Live Set" or "Nightwave") return null;
         return title;
     }
 

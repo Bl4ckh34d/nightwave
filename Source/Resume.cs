@@ -70,7 +70,7 @@ internal sealed partial class Mixer
                 {
                     output.Write(line!=null);
                     if (line==null) return;
-                    WriteMeta(output,new Speech(line.From,line.To,line.Host,line.ExplicitBanter,line.Script,line.Hype));
+                    WriteMeta(output,new Speech(line.From,line.To,Host.Name,line.ExplicitBanter,line.Script,line.Hype));
                     WriteAudio(output,line.Data);
                 }
                 void Put(Song? song)
@@ -148,8 +148,11 @@ internal sealed partial class Mixer
                 if (!input.ReadBoolean()) return null;
                 var voice=ReadMeta<Speech>(input);
                 var data=ReadAudio(input,Announcement.MaxSeconds*Hz);
+                // Consume the entire saved clip so the queue stays aligned, but never
+                // replay a previous presenter or a break recorded under different settings.
+                if (!options.Narrator || voice.Host!=Host.Name || voice.Banter!=options.ExplicitBanter) return null;
                 // Prior-session chat cursors have no meaning in the next session.
-                return new(voice.From,voice.To,voice.Host,data,voice.Banter,voice.Script){Hype=voice.Hype};
+                return new(voice.From,voice.To,data,voice.Banter,voice.Script){Hype=voice.Hype};
             }
             var first=Take(); var upcoming=Take(); var last=Take(); var fading=Take();
             var a=Line(); var b=Line(); var onAir=Line(); var aside=Line();
@@ -170,10 +173,10 @@ internal sealed partial class Mixer
             bridge=state.Bridge; speechEnd=state.SpeechEnd; intro=state.Intro;
             vocalFade=state.VocalFade; waiting=state.Waiting; commented=state.Commented; commentFrame=state.CommentFrame;
             songPost=chat?.FindPost(state.SongPost); commentPost=chat?.FindPost(state.CommentPost);
-            if (a!=null && a.Host==options.Host) Narrate(a);
-            if (b!=null && b.Host==options.Host) Narrate(b);
-            if (options.Narrator && onAir?.Host==options.Host && onAir.ExplicitBanter==options.ExplicitBanter) live=onAir;
-            if (options.Narrator && aside?.Host==options.Host && aside.ExplicitBanter==options.ExplicitBanter) comment=aside;
+            if (a!=null) Narrate(a);
+            if (b!=null) Narrate(b);
+            live=onAir;
+            comment=aside;
             if(performance)
             {
                 RestorePerformance(input,options,Take,Line);

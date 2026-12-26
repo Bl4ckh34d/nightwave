@@ -26,7 +26,7 @@ internal partial class SetupWindow : Window
         LocationBox.Text = string.IsNullOrEmpty(models.InstallFolder) ? Install.DefaultFolder : models.InstallFolder;
         Components.Text = Install.Ready(models)
             ? "Your music, text and speech engines were found. Setup will check them and add any missing streaming tools."
-            : "Set up ACE Music for songs, Gemma with llama.cpp for writing and VoxCPM2 for the hosts. Existing paths are reused.";
+            : "Set up ACE Music for songs, Gemma with llama.cpp for writing and VoxCPM2 for Mara. Existing paths are reused.";
         if (Install.Ready(models)) Go.Content = "Check installation";
         Loaded += async (_, _) => Hardware.Text = await Install.Hardware(CancellationToken.None);
     }

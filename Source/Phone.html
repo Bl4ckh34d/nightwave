@@ -266,12 +266,11 @@ fieldset:disabled label { cursor: default; color: var(--soft); background: var(-
 label { display: flex; align-items: center; gap: 8px; font-size: 15px; cursor: pointer; min-height: 44px; overflow-wrap: anywhere }
 input { accent-color: var(--mint) }
 input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
-input[type=checkbox],input[type=radio] { width: 18px; height: 18px; margin: 0; flex: none }
-.voice label, input[type=search], select {
+input[type=checkbox] { width: 18px; height: 18px; margin: 0; flex: none }
+input[type=search], select {
     background: var(--ink); border: 1px solid var(--ridge); padding: 8px;
     border-radius: 3px; min-height: 44px; color: var(--text);
 }
-.voice label:has(:checked) { border-color: var(--mint); color: var(--mint) }
 .length { margin: 4px 0; justify-content: space-between }
 #lengthRange[hidden] { display: none }
 #lengthRange { margin-bottom: 4px }
@@ -728,10 +727,6 @@ button[aria-busy="true"] { cursor: progress }
           <label><input type="checkbox" id="narrator">Enable narrator</label>
           <label><input type="checkbox" id="banter">Explicit banter</label>
         </div>
-        <fieldset class="twins voice" aria-label="Narrator voice" id="voices">
-          <label><input type="radio" name="voice" id="mara">Female / Mara</label>
-          <label><input type="radio" name="voice" id="miles">Male / Miles</label>
-        </fieldset>
         <label class="length">Song vocals
           <select id="mixed"><option value="yes">Mixed</option><option value="no">Instrumental only</option></select>
         </label>
@@ -847,7 +842,7 @@ function count() {
     const size = checked.size;
     byId('count').textContent = size + ' of ' + all.length;
     byId('save').disabled = !size || saving || editor.disabled;
-    byId('voices').disabled = byId('banter').disabled = !byId('narrator').checked;
+    byId('banter').disabled = !byId('narrator').checked;
     byId('message').textContent = size ? '' : 'Select at least one genre.';
 }
 function drawPage(resetScroll = true) {
@@ -949,7 +944,6 @@ function fill(data) {
     defaults = data.defaults;
     byId('narrator').checked = original.narrator;
     byId('banter').checked = original.explicitBanter;
-    byId(original.male ? 'miles' : 'mara').checked = true;
     byId('liveSet').checked = !!original.liveSet;
     const setPreset = byId('setPreset');
     setPreset.replaceChildren(...data.setPresets.map(item => new Option(item.name, item.name)));
@@ -1004,7 +998,7 @@ filter.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); filter.bl
 byId('program').onsubmit = async event => {
     event.preventDefault();
     if (byId('save').disabled || saving) return;
-    const after = {genres:selected(),narrator:byId('narrator').checked,male:byId('miles').checked,
+    const after = {genres:selected(),narrator:byId('narrator').checked,
         narratorFiles:Number(byId('keepNarrator').value),musicFiles:Number(byId('keepMusic').value),
         liveSet:byId('liveSet').checked, setPreset:byId('setPreset').value, mixed:byId('mixed').value === 'yes',visual:Number(byId('preset').value),visualSeconds:byId('shuffle').checked ? (byId('bySong').checked ? -1 : rates[rate]) : 0,
         randomRange:{min:Number(minTrack.value),max:Number(maxTrack.value)},

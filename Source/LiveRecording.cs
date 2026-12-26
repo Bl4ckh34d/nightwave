@@ -181,7 +181,7 @@ internal sealed partial class Radio
             {
                 if(archive==null || !Options.KeepMusic) return;
                 var tune=new Tune(title,"Live Set",bpm,"","",Random.Shared.Next(1,int.MaxValue));
-                string path=RecordingLibrary.Destination(tune,null);
+                string path=RecordingLibrary.Destination(tune,voice:false);
                 RecordingLibrary.VerifyFolder(Paths.Songs);
                 File.Move(temp,path);
                 MusicSaveError=archive.Apply(false,Options.MusicFiles,saved:path,id:Guid.NewGuid());

@@ -181,7 +181,6 @@ internal record Settings
     public string[] Genres { get; init; } = Genre.Defaults;
     public bool Narrator { get; init; } = true;
     public bool ExplicitBanter { get; init; } = true;
-    public bool Male { get; init; }
     public bool Compact { get; init; } = true;
     public PanelPosition? ChatWindow { get; init; }
     public PanelPosition? PlaylistWindow { get; init; }
@@ -193,8 +192,6 @@ internal record Settings
     public int RestoreVolume { get; init; } = 15;
     public int Seconds { get; init; } = 165;
     public SongRange RandomRange { get; init; } = SongRange.Default;
-    [System.Text.Json.Serialization.JsonIgnore]
-    public string Host => Male ? "Miles" : "Mara";
     public static Settings Load()
     {
         try

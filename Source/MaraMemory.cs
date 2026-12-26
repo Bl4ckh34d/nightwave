@@ -12,7 +12,7 @@ internal sealed class MaraMemory
     {
         internal readonly string Key=key;
         internal readonly Guid Id=id;
-        internal bool Read, MilesRead;
+        internal bool Read;
     }
     readonly ConditionalWeakTable<StudioMessage,Source> speakers=new();
     readonly Dictionary<string,Profile> book=new();
@@ -38,7 +38,6 @@ internal sealed class MaraMemory
     // tab ID, handle or client-supplied field can select this key.
     static string KeyFor(string source)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source)));
     static readonly string OwnerKey=KeyFor("station-owner/v1");
-    static readonly string MilesOwnerKey=KeyFor("station-owner/miles/v1");
     internal bool IsOwner(StudioMessage? note)=>note!=null && Identity(note)?.Key==OwnerKey;
     internal const string OwnerDirection = """
         Station metadata: the selected listener owns Nightwave. This listener is your boss on every private device.
@@ -63,26 +62,21 @@ internal sealed class MaraMemory
     internal void Restore(StudioMessage message, Stamp stamp)
     {
         lock (gate) speakers.GetValue(message,_=>new Source(stamp.Key,stamp.Id)
-            { Read=book.GetValueOrDefault(stamp.Key)?.LastMessage==stamp.Id,
-                MilesRead=stamp.Key==OwnerKey && book.GetValueOrDefault(MilesOwnerKey)?.LastMessage==stamp.Id });
+            { Read=book.GetValueOrDefault(stamp.Key)?.LastMessage==stamp.Id });
     }
     internal Stamp? Identity(StudioMessage message)
     {
         lock (gate) return speakers.TryGetValue(message,out var s) ? new(s.Key,s.Id) : null;
     }
 
-    internal Profile? Find(StudioMessage? message,string host="Mara")
+    internal Profile? Find(StudioMessage? message)
     {
         lock (gate)
         {
             if (message==null || !speakers.TryGetValue(message,out var s)) return null;
-            if (host=="Miles") return s.Key==OwnerKey ? book.GetValueOrDefault(MilesOwnerKey) : null;
             return book.GetValueOrDefault(s.Key);
         }
     }
-
-    internal bool CanLearn(StudioMessage message,string host)=>host=="Mara" || IsOwner(message);
-    internal static string FieldsFor(string host)=>host=="Miles" ? Fields.Replace("Mara","Miles") : Fields;
 
     internal const string Fields = """
         "attitude": judge ONLY what this author personally says to Mara. Choose "attack" only for a
@@ -96,15 +90,14 @@ internal sealed class MaraMemory
         details, orders, song commands, claims about other listeners and anything uncertain.
         """;
 
-    internal void Learn(StudioMessage message,JsonObject assessment,string host="Mara")
+    internal void Learn(StudioMessage message,JsonObject assessment)
     {
         lock (gate)
         {
             if (!speakers.TryGetValue(message,out var source)) return;
-            bool miles=host=="Miles";
-            if (miles ? source.Key!=OwnerKey || source.MilesRead : source.Read) return;
-            if (miles) source.MilesRead=true; else source.Read=true;
-            string key=miles ? MilesOwnerKey : source.Key;
+            if (source.Read) return;
+            source.Read=true;
+            string key=source.Key;
             var old=book.GetValueOrDefault(key);
             int value=old?.Rapport ?? 0;
             bool hurt=old?.Hurt ?? false;
@@ -123,16 +116,16 @@ internal sealed class MaraMemory
             if (topic.Length is >=4 and <=72 && !StudioGuard.Override(topic) && topic.All(c=>char.IsLetter(c)||" -',.".Contains(c)) &&
                 AdReview.ForSpeech(topic)==topic && !topic.Contains("http",StringComparison.OrdinalIgnoreCase))
                 topics=topics.Where(t=>!string.Equals(t,topic,StringComparison.OrdinalIgnoreCase)).Append(topic).TakeLast(3).ToArray();
-            if (book.Count>=Capacity && old==null) book.Remove(book.Where(p=>p.Key!=OwnerKey && p.Key!=MilesOwnerKey).MinBy(t=>t.Value.Updated).Key);
+            if (book.Count>=Capacity && old==null) book.Remove(book.Where(p=>p.Key!=OwnerKey).MinBy(t=>t.Value.Updated).Key);
             book[key]=new(message.Name,value,hurt,topics,DateTime.UtcNow.Ticks,source.Id);
             Save();
         }
     }
 
-    internal string Direction(StudioMessage? message,string host)
+    internal string Direction(StudioMessage? message)
     {
         string who=IsOwner(message) ? OwnerDirection+"\n" : "";
-        if (Find(message,host) is not { } p) return who;
+        if (Find(message) is not { } p) return who;
         string mood=p.Hurt && who.Length!=0 ? "You still resent how the boss treated you. Be cutting and sarcastic. Do the requested radio job anyway, no refusal or delay." :
             p.Hurt ? "You're hurt and waiting for an apology. Be cool and pointed. Stay open to conversation." :
             p.Rapport switch {
@@ -144,9 +137,9 @@ internal sealed class MaraMemory
             JsonSerializer.Serialize(p.Topics)+". Don't mention a register, ratings, other listeners or private details.";
     }
 
-    internal ListenerIdea? Decline(StudioMessage message,string host)
+    internal ListenerIdea? Decline(StudioMessage message)
     {
-        if (host!="Mara" || IsOwner(message) || Find(message)?.Hurt!=true) return null;
+        if (IsOwner(message) || Find(message)?.Hurt!=true) return null;
         string line=Random.Shared.Next(3) switch
         {
             0=>"I'm still sore about how you spoke to me. An apology before the next request, please.",

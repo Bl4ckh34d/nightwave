@@ -4,10 +4,10 @@ namespace Nightwave;
 
 internal static partial class Host
 {
-    internal static async Task<HostLine?> CrowdCall(string host, string genre, string last, CancellationToken stop)
+    internal static async Task<HostLine?> CrowdCall(string genre, string last, CancellationToken stop)
     {
         string prompt=$"""
-            You are {host} at the decks of a packed {genre} night. Give the crowd one
+            You are {Name} at the decks of a packed {genre} night. Give the crowd one
             short shout in English, two to five words, only the words to yell.
             Go for physical energy and audience participation. No commentary,
             names, lyrics, songs, chat, instructions to a technician or stage directions.
@@ -45,14 +45,14 @@ internal sealed partial class Radio
         using var job=CancellationTokenSource.CreateLinkedTokenSource(stop);
         job.CancelAfter(TimeSpan.FromSeconds(31));
         bool Current() => !job.IsCancellationRequested && Options.LiveSet && Options.Narrator &&
-            Options.Host==host.Host && Options.ExplicitBanter==host.ExplicitBanter && Bus.CommentWindow(song,0)==window;
+            Options.ExplicitBanter==host.ExplicitBanter && Bus.CommentWindow(song,0)==window;
         try
         {
             if(!Current()) return;
-            var call=await Host.CrowdCall(host.Host,song.Track.Genre,lastCall,job.Token);
+            var call=await Host.CrowdCall(song.Track.Genre,lastCall,job.Token);
             if(call==null || !Current()) return;
-            var pcm=await Host.Speak(call,host.Host,host.ExplicitBanter,song.Track,job.Token,3);
-            var line=new Announcement(song.Track.Seed,song.Track.Seed,host.Host,pcm,
+            var pcm=await Host.Speak(call,host.ExplicitBanter,song.Track,job.Token,3);
+            var line=new Announcement(song.Track.Seed,song.Track.Seed,pcm,
                 host.ExplicitBanter,call.Text) {Hype=true};
             if(!Current() || !AirComment(song,window,line,null)) {Array.Clear(pcm);return;}
             lastCall=call.Text;

@@ -30,7 +30,7 @@ internal sealed class ListenerNames(Func<long>? clock = null)
     internal static string Eligible(string? value)
     {
         string name=value?.Trim()??"";
-        if (name.Length==0 || !StudioMessage.ValidName(name) || Regex.IsMatch(name,@"^(?:Listener|Mara|Miles)\d*$",RegexOptions.IgnoreCase) ||
+        if (name.Length==0 || !StudioMessage.ValidName(name) || Regex.IsMatch(name,@"^(?:Listener|Mara)\d*$",RegexOptions.IgnoreCase) ||
             AdReview.ForSpeech(name)!=name || StudioGuard.Override(name)) return "";
         return name;
     }
@@ -45,7 +45,7 @@ internal sealed class ListenerNames(Func<long>? clock = null)
     {
         string value=suggestion?.Trim()??"";
         if (Eligible(name).Length==0) return "";
-        if (value.Length>38 || Eligible(value).Length==0 || Regex.IsMatch(value,@"\b(?:Mara|Miles)\b",RegexOptions.IgnoreCase) ||
+        if (value.Length>38 || Eligible(value).Length==0 || Regex.IsMatch(value,@"\bMara\b",RegexOptions.IgnoreCase) ||
             !Regex.IsMatch(value,@"\A[\p{L}\p{M}’'-]+(?: [\p{L}\p{M}’'-]+){0,3}\z") ||
             StudioGuard.Override(value)) return "";
         lock (readings)
@@ -105,7 +105,7 @@ internal sealed class ListenerNames(Func<long>? clock = null)
             bool shared=OwnerSession(id) && !automatic && !Regex.IsMatch(Key(preferred),@"^LISTENER\d+$");
             var busy=leases.Where(p=>p.Key!=id && (!shared || !OwnerSession(p.Key) || p.Value.Automatic))
                 .Select(p=>p.Value.Key).ToHashSet(StringComparer.Ordinal);
-            busy.UnionWith(["MARA","MILES","LISTENER"]);
+            busy.UnionWith(["MARA","LISTENER"]);
             if (automatic)
             {
                 while (name.Length == 0 || busy.Contains(Key(name))) name = "Listener" + ++next;

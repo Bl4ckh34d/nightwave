@@ -27,7 +27,7 @@
           <TextBlock x:Name="Space" TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource Mint}"/>
           <TextBlock x:Name="Hardware" TextWrapping="Wrap" Margin="0,12,0,4" Text="Checking your graphics card…" Foreground="{StaticResource Amber}"/>
           <TextBlock x:Name="Components" TextWrapping="Wrap" Margin="0,8,0,0" Foreground="{StaticResource Text}"/>
-          <CheckBox x:Name="Effects" Content="Add Sophon sound effects for the hosts" Margin="0,8,0,0"
+          <CheckBox x:Name="Effects" Content="Add Sophon sound effects for Mara" Margin="0,8,0,0"
                     Checked="Recheck" Unchecked="Recheck" Foreground="{StaticResource Text}"/>
           <TextBlock TextWrapping="Wrap" Margin="0,6,0,0" FontSize="13" Foreground="{StaticResource Soft}">
             Setup includes Python, PyTorch, CUDA libraries and FFmpeg. Windows may ask to install missing Microsoft Visual C++ and WebView2 runtimes. Your GPU driver stays unchanged. Review the

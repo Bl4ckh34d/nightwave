@@ -95,14 +95,14 @@ internal sealed record LyricRequest(string Brief,string? Literal,bool Only)
             Theme=theme.Length>0?theme:"A distinctive melodic hook and rhythmic phrasing" };
     }
 
-    internal ListenerIdea Fallback(StudioMessage message,string host,bool banter,bool mixed=true)
+    internal ListenerIdea Fallback(StudioMessage message,bool banter,bool mixed=true)
     {
         var topic=Topic.Match(Brief);
         var theme=topic.Success ? topic.Groups[1].Value : "";
         var address=ListenerNames.Reading(message.Name);
         return Apply(new ListenerIdea(Genre.DirectRequest(Brief)?.Name??"",theme,
             (string.IsNullOrWhiteSpace(address)?"":address+", ")+(mixed?"your words are on the air!":"we're playing instrumentals right now."),message.Name)
-            { Context=new(message.Text,host,banter,"request","","") });
+            { Context=new(message.Text,Host.Name,banter,"request","","") });
     }
 
     internal string Instruction() =>

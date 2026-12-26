@@ -21,12 +21,12 @@ internal record Shortlist(Guid RequestId);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal record PhoneOptions([property: JsonRequired] string[] Genres, [property: JsonRequired] bool Narrator,
-    [property: JsonRequired] bool Male, [property: JsonRequired] bool ExplicitBanter, [property: JsonRequired] int Seconds,
+    [property: JsonRequired] bool ExplicitBanter, [property: JsonRequired] int Seconds,
     [property: JsonRequired] bool Mixed, [property: JsonRequired] int Visual, [property: JsonRequired] int VisualSeconds,
     [property: JsonRequired] Retention NarratorFiles, [property: JsonRequired] Retention MusicFiles,
     [property: JsonRequired] SongRange RandomRange, bool LiveSet = false,string SetPreset=SetStyles.Auto)
 {
-    public static PhoneOptions From(Settings s) => new(s.Genres, s.Narrator, s.Male, s.ExplicitBanter, s.Seconds,
+    public static PhoneOptions From(Settings s) => new(s.Genres, s.Narrator, s.ExplicitBanter, s.Seconds,
         s.Mixed, s.Visual, s.VisualSeconds, s.NarratorFiles, s.MusicFiles, s.RandomRange, s.LiveSet,s.SetPreset);
 }
 
@@ -47,7 +47,7 @@ internal record PhoneChange(PhoneOptions Before, PhoneOptions After)
             (Before with { Genres = current.Genres }) != PhoneOptions.From(current)) return 409;
         updated = current with
         {
-            Genres = valid, Narrator = After.Narrator, Male = After.Male,
+            Genres = valid, Narrator = After.Narrator,
             ExplicitBanter = After.ExplicitBanter, Seconds = After.Seconds, RandomRange = After.RandomRange,
             NarratorFiles = After.NarratorFiles, MusicFiles = After.MusicFiles,
             SessionBpm=current.LiveSet && After.LiveSet ? current.SessionBpm : 0,
@@ -518,7 +518,7 @@ internal sealed class PhoneServer(Radio radio, Func<Task<bool>> tuneIn,
             seconds = Math.Round((head?.Frame ?? bus.Frame) / (double)Song.Hz, 3),
             length = head?.Duration ?? (int)(bus.Now?.Length ?? 0),
             next = next?.Title, nextGenre = next?.Genre,
-            host = speaker ?? (radio.Options.Narrator ? radio.Options.Host : null),
+            host = speaker ?? (radio.Options.Narrator ? Host.Name : null),
             speaking = speaker != null, status = delayed ? "Ready" : radio.Fault == null ? radio.QueueStatus : visitor ? "Retrying" : radio.Fault,
             stationPaused = radio.Bus.StationPaused, shared = !visitor && ValidInvite(radio.Options.GuestKey),
             studioPost = kick != null ? null : (head == null ? bus.Comment : head.ChatPost?.Subject) ?? t?.Listener?.OnAir,

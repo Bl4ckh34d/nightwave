@@ -358,7 +358,7 @@ static class Review
                 if (radio.Inbox.Peek() != sent || player.Note.Text != "" || player.ListenerName.Text != sent.Name)
                     throw new Exception("Studio inbox");
                 two.ChatPost = radio.Inbox.Chat.Find(radio.Inbox.Peek()!);
-                radio.Bus.Narrate(new(one.Track.Seed,two.Track.Seed,"Mara",new float[Song.Hz],Script:"Hey Lena! This next bit of trance is for you."));
+                radio.Bus.Narrate(new(one.Track.Seed,two.Track.Seed,new float[Song.Hz],Script:"Hey Lena! This next bit of trance is for you."));
                 radio.Inbox.Delivered(sent);
                 if (radio.Names.Claim("friend","lena") != "lena2") throw new Exception("Desktop name reservation");
                 player.ListenerName.Text = "Alex";
@@ -399,7 +399,7 @@ static class Review
                 VerifySize(570, 386);
                 DockedSnapshot(player, 1242, 386, Path.Combine(destination,"panels.png"));
                 Capture(player.ListWindow.Frame, Path.Combine(destination,"playlist.png"));
-                radio.Bus.Narrate(new(two.Track.Seed, three.Track.Seed, "Mara", new float[Song.Hz],
+                radio.Bus.Narrate(new(two.Track.Seed, three.Track.Seed, new float[Song.Hz],
                     Script: "Night bus crew, watch those city lights blur. Here's After Hours."));
                 for (int step = 0; step < 11; step++)
                 {
@@ -413,7 +413,7 @@ static class Review
                 if (player.Messages.Items.Count != 4 || player.Messages.Items[3] is not ChatLine
                     { Transition: true, Name: "Mara", Song: "After Hours", Reply: null })
                     throw new Exception("Unprompted transition in chat");
-                radio.Inbox.Chat.FinishTyping(radio.Inbox.Chat.Recent(forTyping:true),"Mara","Save me a window seat!");
+                radio.Inbox.Chat.FinishTyping(radio.Inbox.Chat.Recent(forTyping:true),"Save me a window seat!");
                 player.RefreshUI();
                 await Task.Delay(50);
                 if (player.Messages.Items[4] is not ChatLine { ChatTo: "Alex", Name: "Mara", Reply: null, Quote.Name: "Alex" })
@@ -661,10 +661,9 @@ static class Review
             if (dialog.Groups.Children.Count != 1) throw new Exception("Empty search");
             dialog.Search.Clear();
             dialog.EnableHost.IsChecked = false;
-            if (dialog.Female.IsEnabled || dialog.Male.IsEnabled || dialog.Banter.IsEnabled) throw new Exception("Narrator disabled");
+            if (dialog.Banter.IsEnabled) throw new Exception("Narrator disabled");
             dialog.EnableHost.IsChecked = true;
-            dialog.Male.IsChecked = true;
-            if (dialog.Female.IsChecked == true) throw new Exception("Voice group");
+            if (!dialog.Banter.IsEnabled) throw new Exception("Banter unavailable with narrator enabled");
             dialog.VisualTab.IsChecked = true;
             await Task.Delay(90);
             if (!dialog.VisualPage.IsVisible || dialog.Presets.Children.Count != 48 || dialog.Shuffle.IsChecked != true || dialog.Interval.Text != "30 sec")
@@ -692,7 +691,6 @@ static class Review
             bool missingChoiceRejected = false;
             saveTest.ContentRendered += (_, _) =>
             {
-                saveTest.Male.IsChecked = true;
                 saveTest.Instrumental.IsChecked = true;
                 ((RadioButton)saveTest.Presets.Children[47]).IsChecked = true;
                 saveTest.Shuffle.IsChecked = false;
@@ -710,7 +708,7 @@ static class Review
                 saveTest.EnablePhone.IsChecked = true;
                 saveTest.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             };
-            if (saveTest.ShowDialog() != true || !missingChoiceRejected || Settings.Load() is not { MusicFiles: Retention.Limited, NarratorFiles: Retention.None, Visual: 47, VisualSeconds: 0, Mixed: false, Male: true, Narrator: false, ExplicitBanter: false, Seconds: 0, RandomRange: { Min:180, Max:300 }, Compact: true, PhoneEnabled: true })
+            if (saveTest.ShowDialog() != true || !missingChoiceRejected || Settings.Load() is not { MusicFiles: Retention.Limited, NarratorFiles: Retention.None, Visual: 47, VisualSeconds: 0, Mixed: false, Narrator: false, ExplicitBanter: false, Seconds: 0, RandomRange: { Min:180, Max:300 }, Compact: true, PhoneEnabled: true })
                 throw new Exception("Settings roundtrip");
             File.WriteAllText(Path.Combine(destination, "review.log"), "OK");
             Application.Current.Shutdown(0);

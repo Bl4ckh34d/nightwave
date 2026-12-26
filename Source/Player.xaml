@@ -49,7 +49,7 @@
           </Grid>
         </Grid>
         <TextBlock Margin="12,16" x:Name="ChatEmpty" TextWrapping="Wrap" Foreground="{StaticResource Soft}"
-                   Text="Chat with listeners. The hosts follow the conversation. Use @ for a direct question or song request."/>
+                   Text="Chat with listeners. Mara follows the conversation. Use @ for a direct question or song request."/>
         <ScrollViewer x:Name="Conversation" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <ItemsControl x:Name="Messages" AutomationProperties.Name="Studio chat messages">
             <ItemsControl.ItemTemplate>

@@ -103,9 +103,9 @@ internal static class LivePair
         {
             Tick(260); n+=260;
             spoken="Hands up!";
-            var line=await Host.Speak(new HostLine(spoken,"excited"),"Mara",true,a.Track,default,3);
+            var line=await Host.Speak(new HostLine(spoken,"excited"),true,a.Track,default,3);
             var span=bus.CommentWindow(a,0);
-            check(span!=null && bus.Comment(a,span.Value,new Announcement(10,10,"Mara",line,Script:spoken){Hype=true},null),
+            check(span!=null && bus.Comment(a,span.Value,new Announcement(10,10,line,Script:spoken){Hype=true},null),
                 "VoxCPM2 studio voice enters the live mix");
         }
         while(bus.State.Now==a && n<1550)

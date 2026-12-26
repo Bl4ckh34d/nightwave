@@ -348,6 +348,14 @@ def check(browser, url, guest):
         for music, narrator in (("0","2"), ("1","1"), ("2","0")):
             page.locator("#settings").tap()
             page.locator("#keepMusic:enabled").wait_for(timeout=3500)
+            assert page.locator('#options input[name="voice"]').count() == 0
+            if music == "0":
+                narration, banter = page.locator("#narrator"), page.locator("#banter")
+                assert narration.is_checked() and banter.is_enabled()
+                narration.uncheck()
+                assert banter.is_disabled() and page.locator("#mixed").is_enabled()
+                narration.check()
+                assert banter.is_enabled()
             duration, low, high = (page.locator("#"+key) for key in ("seconds","minTrack","maxTrack"))
             if music == "0":
                 live=page.locator("#liveSet")
@@ -436,7 +444,7 @@ def check(browser, url, guest):
     page.locator("#note").fill("Any downtempo next?" if guest else "This mix is <perfect>.")
     page.locator("#openChat").tap()
     page.locator("#chatLog .transition").last.wait_for(timeout=5000)
-    assert page.locator("#chatLog .transition strong").all_text_contents() == ["Miles", "Mara"]
+    assert page.locator("#chatLog .transition strong").all_text_contents() == ["Mara", "Mara"]
     assert page.locator("#chatLog .transition small").first.inner_text() == "Night Lines"
     assert page.locator("#chatLog .transition p").first.inner_text() == "Still feeling that bass? Night Lines takes us into trance."
     assert "Jules" in page.locator("#chatLog .transition blockquote").inner_text()
@@ -543,7 +551,7 @@ def check(browser, url, guest):
     tracks = detach("playlist")
     assert floating.locator("#note").input_value() == "Keep my draft"
     assert tracks.locator("#songs li").count() == 5
-    assert floating.locator("#chatLog .transition strong").all_text_contents() == ["Miles", "Mara"]
+    assert floating.locator("#chatLog .transition strong").all_text_contents() == ["Mara", "Mara"]
     if guest:
         floating.locator("#note").fill("Posted from a separate window")
         floating.locator("#submitNote").click()

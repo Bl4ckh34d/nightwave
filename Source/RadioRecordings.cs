@@ -96,21 +96,21 @@ internal sealed partial class Radio
         ? new TrackFile(new Tune("Nightwave announcement","Speech",0,"","",0),0) : new TrackFile(item.Row);
 
     internal Task SaveMusic(Song song, byte[] master) =>
-        Save(song.Track,song.Download,master,null,null);
+        Save(song.Track,song.Download,master,null);
 
-    internal Task SaveVoice(Tune track, float[] data, string host, bool owned = false) =>
-        Save(track,new TrackFile(new Tune("Nightwave announcement","Speech",0,"","",0),data.Length/Song.Hz),null,owned ? data : data.ToArray(),host);
+    internal Task SaveVoice(Tune track, float[] data, bool owned = false) =>
+        Save(track,new TrackFile(new Tune("Nightwave announcement","Speech",0,"","",0),data.Length/Song.Hz),null,owned ? data : data.ToArray());
 
     // Live exports run independently of the legacy queue and the mixer. The
     // station owns just one MP3 for both the live cache and the permanent file.
-    Task Save(Tune tune, TrackFile file, byte[]? master, float[]? speech, string? host)
+    Task Save(Tune tune, TrackFile file, byte[]? master, float[]? speech)
     {
-        bool voice = host != null;
+        bool voice = speech != null;
         lock (storage)
         {
             if (voice ? !Options.KeepNarrator : !Options.KeepMusic) return Task.CompletedTask;
             if (!voice) preparing.TryAdd(file.Id,0);
-            string path = RecordingLibrary.Destination(tune,host);
+            string path = RecordingLibrary.Destination(tune,voice);
             var task = Task.Run(async () =>
             {
                 try

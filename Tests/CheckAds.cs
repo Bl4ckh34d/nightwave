@@ -36,7 +36,7 @@ internal static class CheckAds
             "Here's a meme https://memes.example/discount", "https://example.com/buy-now?coupon=FREE",
             "Get a load of this https://youtu.be/beat", "Try my new remix at https://soundcloud.com/dj/track",
             "Join me for a listen https://open.spotify.com/track/5",
-            "Buy some better ears, Miles!", "What the hell is that kick drum?" })
+            "Buy some better ears, Mara!", "What the hell is that kick drum?" })
             check(await review.Check(message,CancellationToken.None)==false && calls==0,"ordinary guest chat bypasses ad review");
         check(await review.Check(Pitch,CancellationToken.None)==true && calls==1,
             "confirmed ad requires a sales pitch and a matching model quote");

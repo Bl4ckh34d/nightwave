@@ -12,7 +12,7 @@ internal record StudioMessage(string Text, string Name = "")
     internal void MarkSent(DateTimeOffset time)=>sent.AddOrUpdate(this,new(time));
 
     // Only an explicit @ tag, request command or clear music request is direct.
-    // Listeners can talk about the hosts without reserving a production slot.
+    // Listeners can talk about Mara without reserving a production slot.
     internal bool ToStudio
     {
         get
@@ -21,9 +21,9 @@ internal record StudioMessage(string Text, string Name = "")
             if (Regex.IsMatch(Text, @"^(?:/(?:request|dj)\b|(?:song request|request|musikwunsch|wunsch)\s*:)", match))
                 return true;
             // Explaining how to tag the DJ is ordinary conversation.
-            if (Regex.IsMatch(Text, @"\b(?:have to|need to|must|just) (?:write|type|use) @(?:mara|miles|dj|studio)\b|\bmusst @(?:mara|miles|dj|studio) (?:schreiben|tippen)\b", match)
+            if (Regex.IsMatch(Text, @"\b(?:have to|need to|must|just) (?:write|type|use) @(?:mara|dj|studio)\b|\bmusst @(?:mara|dj|studio) (?:schreiben|tippen)\b", match)
                 && !Text.StartsWith('@')) return false;
-            if (Regex.IsMatch(Text, @"(?:^|\s)@(?:mara|miles|dj|studio)\b", match))
+            if (Regex.IsMatch(Text, @"(?:^|\s)@(?:mara|dj|studio)\b", match))
                 return true;
             if (Text.StartsWith('@')) return false;
             if (Regex.IsMatch(Text, PlayCommand, match) || LyricRequest.Read(Text)!=null)
@@ -40,7 +40,7 @@ internal record StudioMessage(string Text, string Name = "")
         get
         {
             const RegexOptions match = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
-            var body = Regex.Replace(Text, @"^(?:(?:hey|hi) )?(?:@(?:mara|miles|dj|studio)\b|/dj\b)[,!: ]*", "", match);
+            var body = Regex.Replace(Text, @"^(?:(?:hey|hi) )?(?:@(?:mara|dj|studio)\b|/dj\b)[,!: ]*", "", match);
             return Regex.IsMatch(body, @"^(?:/request\b|(?:song request|request|musikwunsch|wunsch)\s*:)", match) ||
                 Regex.IsMatch(body, PlayCommand, match) || Tempo.Direction(body) || Genre.DirectRequest(body)!=null || LyricRequest.Read(body)!=null;
         }
@@ -108,7 +108,7 @@ internal sealed partial class StudioChat(Func<long>? clock = null, Func<double>?
         internal Dictionary<string,HashSet<string>>? Votes;
         internal bool Direct => direct;
         internal bool FromHost => transition || chatTo != null;
-        internal string[] HostLines(string presenter)=>chat.RecentLines(presenter);
+        internal string[] HostLines()=>chat.RecentLines();
         internal bool StationOwner { get; init; }
         internal long ReadyAt { get; private set; }
         // Draw once per arrival, never on each scheduler poll.
@@ -120,15 +120,15 @@ internal sealed partial class StudioChat(Func<long>? clock = null, Func<double>?
         internal Post? Source { get; private set; }
         internal StudioMessage? Subject => midSong ? Source?.Note : null;
         // Bind the two channels to this exact post, never to a nickname or
-        // identical message text. A host change starts a separate viewpoint.
-        volatile StudioMessage? typedAnswer, voiceAnswer;
-        internal string? TypedBy(string dj)=>typedAnswer is { } answer && answer.Name==dj ? answer.Text : null;
-        internal string? VoicedBy(string dj)=>voiceAnswer is { } answer && answer.Name==dj ? answer.Text : null;
-        internal void PrepareVoice(string dj,string text)=>voiceAnswer=new(text,dj);
-        internal void WriteReply(string hostName, string answer)
+        // identical message text.
+        volatile string? typedAnswer, voiceAnswer;
+        internal string? TypedReply => typedAnswer;
+        internal string? SpokenReply => voiceAnswer;
+        internal void PrepareVoice(string text) => voiceAnswer=text;
+        internal void WriteReply(string answer)
         {
-            var line=new StudioMessage(answer,hostName);
-            typedAnswer=line;
+            var line=new StudioMessage(answer,Host.Name);
+            typedAnswer=answer;
             new Post(chat,line,direct:false,chatTo:note.Name) { Source=this }.Publish();
         }
         volatile string? song;
@@ -142,8 +142,8 @@ internal sealed partial class StudioChat(Func<long>? clock = null, Func<double>?
             script = line.Reply;
             savedQuote = line.Quote;
             if (chatTo!=null && line.Quote is { } quote && chat.FindPost(quote.Id) is { Direct:true, FromHost:false } original &&
-                quote.Text==original.Note.Text && note.Name is "Mara" or "Miles")
-                original.typedAnswer=note;
+                quote.Text==original.Note.Text && note.Name == Host.Name)
+                original.typedAnswer=note.Text;
             song = line.Song;
             heard = song != null;
             chat.posts[Id % Capacity] = this;
@@ -172,20 +172,20 @@ internal sealed partial class StudioChat(Func<long>? clock = null, Func<double>?
                     Source = replyingTo;
                     // A transition may also include a different person's aside.
                     // Keep the isolated answer captured when we queued it.
-                    if (midSong || Source.VoicedBy(note.Name)==null) Source.voiceAnswer=note;
+                    if (note.Name==Host.Name && (midSong || Source.SpokenReply==null)) Source.voiceAnswer=note.Text;
                 }
                 song = title;
                 Publish();
                 return;
             }
-            host = voice?.Script == null ? null : voice.Host;
+            host = voice?.Script == null ? null : Host.Name;
             script = voice?.Script;
             song = title;
             chat.Changed();
         }
         internal Post StartComment(string title, Announcement voice)
         {
-            var transcript = new Post(chat, new(voice.Script!, voice.Host), direct: false, transition: true, midSong: true);
+            var transcript = new Post(chat, new(voice.Script!, Host.Name), direct: false, transition: true, midSong: true);
             transcript.Broadcast(title, voice, this);
             return transcript;
         }
@@ -293,8 +293,8 @@ internal sealed partial class StudioChat(Func<long>? clock = null, Func<double>?
             // Count each listener once, even if they hit every emoji. The
             // station's own reactions never pull its attention back to a post.
             fresh = window.Select(item => item.Post).Where(p => p.Id > after && (numbered || !p.Direct) &&
-                    (!forReactions || p.Votes?.Values.Any(v=>v.Contains("Mara") || v.Contains("Miles"))!=true))
-                .Select(p => (p,p.Votes?.Values.SelectMany(v=>v).Where(v=>v is not ("Mara" or "Miles"))
+                    (!forReactions || p.Votes?.Values.Any(v=>v.Contains(Host.Name))!=true))
+                .Select(p => (p,p.Votes?.Values.SelectMany(v=>v).Where(v=>v!=Host.Name)
                     .Distinct().Count() ?? 0)).ToArray();
         }
         if (fresh.Length == 0) return default;
@@ -335,14 +335,14 @@ internal sealed partial class StudioChat(Func<long>? clock = null, Func<double>?
     }
     // Typing and speaking have independent cursors. A text response cannot
     // claim an on-air slot, cover a discussion or spend a request.
-    internal void FinishTyping(Discussion room, string host, string? answer)
+    internal void FinishTyping(Discussion room, string? answer)
     {
         lock (gate)
         {
             if (room.Through <= typed || room.Focus is not { InChat: true, FromHost: false } last || !InWindow(last.Id)) return;
             typed = room.Through;
             if (!string.IsNullOrWhiteSpace(answer))
-                last.WriteReply(host,answer);
+                last.WriteReply(answer);
         }
     }
     internal void Covered(long through)
@@ -484,17 +484,17 @@ internal sealed class ListenerInbox
     internal StudioMessage[] Pending() { lock (gate) return pending.ToArray(); }
     // A declined song gets a quoted response, never a place in production
     // or an association with the next random song.
-    internal void Decline(StudioMessage note,string response) => AnswerInChat(note,"Mara",response);
-    internal void AnswerInChat(StudioMessage note,string host,string response)
+    internal void Decline(StudioMessage note,string response) => AnswerInChat(note,response);
+    internal void AnswerInChat(StudioMessage note,string response)
     {
         lock (gate)
         {
             if (!pending.Any(p=>ReferenceEquals(p,note))) return;
             if (Chat.Find(note) is { } post)
             {
-                if(post.TypedBy(host)==null) post.WriteReply(host,response);
+                if(post.TypedReply==null) post.WriteReply(response);
             }
-            else new StudioChat.Post(Chat,new(response,host),false,chatTo:note.Name).Publish();
+            else new StudioChat.Post(Chat,new(response,Host.Name),false,chatTo:note.Name).Publish();
             Delivered(note);
         }
     }

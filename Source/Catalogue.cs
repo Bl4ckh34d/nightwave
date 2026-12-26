@@ -109,7 +109,7 @@ internal partial record Genre
     {
         string line = Key(text);
         if (Regex.IsMatch(line, @"\b(no|not|never|don t|dont|kein\w*|nicht|statt|ohne|except|or|oder)\b")) return null;
-        var bare = Regex.Replace(line, @"^(?:hey |hi )?(?:mara |miles )?(?:please |bitte )?| (?:please|bitte|next)$", "").Trim();
+        var bare = Regex.Replace(line, @"^(?:hey |hi )?(?:mara )?(?:please |bitte )?| (?:please|bitte|next)$", "").Trim();
         if (Resolve(bare) is { } solo) return solo;
         var request = Regex.Match(line, @"\b(?:play|spin|drop|put on|generate|make me|request|wunsch|wunsche mir|spiel|spiele|spielst du|spielen wir|leg mal|mach mir|generiere)\s+");
         if (!request.Success && !Regex.IsMatch(line, @"\b(?:spielen|auflegen|generieren|horen|bitte)$")) return null;

@@ -83,12 +83,12 @@ internal static class Sophon
         return joined;
     }
 
-    internal static async Task<float[]> Add(float[] speech,string host,string? cue,double position,
+    internal static async Task<float[]> Add(float[] speech,string? cue,double position,
         int maxSeconds,Func<double> secondsLeft,CancellationToken ct)
     {
         const double minRender=45;
         double reserve=speech.Length/(double)Song.Hz+10;
-        if(cue is not ("laugh" or "giggle" or "breath") || host is not ("Mara" or "Miles") ||
+        if(cue is not ("laugh" or "giggle" or "breath") ||
             speech.Length>maxSeconds*Song.Hz-Song.Hz/4 || secondsLeft()<reserve+minRender) return speech;
         int at=Pause(speech,position);
         if(at<0 || Find(Paths.Models) is not { } engine) return speech;
@@ -106,7 +106,7 @@ internal static class Sophon
                 var errors=process.StandardError.ReadToEndAsync();
                 using var output=new MemoryStream();
                 var read=process.StandardOutput.BaseStream.CopyToAsync(output,token);
-                var job=new { cue, seed=Random.Shared.Next(1,int.MaxValue), profile=Local.Resource(host+".wav") };
+                var job=new { cue, seed=Random.Shared.Next(1,int.MaxValue), profile=Local.Resource(Host.VoiceSample) };
                 await process.StandardInput.WriteAsync(JsonSerializer.Serialize(job).AsMemory(),token);
                 process.StandardInput.Close();
                 var done=Task.WhenAll(read,process.WaitForExitAsync(token),errors);

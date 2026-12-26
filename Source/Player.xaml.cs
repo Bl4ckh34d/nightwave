@@ -465,7 +465,7 @@ public partial class Player : Window
                 NextName.Text = next.Title;
         }
         NarratorState.Text = !s.Narrator ? "Off" : bus.Speaking != null ? $"{bus.Speaking}   /   On air" :
-            s.Host + "   /   " + (!string.IsNullOrEmpty(Station.VoiceState) ? Station.VoiceState : s.Male ? "Male" : "Female");
+            string.IsNullOrEmpty(Station.VoiceState) ? Host.Name : $"{Host.Name}   /   {Station.VoiceState}";
         NarratorState.Foreground = (Brush)FindResource(bus.Speaking != null ? "Amber" : "Text");
         var genres=SetStyles.Rotation(s,t,song?.Download.Live==true);
         Pool.Text = $"{genres.Length} {(genres.Length == 1 ? "genre" : "genres")} in rotation";
@@ -518,7 +518,7 @@ public partial class Player : Window
     void Mention(object sender, RoutedEventArgs e)
     {
         var input = Window.GetWindow((DependencyObject)sender) == ChatWindow ? FloatNote : Note;
-        string name = Station.Options.Narrator ? Station.Options.Host : "DJ";
+        string name = Station.Options.Narrator ? Host.Name : "DJ";
         if (!Note.Text.StartsWith('@') && !Note.Text.StartsWith('/'))
         {
             string addressed = "@" + name + " " + Note.Text;

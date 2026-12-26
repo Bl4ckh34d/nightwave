@@ -2,7 +2,7 @@ using NAudio.Wave;
 
 namespace Nightwave;
 
-internal record Announcement(int From, int To, string Host, float[] Data, bool ExplicitBanter = true, string? Script = null, long ChatThrough = 0)
+internal record Announcement(int From, int To, float[] Data, bool ExplicitBanter = true, string? Script = null, long ChatThrough = 0)
 {
     public const int MaxSeconds = 60, MaxCommentSeconds = 12;
     internal bool Hype { get; init; }
@@ -178,7 +178,7 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
     int lastCommentFrame;
     int commentFrame;
     long timeline;
-    string? Speaker => live?.Host ?? comment?.Host;
+    string? Speaker => live!=null || comment!=null ? Host.Name : null;
     Song? second;
     const int RecentLimit = 10;
     readonly List<TrackFile> recent = new(RecentLimit + PhoneLeadSeconds + 2);
@@ -228,11 +228,10 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
         }
     }
     Announcement? secondVoice;
-    internal string[] PreparedWords(string host)
+    internal string[] PreparedWords()
     {
         lock(gate)
-            return new[]{comment,live,pending,secondVoice}.Where(v=>v?.Host==host)
-                .Select(v=>v!.Script).OfType<string>().ToArray();
+            return new[]{comment,live,pending,secondVoice}.Select(v=>v?.Script).OfType<string>().ToArray();
     }
     bool narrator = true, explicitBanter = true;
     public ProgramQueue Production
@@ -346,7 +345,6 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
             SwitchProgram(s.LiveSet,visitor,order);
             Volume(s.Volume);
             narrator = s.Narrator;
-            currentHost=s.Host;
             explicitBanter = s.ExplicitBanter;
             keepHistory = s.PhoneEnabled;
             if (!keepHistory) ForgetHistory();
@@ -369,9 +367,9 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
                 Release(ref pending);
                 Release(ref secondVoice);
             }
-            if (!s.Narrator || pending?.Host != s.Host || pending.ExplicitBanter != s.ExplicitBanter) Release(ref pending);
-            if (!s.Narrator || secondVoice?.Host != s.Host || secondVoice.ExplicitBanter != s.ExplicitBanter) Release(ref secondVoice);
-            if (!s.Narrator || comment != null && (comment.Host != s.Host || comment.ExplicitBanter != s.ExplicitBanter))
+            if (!s.Narrator || pending?.ExplicitBanter != s.ExplicitBanter) Release(ref pending);
+            if (!s.Narrator || secondVoice?.ExplicitBanter != s.ExplicitBanter) Release(ref secondVoice);
+            if (!s.Narrator || comment != null && comment.ExplicitBanter != s.ExplicitBanter)
                 EndComment();
             if (!s.Narrator && live != null)
             {
@@ -448,7 +446,7 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
     Announcement Prepare(Announcement speech)
     {
         if (chat == null || speech.Data.Length == 0 || string.IsNullOrWhiteSpace(speech.Script)) return speech;
-        return speech with { Transition = new(chat, new(speech.Script, speech.Host), direct: false, transition: true) };
+        return speech with { Transition = new(chat, new(speech.Script, Host.Name), direct: false, transition: true) };
     }
     public bool Narrate(Announcement speech)
     {
@@ -536,7 +534,7 @@ internal sealed partial class Mixer(StudioChat? chat = null) : ISampleProvider
             if (post!=null) commentPost = post.StartComment(track.Track.Title, line);
             else
             {
-                commentPost = new StudioChat.Post(chat!,new(line.Script,line.Host),false,transition:true,midSong:true);
+                commentPost = new StudioChat.Post(chat!,new(line.Script,Host.Name),false,transition:true,midSong:true);
                 commentPost.Broadcast(track.Track.Title,line);
             }
             lastCommentFrame=frame;

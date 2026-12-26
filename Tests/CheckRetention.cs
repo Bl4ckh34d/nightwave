@@ -52,13 +52,13 @@ internal static class CheckRetention
             var song = new Song(tune,new float[96000],"");
             var silent = Start(new Settings());
             await silent.SaveMusic(song,wave);
-            await silent.SaveVoice(tune,new float[4800],"Miles");
+            await silent.SaveVoice(tune,new float[4800]);
             check(!Directory.Exists(voices) && songs.GetFiles("*.wav").Length==1 && songs.GetFiles("*.mp3").Length==2, "None writes no audio");
             var saved = Start(all);
             await saved.SaveMusic(song,wave);
-            await saved.SaveVoice(tune,new float[4800],"Miles");
+            await saved.SaveVoice(tune,new float[4800]);
             string file = Directory.GetFiles(songs.FullName,"*Pale light*.mp3").Single();
-            string voice = Directory.GetFiles(voices,"*Miles*.mp3").Single();
+            string voice = Directory.GetFiles(voices,"*Mara*.mp3").Single();
             check(Directory.GetFiles(songs.FullName,"*.wav").Length==1 && Directory.GetFiles(voices,"*.wav").Length==0 &&
                 song.Download.Audio!.SequenceEqual(File.ReadAllBytes(file)), "music and narrator write only MP3, live and saved music share identical bytes");
             static Mp3Frame FirstFrame(string file)
@@ -80,7 +80,7 @@ internal static class CheckRetention
             {
                 string stem = $"20220101-000000-{i:000} - ";
                 File.Copy(file,Path.Combine(songs.FullName,stem + "Pale light - 201.mp3"));
-                if (i<12) File.Copy(voice,Path.Combine(voices,stem + "Miles - Pale light - 201.mp3"));
+                if (i<12) File.Copy(voice,Path.Combine(voices,stem + "Mara - Pale light - 201.mp3"));
             }
             string legacy = Path.Combine(songs.FullName,"20251010-010203-100 - Old song - 10.wav");
             string oldVoice = Path.Combine(voices,"20251010-010204-200 - Mara - Old song - 10.wav");
@@ -147,7 +147,7 @@ internal static class CheckRetention
             var last = new Song(new Tune("Fresh","Jazz",120,"","piano",23),new float[96000],"");
             await next.SaveMusic(last,wave);
             next.Bus.Load(last);
-            await next.SaveVoice(last.Track,new float[4800],"Miles");
+            await next.SaveVoice(last.Track,new float[4800]);
             check(next.Playlist().Length == 100 && next.Playlist().Count(r=>r.Id == last.Download.Id)==1 &&
                 await next.Download(retired,default)==null && Directory.GetFiles(voices,"*.mp3").Length==10,
                 "one new recording rotates the proper file out of both archives");

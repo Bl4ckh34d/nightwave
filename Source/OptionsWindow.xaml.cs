@@ -31,7 +31,6 @@ public partial class OptionsWindow : Window
         invite = current.GuestKey;
         EnableGuests.IsChecked = PhoneServer.ValidInvite(invite);
         Banter.IsChecked = current.ExplicitBanter;
-        (current.Male ? Male : Female).IsChecked = true;
         BuildLengthRange(current.RandomRange);
         (current.Seconds switch { 0 => RandomLength, 120 => Short, 210 => Long, 270 => Extended, _ => Normal }).IsChecked = true;
         (current.Mixed ? Mixed : Instrumental).IsChecked = true;
@@ -326,7 +325,6 @@ public partial class OptionsWindow : Window
             PhoneEnabled = EnablePhone.IsChecked == true,
             GuestKey = EnableGuests.IsChecked == true && EnablePhone.IsChecked == true ? invite : "",
             ExplicitBanter = Banter.IsChecked == true,
-            Male = Male.IsChecked == true,
             RandomRange = new((int)MinTrack.Value, (int)MaxTrack.Value),
             Seconds = RandomLength.IsChecked == true ? 0 : Short.IsChecked == true ? 120 : Long.IsChecked == true ? 210 : Extended.IsChecked == true ? 270 : 165
         };

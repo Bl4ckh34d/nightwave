@@ -50,16 +50,16 @@ internal static class LiveGrooveChecks
         var mix=new Mixer(chat);
         mix.Apply(new Settings{LiveSet=true,Volume=100, Narrator=true,ExplicitBanter=true});
         mix.Load(a.Song); mix.Load(b.Song);
-        check(!mix.Narrate(new(805,806,"Mara",new float[Hz],Script:"Up next.")),"no transition voice on a live pair");
+        check(!mix.Narrate(new(805,806,new float[Hz],Script:"Up next.")),"no transition voice on a live pair");
         var data=new float[Hz*2/20];
         for(int i=0;i<600;i++) mix.Read(data,0,data.Length);
         var window=mix.CommentWindow(a.Song,0);
-        check(window!=null && !mix.Comment(a.Song,window.Value,new(805,805,"Mara",new float[Hz],Script:"A normal chat response."),null),
+        check(window!=null && !mix.Comment(a.Song,window.Value,new(805,805,new float[Hz],Script:"A normal chat response."),null),
             "ordinary chat and greetings cannot take the mic in sets");
-        check(!mix.Comment(a.Song,window!.Value,new(805,805,"Mara",new float[4*Hz],Script:"Up!"){Hype=true},null),
+        check(!mix.Comment(a.Song,window!.Value,new(805,805,new float[4*Hz],Script:"Up!"){Hype=true},null),
             "long hype calls stay off air");
         int pos=mix.State.Frame;
-        check(mix.Comment(a.Song,window.Value,new(805,805,"Mara",new float[Hz],Script:"Hands up!"){Hype=true},null),
+        check(mix.Comment(a.Song,window.Value,new(805,805,new float[Hz],Script:"Hands up!"){Hype=true},null),
             "a short crowd shout fits mid-set");
         double error=0;
         for(int n=0;n<40;n++)
@@ -114,7 +114,7 @@ internal static class LiveGrooveChecks
         bus.Load(b.Song);
         var inbox=radio.Inbox;
         check(inbox.Post(new("@Mara play Dubstep","Sky"),true,Guid.NewGuid()) &&
-            inbox.Post(new("@Miles play Trance","River"),true,Guid.NewGuid()),"two distinct listeners queue music in a set");
+            inbox.Post(new("@Mara play Trance","River"),true,Guid.NewGuid()),"two distinct listeners queue music in a set");
         var block=new float[2*Hz];
         void Tick(int seconds) { for(int i=0;i<seconds;i++) bus.Read(block,0,block.Length); }
         LiveDeck Fill(int seed,string expectedGenre,string author)
@@ -142,14 +142,14 @@ internal static class LiveGrooveChecks
             !Host.RequestedSetPiece(GuestSet.Create(settings,"Techno","","Sam").Prepare(null,settings,null,[])),
             "only a real music wish earns a set transition line");
         var introSamples=Enumerable.Repeat(.08f,Hz).ToArray();
-        c.Dedication=Task.FromResult<Announcement?>(new(b.Song.Track.Seed,c.Song.Track.Seed,"Mara",introSamples,true,"Sky, here's your Dubstep!"));
+        c.Dedication=Task.FromResult<Announcement?>(new(b.Song.Track.Seed,c.Song.Track.Seed,introSamples,true,"Sky, here's your Dubstep!"));
         check(bus.Production.Next==b.Song && bus.Production.Second==c.Song && inbox.Count==1 &&
             !Radio.OpenSetSlot(bus.Production,50,true),"the ready deck stays B, wish one is C, wish two waits");
         Tick(112);
         check(bus.State.Now==b.Song && bus.State.Next==c.Song,"first ready piece airs before requests");
         check(!inbox.Chat.Read(false).Any(m=>m.Transition),"no automatic chatter before the requested deck");
         var d=Fill(808,"Trance","River");
-        d.Dedication=Task.FromResult<Announcement?>(new(c.Song.Track.Seed,99999,"Mara",new float[Hz],true,"Wrong deck!"));
+        d.Dedication=Task.FromResult<Announcement?>(new(c.Song.Track.Seed,99999,new float[Hz],true,"Wrong deck!"));
         check(inbox.Count==0 && bus.Production.Second==d.Song && bus.Production.Next==c.Song,"wish two becomes D, exactly once");
         Tick(109);
         check(bus.State.Now==c.Song && bus.State.Next==d.Song && (bus.State.Comment??bus.State.Now.Track.Listener?.OnAir)?.Name=="Sky" && bus.State.Now.ChatPost?.Note.Name=="Sky",
@@ -286,7 +286,7 @@ internal static class LiveGrooveChecks
         foreach(var (style,detail) in new[]{("Dubstep","thunder"),("Trance","sunrise")})
         {
             var note=new StudioMessage("@Mara play "+style+" with "+detail+" and bright strings.");
-            var (fields,context)=await Host.Classify(note,"Mara",true,default,false,true,null);
+            var (fields,context)=await Host.Classify(note,true,default,false,true,null);
             fields["reply"]="On it.";
             var wish=Host.ParseNote(fields.ToJsonString()) with {Context=context};
             var song=LiveDeck.Arrange(ListenerIdea.Prepare(wish,opts,"Techno",[]),132,true,"D minor");

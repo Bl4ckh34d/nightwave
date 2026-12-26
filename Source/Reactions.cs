@@ -20,7 +20,7 @@ internal sealed partial class StudioChat
     };
 
     // Voters stay on the station. A client sees only totals, its own choices
-    // and the names of hosts who joined in. Votes expire with the post.
+    // and whether Mara reacted. Votes expire with the post.
     internal int React(ReactionTap tap, string voter, bool phone = false) =>
         React(tap,voter,phone,out _);
 
@@ -32,11 +32,11 @@ internal sealed partial class StudioChat
         {
             var post = Volatile.Read(ref posts[tap.Id % Capacity]);
             if (post?.Id != tap.Id || (phone && post.Read(true) == null)) return 404;
-            if (voter is "Mara" or "Miles" && post.FromHost) return 400;
+            if (voter == Host.Name && post.FromHost) return 400;
             if (tap.Active)
             {
                 var votes = post.Votes ??= new();
-                if (voter is "Mara" or "Miles" && votes.Values.Count(group => group.Contains(voter)) >= 2) return 200;
+                if (voter == Host.Name && votes.Values.Count(group => group.Contains(voter)) >= 2) return 200;
                 if (!votes.TryGetValue(tap.Emoji, out var voters)) votes[tap.Emoji] = voters = new();
                 if (voters.Count >= 64 && !voters.Contains(voter)) return 429;
                 if (voters.Add(voter)) { added = true; Changed(); }
@@ -55,10 +55,7 @@ internal sealed partial class StudioChat
         if (post.Votes is not { Count: > 0 } votes) return null;
         return votes.Select(v =>
         {
-            string? hosts = (v.Value.Contains("Mara"),v.Value.Contains("Miles")) switch
-            {
-                (true,true) => "Mara & Miles", (true,false) => "Mara", (false,true) => "Miles", _ => null
-            };
+            string? hosts = v.Value.Contains(Host.Name) ? Host.Name : null;
             return new ReactionCount(v.Key, v.Value.Count, v.Value.Contains(viewer), hosts);
         }).ToArray();
     }
@@ -75,7 +72,7 @@ internal sealed partial class StudioChat
         {
             if (entry?.Voters == null) continue;
             foreach (var voter in entry.Voters.Take(64))
-                if (voter is Desktop or "Mara" or "Miles" || Guid.TryParseExact(voter,"N",out _))
+                if (voter is Desktop or Host.Name || Guid.TryParseExact(voter,"N",out _))
                     React(new(entry.Id,entry.Emoji,true),voter);
         }
     }

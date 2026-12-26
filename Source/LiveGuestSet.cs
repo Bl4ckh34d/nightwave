@@ -22,7 +22,7 @@ internal sealed record GuestSet(Guid Id,string Genre,StudioMessage? Opening,Guid
             try
             {
                 var (fields,_)=await Host.Classify(request with {Text=$"Play {Genre}. {request.Text}"},
-                    settings.Host,settings.ExplicitBanter,token,settings.Mixed,cpuOnly:false,memory:null);
+                    settings.ExplicitBanter,token,settings.Mixed,cpuOnly:false,memory:null);
                 fields["kind"]="music";
                 fields["reply"]="On it.";
                 idea=Host.ParseNote(fields.ToJsonString(),request.Name);
@@ -45,7 +45,7 @@ internal sealed record GuestSet(Guid Id,string Genre,StudioMessage? Opening,Guid
         return idea with
         {
             Name=message.Name,Genre=Genre,
-            Context=new(message.Text,settings.Host,settings.ExplicitBanter,"request","","",Owner)
+            Context=new(message.Text,Host.Name,settings.ExplicitBanter,"request","","",Owner)
         };
     }
 

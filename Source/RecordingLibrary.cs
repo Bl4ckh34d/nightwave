@@ -30,13 +30,13 @@ internal sealed class RecordingLibrary
             throw new IOException("Recording folders cannot be links.");
     }
 
-    internal static string Destination(Tune track, string? host)
+    internal static string Destination(Tune track, bool voice)
     {
         var invalid = Path.GetInvalidFileNameChars();
         string title = string.Concat(track.Title.Select(c=>invalid.Contains(c) ? '_' : c).Take(64)).Trim(' ','.');
         if (title.Length == 0) title = "Track";
-        string prefix = host == null ? "" : host == "Miles" ? "Miles - " : "Mara - ";
-        string folder = host == null ? Paths.Songs : Path.Combine(Paths.Songs,"Announcements");
+        string prefix = voice ? Host.Name + " - " : "";
+        string folder = voice ? Path.Combine(Paths.Songs,"Announcements") : Paths.Songs;
         string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff",CultureInfo.InvariantCulture);
         return Path.Combine(folder,$"{stamp} - {prefix}{title} - {track.Seed}.mp3");
     }
@@ -47,7 +47,7 @@ internal sealed class RecordingLibrary
         string title = match.Groups["title"].Value;
         if (!match.Success || !int.TryParse(match.Groups["seed"].Value,out _) ||
             !DateTime.TryParseExact(match.Groups["time"].Value,"yyyyMMdd-HHmmss-fff",CultureInfo.InvariantCulture,
-                DateTimeStyles.None,out _) || (voice ? !title.StartsWith("Mara - ") && !title.StartsWith("Miles - ") : title.Length > 64))
+                DateTimeStyles.None,out _) || (voice ? !title.StartsWith(Host.Name + " - ",StringComparison.Ordinal) : title.Length > 64))
             return null;
         var file = new FileInfo(path);
         if (!file.Exists || (file.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0 ||

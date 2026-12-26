@@ -148,8 +148,8 @@ internal static class CheckStation
         check(memory.Find(speaker)?.Rapport==-1,"duplicate judgments and invented evidence ignored");
         memory.Learn(Test("Old",a),hit);
         memory.Learn(Test("New",a),hit);
-        check(memory.Decline(Test("New",a),"Mara")?.Declined==true && memory.Decline(Test("New",b),"Mara")==null &&
-            memory.Decline(Test("New",a),"Miles")==null,"renaming carries rapport and other listeners remain independent");
+        check(memory.Decline(Test("New",a))?.Declined==true && memory.Decline(Test("New",b))==null,
+            "renaming carries rapport and other listeners remain independent");
         check(inbox.Post(new("@Mara hi","Old"),true,a,a) && inbox.Post(new("@Mara hi again","New"),true,a,a) &&
             !inbox.Post(new("@Mara play house","New"),true,a,a) && inbox.Post(new("hi","New"),false,a,a) &&
             inbox.Post(new("@Mara play trance","Other"),true,b,b),"two concurrent requests per browser with ordinary chat still open");
@@ -179,19 +179,10 @@ internal static class CheckStation
             boss.Mara.Bind(angry,Guid.NewGuid(),owner:true);
             boss.Mara.Learn(angry,hit);
         }
-        check(boss.Mara.Find(laptop) is {Rapport:-3,Hurt:true} && boss.Mara.Direction(laptop,"Mara").Contains("resent") && boss.Mara.Decline(laptop,"Mara")==null &&
+        check(boss.Mara.Find(laptop) is {Rapport:-3,Hurt:true} && boss.Mara.Direction(laptop).Contains("resent") && boss.Mara.Decline(laptop)==null &&
             boss.Mara.Find(guest)==null,"the host can be annoyed but honors owner wishes across devices");
-        check(boss.Mara.Find(laptop,"Miles")==null,"Miles does not inherit Mara's grudge");
-        for(int index=0;index<3;index++)
-        {
-            var attack=new StudioMessage("I despise you, Miles.","Blue");
-            boss.Mara.Bind(attack,null,owner:true);
-            boss.Mara.Learn(attack,hit,"Miles");
-        }
-        check(boss.Mara.Find(laptop,"Miles") is {Hurt:true} && boss.Mara.Decline(laptop,"Miles")==null &&
-            boss.Mara.Direction(laptop,"Miles").Contains("resent") && boss.Mara.Direction(laptop,"Miles").Contains("final say"),
-            "Miles remembers his own resentment and still honors the boss");
-        check(ListenerNames.Remember("Jules","Mara")=="" && ListenerNames.Remember("Jules","Miles")=="" &&
+        check(boss.Mara.Direction(laptop).Contains("final say"),"Mara retains the owner's authority when upset");
+        check(ListenerNames.Remember("Jules","Mara")=="" &&
             ListenerNames.Reading("Jules")==null && ListenerNames.Remember("Jules","Jules")=="Jules" &&
             Host.ForHost("@Mara, Please play techno")=="Please play techno" &&
             Host.ParseNote("""{"reply":"You know the score, Mara. Let's go!","spokenName":"Jules"}""","Jules").Reply==
@@ -214,8 +205,8 @@ internal static class CheckStation
         bus.Apply(options);
         second=new Song(second.Track with { Vocals=true,Lyrics="[Chorus]\nWe meet again" },second.Pcm,"",second.Download.Id);
         bus.Load(first);
-        bus.Enqueue(first,second,new(first.Track.Seed,second.Track.Seed,"Mara",new float[Song.Hz],true,"Up next."));
-        bus.Enqueue(second,third,new(second.Track.Seed,third.Track.Seed,"Mara",new float[Song.Hz],true,"Keep going."));
+        bus.Enqueue(first,second,new(first.Track.Seed,second.Track.Seed,new float[Song.Hz],true,"Up next."));
+        bus.Enqueue(second,third,new(second.Track.Seed,third.Track.Seed,new float[Song.Hz],true,"Keep going."));
         var sample=new float[8000];
         bus.Read(sample,0,sample.Length);
         var frame=bus.State.Frame;
@@ -228,6 +219,21 @@ internal static class CheckStation
             next.Production.Next?.Download.Id==second.Download.Id && next.Production.Second?.Track==third.Track &&
             !File.Exists(Path.Combine(Paths.Data,"resume.nw")),"exact queue, frame, track IDs and both announcements survive clean restart");
         check(next.Production.Next?.Download.Lyrics==second.Download.Lyrics,"queued vocal sheet survives restart");
+
+        // Simulate an older handover with a retired presenter on just the first break.
+        bus.SaveResume();
+        var handover=Path.Combine(Paths.Data,"resume.nw");
+        var bytes=File.ReadAllBytes(handover);
+        int at=bytes.AsSpan().IndexOf("\"Host\":\"Mara\""u8);
+        check(at>=0,"announcement metadata identifies the presenter");
+        "\"Host\":\"Past\""u8.CopyTo(bytes.AsSpan(at));
+        File.WriteAllBytes(handover,bytes);
+        var upgraded=new Mixer(new StudioChat());
+        upgraded.Apply(options);
+        check(upgraded.RestoreResume(options) && upgraded.State.Frame==frame &&
+            upgraded.Production is {Count:2,HasBreak:false,HasSecondBreak:true} &&
+            upgraded.Production.Next?.Download.Id==second.Download.Id && upgraded.Production.Second?.Track==third.Track,
+            "a retired announcement cannot displace songs or the next Mara break");
         next.Pause(false);
         var actual=new float[sample.Length];
         bus.Read(sample,0,sample.Length); next.Read(actual,0,actual.Length);

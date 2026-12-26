@@ -329,7 +329,7 @@ internal static class LiveChecks
         var wish=baseTrack with {Listener=new("Techno","late night","", ""){Context=new("please play techno at 146 BPM","Mara",false,"","","")}};
         check(Tempo.Radio(baseTrack) is {Bpm:128,LockedTempo:false} && Tempo.Radio(wish).Bpm==146 &&
             Tempo.Radio(baseTrack).Bpm==128 && new StudioMessage("@Mara 143 BPM please").MusicCommand &&
-            new StudioMessage("@Miles BPM 175").MusicCommand && !new StudioMessage("@Mara was that 143 BPM?").MusicCommand,
+            new StudioMessage("@Mara BPM 175").MusicCommand && !new StudioMessage("@Mara was that 143 BPM?").MusicCommand,
             "a BPM-only request uses a music slot and overrides the automatic tempo once");
         var setTrack=LiveDeck.Arrange(wish with {Prompt="146 bpm"},195);
         check(setTrack.Bpm==195 && setTrack.Prompt=="195 BPM" && setTrack.LockedTempo &&
@@ -414,7 +414,7 @@ internal static class LiveChecks
         check(!settings.LiveSet && change.Apply(settings,out var selected)==200 && selected.LiveSet &&
             change.Apply(selected,out _)==409, "set is opt-in and stale settings cannot override it");
         check(SetControl.Command("@Mara start live set!") == true && SetControl.Command("/set off")==false &&
-            SetControl.Command("@Miles, stop the live set.")==false && SetControl.Command("Mara start live set")==true &&
+            SetControl.Command("@Mara, stop the live set.")==false && SetControl.Command("Mara start live set")==true &&
             SetControl.Command("Mara, turn set mode on")==true && SetControl.Command("@Mara switch off the set")==false &&
             SetControl.Command("Mara, can you please start a set for us?")==true &&
             SetControl.Command("Mara, don't start the set")==null && SetControl.Command("Could Mara start the set?")==null &&
